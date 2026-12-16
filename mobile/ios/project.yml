@@ -1,0 +1,31 @@
+name: MeshGesh
+options:
+  developmentLanguage: ru
+targets:
+  MeshGesh:
+    type: application
+    platform: iOS
+    deploymentTarget: '16.0'
+    sources: [MeshGesh]
+    preBuildScripts:
+      - name: Check mobile test budget
+        basedOnDependencyAnalysis: false
+        script: |
+          cd "$SRCROOT/../.."
+          python3 budget.py
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.meshgesh.ios
+        SWIFT_VERSION: '5.0'
+        TARGETED_DEVICE_FAMILY: '1,2'
+    info:
+      path: MeshGesh/Info.plist
+      properties:
+        CFBundleDisplayName: МешГеш
+        CFBundleShortVersionString: '1.0'
+        CFBundleVersion: '1'
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        NSLocalNetworkUsageDescription: МешГеш ищет участников чата и обменивается сообщениями в локальной сети.
+        NSBonjourServices: ['_meshgesh._tcp']

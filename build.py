@@ -3,6 +3,7 @@ import base64
 import subprocess as sp
 from pathlib import Path
 
+sp.run(['python3', 'budget.py'], check=True)
 if sp.check_output(['git', 'status', '--porcelain']):
     raise SystemExit('Commit all changes first')
 out = Path('dist')

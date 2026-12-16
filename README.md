@@ -2,7 +2,7 @@
 
 What if we stop paying the hosting bill? Friends should still be able to talk.
 
-Mesh is a proposal for a text messenger whose users can volunteer a little storage and bandwidth for each other. This repository contains the landing page and the plan for our first test. We work in public, not for profit. There is no working messenger yet. [How it works](https://akniles.github.io/mesh/how.html) illustrates delivery with fictional messages. [Photo credits](PHOTOS.md).
+Mesh is a proposal for a text messenger whose users can volunteer a little storage and bandwidth for each other. This repository contains the landing page and the plan for our first test. We work in public, not for profit. The separate [field prototype](mobile/) is a local Wi-Fi group chat with no encryption or authentication. Use dummy data only. [How it works](https://akniles.github.io/mesh/how.html) illustrates delivery with fictional messages. [Photo credits](PHOTOS.md).
 
 ## First experiment: the missing overlap
 
