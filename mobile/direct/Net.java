@@ -1,0 +1,121 @@
+package mesh.direct;
+import java.net.*;
+import java.util.*;
+import java.nio.*;
+import java.io.*;
+import java.util.concurrent.*;
+final class Net extends Thread {
+ final Chat chat;
+ volatile boolean stop,dirty=true;
+ volatile String candidates="";
+ volatile DatagramSocket udp;
+ DatagramSocket lan;
+ Broker broker;
+ int generation;
+ byte[] transaction;
+ long stunAt;
+ static final int PORT=42187;
+ static class Path {
+  InetSocketAddress direct,probe;
+  long directAt,relayAt,next,discovery,attempt;
+  boolean reply;
+ }
+ final Map<String,Path> paths=new HashMap<>();
+ final BlockingQueue<byte[]> incoming=new ArrayBlockingQueue<>(64);
+ Net(Chat c){super("mesh-network");chat=c;setDaemon(true);}
+ void reset(){dirty=true;}
+ void shutdown(){stop=true;interrupt();}
+ long now(){return System.nanoTime()/1000000;}
+ Path path(String id){return paths.computeIfAbsent(id,k->new Path());}
+ void seen(String id,String ep,String route,boolean data){
+  Path p=path(id);
+  if(route.equals("MQTT"))p.relayAt=now();
+  if(data)p.reply=true;
+  if(chat.web&&!ep.isEmpty())try{
+   String[] fields=ep.split(":");InetAddress addr=InetAddress.getByAddress(Identity.decode(fields[0]));int port=Integer.parseInt(fields[1]);
+   if(port>1023&&!addr.isAnyLocalAddress()&&!addr.isLinkLocalAddress()&&!addr.isLoopbackAddress()&&!addr.isSiteLocalAddress()&&!addr.isMulticastAddress())p.probe=new InetSocketAddress(addr,port);
+  }catch(Exception ignored){}
+ }
+ void cleanup(){
+  generation++;if(udp!=null)udp.close();if(lan!=null)lan.close();if(broker!=null)broker.close();
+  broker=null;udp=null;lan=null;paths.clear();incoming.clear();candidates="";stunAt=0;transaction=null;
+ }
+ void open()throws Exception{
+  cleanup();dirty=false;
+  for(Chat.Peer p:chat.peers.values())p.state="Нет связи";
+  if(chat.me==null||chat.type.equals("OFFLINE"))return;
+  udp=new DatagramSocket();udp.setBroadcast(true);udp.setSoTimeout(90);
+  try{lan=new DatagramSocket(null);lan.setReuseAddress(true);lan.bind(new InetSocketAddress(PORT));lan.setSoTimeout(20);}
+  catch(Exception e){if(lan!=null)lan.close();lan=null;chat.log("LAN_BIND_ERROR");}
+  if(chat.web){int g=generation;broker=new Broker(chat.me.topic(),b->{if(g==generation)incoming.offer(b);},s->chat.log("MQTT "+s));}
+  chat.log("UDP_OPEN");
+ }
+ void stun(){
+  DatagramSocket socket=udp;byte[] tx=Identity.random(12);transaction=tx;stunAt=now()+25000;
+  Thread worker=new Thread(()->{
+   try{byte[] b=ByteBuffer.allocate(20).putInt(0x10000).putInt(0x2112a442).put(tx).array();
+    socket.send(new DatagramPacket(b,b.length,InetAddress.getByName("stun.l.google.com"),19302));
+   }catch(Exception ignored){}
+  });worker.setDaemon(true);worker.start();
+ }
+ boolean mapped(byte[] bytes)throws Exception{
+  if(transaction==null||bytes.length<20||!Arrays.equals(transaction,Arrays.copyOfRange(bytes,8,20)))return false;
+  ByteBuffer b=ByteBuffer.wrap(bytes);if(b.getShort()!=0x101)return false;b.position(20);
+  while(b.remaining()>=4){int kind=b.getShort()&65535,len=b.getShort()&65535;
+   if(kind==32&&(len==8||len==20)){
+    b.getShort();int port=(b.getShort()&65535)^0x2112;byte[] ip=new byte[len-4];b.get(ip);for(int i=0;i<ip.length;i++)ip[i]^=bytes[i+4];
+    String ep=Identity.b64(ip)+":"+port;if(!ep.equals(candidates)){candidates=ep;chat.log("STUN_CHANGED v"+(len==8?4:6));}break;
+   }b.position(b.position()+((len+3)&~3));
+  }return true;
+ }
+ void receive(DatagramSocket socket){
+  if(socket==null)return;
+  try{
+   DatagramPacket packet=new DatagramPacket(new byte[4097],4097);socket.receive(packet);
+   byte[] b=Arrays.copyOf(packet.getData(),packet.getLength());
+   synchronized(chat){if(dirty||stop||mapped(b))return;
+    String id=chat.accept(b,socket==lan?"LAN":"UDP");if(id==null)return;
+    Path p=path(id);p.direct=(InetSocketAddress)packet.getSocketAddress();p.directAt=now();if(socket==lan)p.reply=true;
+   }
+  }catch(Exception ignored){}
+ }
+ void send(byte[] b,InetSocketAddress addr){if(addr!=null)try{udp.send(new DatagramPacket(b,b.length,addr));}catch(IOException ignored){}}
+ void tick(String id)throws Exception{
+  Chat.Peer peer=chat.peers.get(id);Path p=path(id);long t=now();
+  boolean direct=p.direct!=null&&t-p.directAt<9000;
+  boolean via=p.relayAt!=0&&t-p.relayAt<14000;
+  boolean waiting=peer.sent.size()>peer.ack;
+  String state=direct?"Напрямую · UDP":via?"Через HiveMQ":chat.web?"Ищем связь…":"Поиск в локальной сети";
+  if(!peer.state.equals(state)){peer.state=state;chat.log("PATH p"+chat.index(id)+" "+state);}
+  if(!waiting)p.attempt=0;else if(p.attempt==0)p.attempt=t;
+  if(t>=p.discovery){
+   byte[] hello=chat.packet(id,false);
+   if(!direct){
+    send(hello,new InetSocketAddress(InetAddress.getByName("255.255.255.255"),PORT));
+    send(hello,p.probe);if(p.direct!=null)send(hello,p.direct);
+   }
+   if(broker!=null&&broker.online()&&!direct)broker.offer(peer.who.topic(),hello);
+   p.discovery=t+(via?4500:2500);
+  }
+  if(p.reply||t>=p.next){
+   byte[] b=chat.packet(id,true);
+   if(direct)send(b,p.direct);
+   if(broker!=null&&broker.online()&&(!direct||waiting&&t-p.attempt>4000)&&(waiting||p.reply))broker.offer(peer.who.topic(),b);
+   p.next=t+(waiting?750:2700);p.reply=false;
+  }
+ }
+ @Override public void run(){
+  try{while(!stop){
+   try{
+    synchronized(chat){if(dirty)open();}
+    if(udp==null){Thread.sleep(150);continue;}
+    receive(udp);receive(lan);
+    synchronized(chat){if(dirty||stop)continue;
+     if(chat.web&&now()>=stunAt)stun();
+     for(int i=0;i<8;i++){byte[] b=incoming.poll();if(b==null)break;try{chat.accept(b,"MQTT");}catch(Exception ignored){}}
+     for(String id:chat.ids())tick(id);
+    }
+   }catch(InterruptedException e){break;}catch(Exception e){chat.log("RETRY "+e.getClass().getSimpleName());dirty=true;try{Thread.sleep(1500);}catch(InterruptedException x){break;}}
+  }}finally{cleanup();}
+ }
+}

@@ -1,0 +1,8 @@
+# Temporal contacts: first experiment
+Run `bash run.sh > results.csv` using GCC/libstdc++ on Linux. No network calls. Three seeds; per seed and condition 20k independent message draws on a shared synthetic population with replacement. All policies see the same draws.
+
+Each phone opens 4/8/16/32 times per day (uniform classes), random minutes within a 16h window offset by group. Sender sends at one sampled opening on day one to another of 20 local friends. Horizon 1440 minutes inclusive. Schedules use minute slots, instantaneous transfers. Each attempted edge independently works for the trial with probability reach_pct, fixed across retries. This is a sensitivity parameter, not measured NAT behavior.
+
+Direct delivery remains enabled. Sender and recipient already know the same candidate addresses. Random policies try 8 or 32; top8of32 picks 8 by known activity class, not future events. First three reachable couriers before direct receipt take copies. Only one intermediate hop. No ACK from couriers, no capacity or contention limits. Arrival is earliest successful path. No discovery, churn of addresses, gossip costs, real OS, radio or security modeled. N changes the sampling population only. No claim of system throughput.
+
+Minute/hour/day are cumulative successful counts over trials. Apart = no endpoint overlap, including unsuccessful messages; rescued = delivered among apart. Deposits = total intermediate copies, no_deposit includes direct successes. Quantiles in minutes among deliveries only (-1 if none).

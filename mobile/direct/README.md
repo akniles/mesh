@@ -1,0 +1,40 @@
+# Mesh Direct 0.4 — с чего начать
+
+Личные текстовые чаты для Android 8+ и Windows x64. Прототип для тестовых данных. Интернет-режим зависит от внешних сервисов, а история и ключи лежат на устройстве без дополнительного шифрования.
+
+[Требования и полевой тест](REQUIREMENTS.md) · [Устройство и идеи](DESIGN.md) · [Открытые проблемы](ISSUES.md)
+
+## Запуск из исходников без Android SDK
+
+Из корня репозитория в Bash (Linux или Git Bash), Python 3 и JDK 17 в PATH. Для последней команды нужен рабочий стол. Тест Wire отправляет UDP broadcast в локальную сеть: запускайте в доверенной сети с разрешённым broadcast.
+
+```bash
+python3 budget.py
+out=$(mktemp -d)
+javac -encoding UTF-8 --release 8 -d "$out" mobile/direct/{Identity,Chat,Net,Broker,Desktop}.java mobile/direct/tests/*.java
+java -ea -cp "$out" mesh.direct.Pair
+java -ea -cp "$out" mesh.direct.Wire
+java -cp "$out" mesh.direct.Desktop
+```
+
+`Pair` проверяет изоляцию диалогов, восстановление с диска, дубликат и ACK без сети. `Wire` поднимает два клиента в одной JVM, переключает получателя OFFLINE → WIFI и проверяет очередь из пяти сообщений по UDP. Это не переключение физического интерфейса. `budget.py` ограничивает долю тестовых строк в mobile/ до 10%.
+
+## Сборка APK и переносимого EXE
+
+`bash mobile/direct/build.sh` из корня на Linux. Скрипт рассчитан на подготовленное окружение, не скачивает зависимости. Сверяйте имена каталогов с [build.sh](build.sh). В `~/.cache/mesh-sdk/` нужны:
+
+- `jdk/bin/` (JDK 17), `android-35/android.jar` и `android-15/` (Android Build Tools: aapt2, d8, zipalign, apksigner с библиотеками);
+- `win.zip` — Windows x64 JRE 17 Azul Zulu, SHA-256 закреплён в скрипте; [метаданные пакета](https://api.azul.com/metadata/v1/zulu/packages/34d43d53-0815-42a8-ac90-042b9c8f1f9a);
+- `nsis/usr/` — распакованные deb-пакеты nsis, nsis-common и 7zip. Нужен `lib/7zip/7z` относительно этого каталога.
+
+Для своей тестовой подписи создайте отдельный PKCS12, если его ещё нет. Пример для Bash:
+
+```bash
+k="$HOME/.config/mesh-signing"
+( set -euC; umask 077; mkdir -p "$k"; test ! -e "$k/android.p12"
+  openssl rand -hex 24 > "$k/pass"
+  keytool -genkeypair -alias debug -keystore "$k/android.p12" -storetype PKCS12 -storepass:file "$k/pass" -keyalg RSA -keysize 3072 -validity 3650 -dname CN=MeshTest )
+bash mobile/direct/build.sh
+```
+
+Выход: `dist/Mesh-Direct.apk` и `dist/Mesh-Direct-win64.exe`. Не коммитьте ключи, пароли, инвайты, профили, реальные логи. Другой ключ не обновит уже установленный APK; удаление приложения стирает личность и историю. Корневой `build.py` собирает сайт, не клиент.

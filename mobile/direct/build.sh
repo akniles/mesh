@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$0")/../.."
+python3 budget.py
+sdk=$HOME/.cache/mesh-sdk
+export JAVA_HOME=$sdk/jdk PATH=$sdk/jdk/bin:$PATH
+bt=$sdk/android-15
+api=$sdk/android-35/android.jar
+s=mobile/direct
+w=$(mktemp -d)
+trap 'rm -rf "$w"' EXIT
+mkdir -p $w/{dex,classes,pc} dist
+core=($s/{Chat,Identity,Net,Broker}.java)
+javac --release 8 -d $w/test "${core[@]}" $s/tests/*.java
+java -ea -cp $w/test mesh.direct.Pair
+java -ea -cp $w/test mesh.direct.Wire
+javac --release 8 -cp "$api" -d $w/classes "${core[@]}" $s/{Phone,Logs}.java
+jar cf $w/src.jar -C $w/classes .
+$bt/aapt2 compile --dir mobile/android/res -o $w/res.zip
+$bt/aapt2 link -I "$api" --manifest $s/AndroidManifest.xml -o $w/base.apk $w/res.zip
+$bt/d8 --lib "$api" --min-api 26 --output $w/dex $w/src.jar
+jar uf $w/base.apk -C $w/dex classes.dex
+$bt/zipalign -f 4 $w/base.apk $w/aligned.apk
+k=$HOME/.config/mesh-signing
+apk=dist/Mesh-Direct.apk
+$bt/apksigner sign --ks $k/android.p12 --ks-pass file:$k/pass --out $apk $w/aligned.apk
+$bt/apksigner verify --verbose $apk
+$bt/zipalign -c 4 $apk
+$bt/aapt2 dump badging $apk | head -15
+javac --release 8 -d $w/pc "${core[@]}" $s/Desktop.java
+jar cfe $w/mesh.jar mesh.direct.Desktop -C $w/pc .
+python3 - "$sdk/win.zip" $w <<'PY'
+import sys,hashlib,zipfile,pathlib
+assert hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest()=='7ac4b62ed405c724dfd5731442f77a655d0bfc8dd3e92921702292280aa75f55'
+with zipfile.ZipFile(sys.argv[1]) as src:
+ for f in src.namelist():
+  if f.endswith('/'):continue
+  dest=pathlib.Path(sys.argv[2])/'runtime'/f.split('/',1)[1];dest.parent.mkdir(exist_ok=True,parents=True);dest.write_bytes(src.read(f))
+PY
+n=$sdk/nsis; o=$PWD/dist/Mesh-Direct-win64.exe
+NSISDIR=$n/usr/share/nsis $n/usr/bin/makensis -V2 -DSRC=$w -DOUT=$o $s/portable.nsi
+$n/usr/lib/7zip/7z x -y -o$w/check "$o" | tail -6
+cmp "$w/mesh.jar" "$w/check/\$PLUGINSDIR/mesh.jar"
+diff -qr "$w/runtime" "$w/check/\$PLUGINSDIR/runtime"
+sha256sum $apk "$o"

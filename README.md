@@ -2,7 +2,13 @@
 
 What if we stop paying the hosting bill? Friends should still be able to talk.
 
-Mesh is a proposal for a text messenger whose users can volunteer a little storage and bandwidth for each other. This repository contains the landing page and the plan for our first test. We work in public, not for profit. The separate [field prototype](mobile/) is a local Wi-Fi group chat with no encryption or authentication. Use dummy data only. [How it works](https://akniles.github.io/mesh/how.html) illustrates delivery with fictional messages. [Photo credits](PHOTOS.md).
+Mesh is an open, non-profit experiment in messaging without mandatory central services. **Start with [Mesh Direct 0.4](mobile/direct/README.md)** for the Android and Windows one-to-one chat. Use disposable test data. LAN mode works without a broker; optional Internet mode uses Google STUN and public HiveMQ. The volunteer relay described below is a research goal, not a feature of this client.
+
+- [Functional requirements and field protocol](mobile/direct/REQUIREMENTS.md)
+- [Architecture and proposed experiments](mobile/direct/DESIGN.md)
+- [Known issues and acceptance criteria](mobile/direct/ISSUES.md)
+- [Synthetic delivery model](sim/) · [network probe](mobile/probe/) · [earlier prototypes](mobile/README.md)
+- [How it works — fictional example](https://akniles.github.io/mesh/how.html) · [Photo credits](PHOTOS.md)
 
 ## First experiment: the missing overlap
 

@@ -1,3 +1,5 @@
+Current client: [Mesh Direct 0.4](direct/README.md). The experiments below are separate and incompatible with Direct.
+
 # Mesh 0.1 · field prototype
 
 Use only a trusted LAN and disposable messages. Anyone with network access can read or forge messages, request history or advertise a room. Codes are visible over Bonjour and are not passwords. Use a private router with client isolation off. Not for emergency communications.
