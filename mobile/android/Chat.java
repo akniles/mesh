@@ -17,6 +17,7 @@ public final class Chat extends Activity {
     private SharedPreferences prefs;
     private String id, name;
     private Network network;
+    private Internet internet;
     private Logbook book;
     private LinearLayout root, feed;
     private ScrollView scroll;
@@ -101,6 +102,22 @@ public final class Chat extends Activity {
         }));
         box.addView(label("или",15,Color.LTGRAY));
         box.addView(action("Создать комнату", () -> join(nick,Integer.toString(100000+new SecureRandom().nextInt(900000)))));
+        box.addView(label("Интернет · эксперимент",23,ORANGE));
+        box.addView(label("Только для знакомых. Сервер видит адреса. Все по приглашению получат историю. Имена не проверяются.",15,Color.LTGRAY));
+        EditText url = field("wss://сервер/meet",180);
+        url.setText(prefs.getString("url",""));
+        box.addView(url);
+        EditText token = field("Ключ или пусто для новой комнаты",32);
+        box.addView(token);
+        box.addView(action("Открыть интернет-чат",()->{
+            String addr=url.getText().toString().trim();
+            if(!addr.matches("wss://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/meet")){url.setError("Нужен адрес wss://…/meet");return;}
+            String key=token.getText().toString().trim();
+            if(key.isEmpty()) key=String.format(Locale.ROOT,"%032x",new java.math.BigInteger(128,new SecureRandom()));
+            if(!key.matches("[0-9a-f]{32}")){token.setError("Проверь ключ");return;}
+            prefs.edit().putString("url",addr).apply();
+            join(nick,key);
+        }));
     }
     private void join(EditText nick,String room) {
         name = nick.getText().toString().trim();
@@ -112,7 +129,8 @@ public final class Chat extends Activity {
         book = new Logbook(room,prefs.getString("log",""));
         root.removeAllViews();
         LinearLayout bar = new LinearLayout(this);
-        bar.addView(label("Mesh  "+room,24,ORANGE),new LinearLayout.LayoutParams(0,-2,1));
+        boolean online=room.length()==32;
+        bar.addView(label(online?"Mesh · Интернет":"Mesh  "+room,22,ORANGE),new LinearLayout.LayoutParams(0,-2,1));
         bar.addView(action("Выйти",() -> new AlertDialog.Builder(this).setMessage("Выйти и стереть историю на этом телефоне?")
                 .setNegativeButton("Отмена",null).setPositiveButton("Выйти",(d,w) -> {
                     disconnect();
@@ -121,6 +139,11 @@ public final class Chat extends Activity {
                     lobby();
                 }).show()));
         root.addView(bar);
+        if(online) root.addView(action("Поделиться приглашением",()->{
+            Intent share=new Intent(Intent.ACTION_SEND).setType("text/plain");
+            share.putExtra(Intent.EXTRA_TEXT,prefs.getString("url","")+"\n"+room);
+            startActivity(Intent.createChooser(share,"Пригласить в Mesh"));
+        }));
         status = label("",14,Color.LTGRAY);
         root.addView(status);
         scroll = new ScrollView(this);
@@ -137,6 +160,7 @@ public final class Chat extends Activity {
             input.setText("");
             display();
             if (network!=null) network.sync();
+            if (internet!=null) internet.sync();
         });
         send.setContentDescription("Отправить");
         row.addView(send,dp(52),dp(52));
@@ -161,7 +185,17 @@ public final class Chat extends Activity {
         scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
     private void connect() {
-        if (book==null || network!=null) return;
+        if (book==null || network!=null || internet!=null) return;
+        if(book.room.length()==32){
+            status.setText("Подключение · ждём участников");
+            try {
+                internet=new Internet(this,book,prefs.getString("url",""),n->{
+                    if(n==-2) display();
+                    else status.setText(n<0?"Нет сервера · открой чат заново":"Соединений: "+n);
+                });
+            } catch(java.io.IOException e){ status.setText("Ошибка загрузки WebRTC"); }
+            return;
+        }
         Logbook active=book;
         status.setText("Ищем друзей в Wi-Fi · держите чат открытым");
         network=new Network(this,book,id,() -> {
@@ -172,6 +206,8 @@ public final class Chat extends Activity {
         network.start(() -> status.setText("Ошибка сети · открой чат заново"));
     }
     private void disconnect() {
+        if(internet!=null) internet.stop();
+        internet=null;
         if (network!=null) network.stop();
         network=null;
     }

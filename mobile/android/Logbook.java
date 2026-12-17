@@ -33,7 +33,7 @@ final class Logbook {
         } catch (JSONException bad) { throw new IllegalArgumentException(bad); }
     }
 
-    private void insert(JSONObject m) throws JSONException {
+    synchronized void insert(JSONObject m) throws JSONException {
         String id = m.getString("id").toLowerCase(Locale.ROOT);
         String text = m.getString("text");
         String name = m.getString("name");
