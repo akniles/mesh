@@ -153,3 +153,5 @@ of arbitrary worldwide reachability or eight billion simultaneously online.
 Fix failures before optimizing traffic; then run the first scale sweep.
 
 See [million-node simulator scaling](mesh-simulator-scale.md) for audited hot loops and scheduler results.
+
+Use the [fixed-load steady runner](mesh-steady-load.md) for scaling the real-core workload.

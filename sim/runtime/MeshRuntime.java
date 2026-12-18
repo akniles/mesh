@@ -38,6 +38,7 @@ public final class MeshRuntime {
         InetSocketAddress address;
         boolean online=true;
         int epoch;
+        long wireBytes;
         Node(int id,Path folder){this.id=id;this.folder=folder;}
         InetSocketAddress nextAddress() {
             byte[] ip={10,0,(byte)(id>>>8),(byte)id};
@@ -249,7 +250,7 @@ public final class MeshRuntime {
             return z^(z>>>31);
         }
         void schedulePacket(Node from,Node to,byte[] packet,boolean broadcast){
-            ++transmitted;wireBytes+=packet.length;
+            ++transmitted;wireBytes+=packet.length;from.wireBytes+=packet.length;
             long bucket=pairedPackets?mix(packetSeed^mix(now)^key(from.id,to.id)):0;
             double draw=pairedPackets?(bucket>>>11)*0x1.0p-53:packets.nextDouble();
             if(draw<currentLoss){++lost;return;}

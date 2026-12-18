@@ -14,6 +14,8 @@ public final class MeshGrowth {
         String profile="legacy";
         boolean oracle,sparseTrials;
         int oracleMaxQueries;
+        boolean steady;
+        int warmupMs=10000,measureMs=20000;
         boolean persistentContacts, noBackground;
         int relayUnderlay, graceMs=2500;
         String relayPolicy="off";
@@ -143,6 +145,9 @@ public final class MeshGrowth {
         int online,peakOnline,activeLinks,cohortSize,replayIndex,replayedInvites;
         long growthEnd,offlineAtGrowth,attemptsAtGrowth;
         final List<long[]> workload=new ArrayList<>(); // time, source, destination, sequence
+        int[][] steadyContacts;
+        long[] steadyOfferCount, steadyWireBefore;
+        long measureStartMs,measureEndMs;
 
         Growth(Config c,MeshRuntime.World w)throws IOException{
             this.c=c;this.w=w;profile=new Profile(c);
@@ -248,7 +253,7 @@ public final class MeshGrowth {
                 for(int i;(i=candidates.next())>=0;)
                     linkTrial(possible.get(i),links.nextDouble()*bound,upProb,downProb);
             }else for(long e:possible)linkTrial(e,links.nextDouble(),upProb,downProb);
-            boolean offers=(c.replay==null||w.joined>=c.target)&&(!c.noBackground||w.joined<c.target);
+            boolean offers=!c.steady&&(c.replay==null||w.joined>=c.target)&&(!c.noBackground||w.joined<c.target);
             if(c.sparseTrials){
                 if(offers){
                     MeshTrials.Cursor sends=new MeshTrials.Cursor(messages,w.joined,c.send);
@@ -295,7 +300,72 @@ public final class MeshGrowth {
             }
             w.at(w.now+MeshRuntime.PUMP_MS,this::pump);
         }
+        static List<Set<Integer>> contactSets(int n){
+            List<Set<Integer>> sets=new ArrayList<>(n);
+            for(int u=0;u<n;u++)sets.add(new TreeSet<>());
+            return sets;
+        }
+        static void addLayers(int n,int layers,Random random,List<Set<Integer>> adjacency,Set<Long> candidates){
+            int[] order=new int[n];
+            for(int layer=0;layer<layers;layer++){
+                for(int u=0;u<n;u++)order[u]=u;
+                for(int u=n-1;u>0;u--){
+                    int j=random.nextInt(u+1),tmp=order[u];order[u]=order[j];order[j]=tmp;
+                }
+                for(int i=0;i<n;i++){
+                    int a=order[i],b=order[(i+1)%n];
+                    candidates.add(MeshRuntime.World.key(Math.max(a,b),Math.min(a,b)));
+                    if(adjacency!=null){adjacency.get(a).add(b);adjacency.get(b).add(a);}
+                }
+            }
+        }
+        void seedSteady()throws Exception{
+            int n=c.target;
+            for(int i=0;i<n;i++)w.join();
+            online=peakOnline=n;
+            Set<Long> candidates=new LinkedHashSet<>();
+            List<Set<Integer>> inferred=contactSets(n);
+            addLayers(n,c.parents,topology,inferred,candidates);
+            steadyContacts=new int[n][];
+            for(int a=0;a<n;a++){
+                Set<Integer> known=inferred.get(a);
+                int[] peers=steadyContacts[a]=new int[known.size()];
+                int i=0;
+                for(int b:known){peers[i++]=b;w.invite(a,b);}
+            }
+            // Extra radio edges are not contacts. Every layer adds at most two per node.
+            addLayers(n,c.relayUnderlay,radio,null,candidates);
+            possible.addAll(candidates);
+            if(c.persistentContacts)for(long e:possible)setLink((int)(e>>>32),(int)e,true);
+        }
+        void nextOffer(MeshLoad load,int node,MeshTrials.Cursor trials){
+            int slot=trials.next();
+            if(slot<0)return;
+            w.at(measureStartMs+(long)slot*c.tickMs,()->{
+                int[] peers=steadyContacts[node];
+                int dst=peers[load.contact(node,slot,peers.length)];
+                ++sendAttempts;++steadyOfferCount[node];
+                submit(node,dst);
+                nextOffer(load,node,trials);
+            });
+        }
+        void runSteady()throws Exception{
+            seedSteady();
+            steadyOfferCount=new long[w.joined];steadyWireBefore=new long[w.joined];
+            w.at(w.now+c.tickMs,this::environment);
+            w.at(w.now+MeshRuntime.PUMP_MS,this::pump);
+            measureStartMs=w.now+c.warmupMs;
+            measureEndMs=measureStartMs+c.measureMs;
+            if(c.warmupMs>0)w.runTo(measureStartMs-1); // Exclude the first offer boundary.
+            for(int u=0;u<w.joined;u++)steadyWireBefore[u]=w.nodes[u].wireBytes;
+            MeshLoad load=new MeshLoad((c.measureMs-1)/c.tickMs+1,c.send,c.seed);
+            for(int u=0;u<w.joined;u++)nextOffer(load,u,load.offers(u));
+            w.runTo(measureEndMs-1);
+            growthEnd=measureEndMs;cohortSize=w.messages.size();offlineAtGrowth=offlineSends;attemptsAtGrowth=sendAttempts;
+            w.runTo(measureEndMs+c.observationMs);
+        }
         void run()throws Exception {
+            if(c.steady){runSteady();return;}
             nextBirth();
             w.at(w.now+c.tickMs,this::environment);
             w.at(w.now+MeshRuntime.PUMP_MS,this::pump);
@@ -350,14 +420,27 @@ public final class MeshGrowth {
                 if(m.delivered>=0&&m.delivered-m.sent<=c.deadlineMs)++deadlineDelivered;
                 if(m.confirmed>=0&&m.confirmed-m.sent<=c.deadlineMs)++deadlineConfirmed;
             }
-            System.out.println("seed,target,joined,stop_ms,arrival_rate_per_sec,tick_ms,ticks,toggle_p,link_up_p,link_down_p,send_p,loss,latency_min_ms,latency_max_ms,parents,online_at_stop,offline_at_stop,peak_online,candidate_edges,active_edges_at_stop,online_trials,offline_trials,went_offline,came_online,links_added,links_dropped,links_removed_by_offline,send_attempts,sent,sent_while_offline,delivered_at_stop,confirmed_at_stop,deadline_ms,contact_eligible,contact_censored,no_contact_by_stop,delivered_from_contact,confirmed_from_contact,send_eligible,send_censored,delivered_from_send,confirmed_from_send,datagram_attempts,random_lost,stale_endpoint,inflight_dropped,queued_events_at_stop,growth_end_ms,background_messages,link_model,replayed_invites,relay_policy,relay_underlay,via_peer,via_peer_by_deadline,wire_bytes,offered_bytes,profile,oracle_feasible,oracle_delivered_by_deadline,oracle_confirmed_by_deadline,p95_gap_ms_among_delivered,peak_routes_per_node,peak_routes_total,peak_contacts_per_node,peak_relay_mail_per_node,peak_relay_receipts_per_node,trial_scheduler,oracle_evaluated");
+            System.out.println("seed,target,joined,stop_ms,arrival_rate_per_sec,tick_ms,ticks,toggle_p,link_up_p,link_down_p,send_p,loss,latency_min_ms,latency_max_ms,parents,online_at_stop,offline_at_stop,peak_online,candidate_edges,active_edges_at_stop,online_trials,offline_trials,went_offline,came_online,links_added,links_dropped,links_removed_by_offline,send_attempts,sent,sent_while_offline,delivered_at_stop,confirmed_at_stop,deadline_ms,contact_eligible,contact_censored,no_contact_by_stop,delivered_from_contact,confirmed_from_contact,send_eligible,send_censored,delivered_from_send,confirmed_from_send,datagram_attempts,random_lost,stale_endpoint,inflight_dropped,queued_events_at_stop,growth_end_ms,background_messages,link_model,replayed_invites,relay_policy,relay_underlay,via_peer,via_peer_by_deadline,wire_bytes,offered_bytes,profile,oracle_feasible,oracle_delivered_by_deadline,oracle_confirmed_by_deadline,p95_gap_ms_among_delivered,peak_routes_per_node,peak_routes_total,peak_contacts_per_node,peak_relay_mail_per_node,peak_relay_receipts_per_node,trial_scheduler,oracle_evaluated,population,measurement_ms,mean_offers_per_node,p95_offers_per_node,max_offers_per_node,measurement_and_drain_wire_bytes,measurement_and_drain_p95_wire_bytes_per_node,measurement_and_drain_max_wire_bytes_per_node");
             Collections.sort(arrivalGap);
             long p95=arrivalGap.isEmpty()?-1:arrivalGap.get((int)Math.ceil(arrivalGap.size()*.95)-1);
+            long wire=0;
+            long offersP95=-1,offersMax=-1,bytesP95=-1,bytesMax=-1;
+            if(c.steady){
+                long[] nodeBytes=new long[w.joined];
+                for(int u=0;u<w.joined;u++){
+                    nodeBytes[u]=w.nodes[u].wireBytes-steadyWireBefore[u];wire+=nodeBytes[u];
+                }
+                long[] sortedOffers=steadyOfferCount.clone();Arrays.sort(sortedOffers);Arrays.sort(nodeBytes);
+                int rank=(int)Math.ceil(w.joined*.95)-1;
+                offersP95=sortedOffers[rank];offersMax=sortedOffers[w.joined-1];
+                bytesP95=nodeBytes[rank];bytesMax=nodeBytes[w.joined-1];
+            }
             Object[] row={c.seed,c.target,w.joined,w.now-1,c.arrivalRate,c.tickMs,ticks,c.toggle,c.linkUp,c.linkDown,c.send,c.loss,c.latencyMin,c.latencyMax,c.parents,
                 online,w.joined-online,peakOnline,possible.size(),activeLinks,onlineTrials,offlineTrials,off,on,linkUp,linkDown,linkRemovedOffline,
                 attemptsAtGrowth,cohortSize,offlineAtGrowth,delivered,confirmed,c.deadlineMs,contactEligible,censored,noContact,contactDelivered,contactConfirmed,eligible,cohortSize-eligible,deadlineDelivered,deadlineConfirmed,
                 w.transmitted,w.lost,w.staleAddress,w.inFlightDrop,w.queue.size(),growthEnd-1,w.messages.size()-cohortSize,c.persistentContacts?"known":"flapping",replayedInvites,c.relayPolicy,c.relayUnderlay,viaPeer,viaPeer30,w.wireBytes,w.offeredBytes,c.profile,c.oracle?feasible:-1,c.oracle?feasibleDelivered:-1,c.oracle?feasibleConfirmed:-1,p95,
-                peakRoutingRecords,peakRoutingRecordsTotal,peakContacts,peakRelayMail,peakRelayReceipts,c.sparseTrials?"sparse":"dense",oracleEvaluated};
+                peakRoutingRecords,peakRoutingRecordsTotal,peakContacts,peakRelayMail,peakRelayReceipts,c.sparseTrials?"sparse":"dense",oracleEvaluated,c.steady?"steady":"growth",
+                c.steady?c.measureMs:-1,c.steady?cohortSize/(double)w.joined:-1,offersP95,offersMax,c.steady?wire:-1,bytesP95,bytesMax};
             StringJoiner csv=new StringJoiner(",");for(Object value:row)csv.add(value.toString());
             System.out.println(csv);
         }
@@ -374,6 +457,25 @@ public final class MeshGrowth {
     }
 
     static void selfTest()throws Exception {
+        Config steady=new Config();
+        steady.steady=true;steady.target=8;steady.parents=2;steady.relayUnderlay=1;
+        steady.send=1;steady.warmupMs=100;steady.tickMs=100;steady.measureMs=350;
+        steady.deadlineMs=100;steady.observationMs=100;
+        try(MeshRuntime.World w=new MeshRuntime.World(8,42,0,20,20)){
+            Growth g=new Growth(steady,w);g.run();
+            MeshRuntime.require(g.cohortSize==32&&g.sendAttempts==32&&w.messages.size()==32,"exactly four offers per node");
+            int[] degree=new int[w.joined];
+            for(long e:g.possible){degree[(int)(e>>>32)]++;degree[(int)e]++;}
+            for(int u=0;u<w.joined;u++){
+                MeshRuntime.require(g.steadyOfferCount[u]==4,"sender quota independent of graph");
+                MeshRuntime.require(degree[u]<=6&&g.steadyContacts[u].length<=4,"bounded physical/social degree");
+            }
+            for(MeshRuntime.Message m:w.messages){
+                MeshRuntime.require(m.sent>=g.measureStartMs&&m.sent<g.measureEndMs,"offers only in measurement window");
+                MeshRuntime.require(Arrays.binarySearch(g.steadyContacts[m.from],m.to)>=0,"send only to fixed known contacts");
+            }
+        }
+        System.out.println("PASS fixed population, fixed offers per sender, contact boundary and no warm-up/drain offers");
         ContactLog windows=new ContactLog();
         windows.change(0,1,true,10);windows.change(0,1,false,25);
         windows.change(1,2,true,45);windows.change(1,2,false,60);
@@ -440,6 +542,7 @@ public final class MeshGrowth {
             String key=args[i];
             if(key.equals("--help")){
                 System.out.println("--target N --arrival-rate nodes/sec --toggle P --tick-ms N --parents N\n"+
+                    "--population growth|steady --warmup-ms N --measure-ms N\n"+
                     "--link-up P --link-down P --send P --loss P --latency-min-ms N --latency-max-ms N\n"+
                     "--deadline-ms N --observe-ms N --link-model flapping|known --seed N\n"+
                     "--messages-csv FILE --replay-csv FILE --self-test\n"+
@@ -450,6 +553,11 @@ public final class MeshGrowth {
             if(i+1==args.length)throw new IllegalArgumentException("Missing value for "+key);
             String v=args[i+1];
             switch(key){
+                case "--population":
+                    if(!Arrays.asList("growth","steady").contains(v))throw new IllegalArgumentException("Invalid population mode");
+                    c.steady=v.equals("steady");break;
+                case "--warmup-ms":c.warmupMs=Integer.parseInt(v);break;
+                case "--measure-ms":c.measureMs=Integer.parseInt(v);break;
                 case "--target":c.target=Integer.parseInt(v);break;
                 case "--arrival-rate":c.arrivalRate=Double.parseDouble(v);break;
                 case "--toggle":c.toggle=MeshRuntime.probability(v);break;
@@ -493,6 +601,9 @@ public final class MeshGrowth {
            c.tickMs<20||c.tickMs>100000||c.parents<0||c.parents>20||c.latencyMin<1||
            c.latencyMax<c.latencyMin||c.latencyMax>100000||c.deadlineMs<1||c.observationMs<0||c.observationMs>300000||c.relayUnderlay<0||c.relayUnderlay>5||c.graceMs<0||c.graceMs>60000||c.oracleMaxQueries<0)
             throw new IllegalArgumentException("Invalid growth configuration");
+        if(c.steady&&(c.target<3||c.parents<1||c.warmupMs<0||c.warmupMs>300000||c.measureMs<1||
+           c.measureMs>300000||c.observationMs<c.deadlineMs||c.replay!=null))
+            throw new IllegalArgumentException("Steady runs require at least three nodes, known contacts, a fixed window and observation >= deadline; do not pass replay CSV.");
         try(MeshRuntime.World w=new MeshRuntime.World(c.target,c.seed,c.loss,c.latencyMin,c.latencyMax)){
             w.peerRelays=!c.relayPolicy.equals("off");w.packedRelays=c.relayPolicy.equals("packed");w.compactRelays=c.relayPolicy.equals("compact");w.pacedRelays=w.compactRelays||c.relayPolicy.equals("paced");
             w.directGraceMs=w.pacedRelays?c.graceMs:0;
