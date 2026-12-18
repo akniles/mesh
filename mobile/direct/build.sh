@@ -14,7 +14,7 @@ core=($s/{Chat,Identity,Net,Broker}.java)
 javac --release 8 -d $w/test "${core[@]}" $s/tests/*.java
 java -ea -cp $w/test mesh.direct.Pair
 java -ea -cp $w/test mesh.direct.Wire
-javac --release 8 -cp "$api" -d $w/classes "${core[@]}" $s/{Phone,Logs}.java
+javac --release 8 -cp "$api" -d $w/classes "${core[@]}" $s/{Phone,Logs,FieldLogs}.java
 jar cf $w/src.jar -C $w/classes .
 $bt/aapt2 compile --dir mobile/android/res -o $w/res.zip
 $bt/aapt2 link -I "$api" --manifest $s/AndroidManifest.xml -o $w/base.apk $w/res.zip

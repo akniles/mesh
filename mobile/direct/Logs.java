@@ -26,16 +26,16 @@ public final class Logs extends ContentProvider {
         try (FileOutputStream stream = new FileOutputStream(file)) {
             stream.write(text.getBytes(StandardCharsets.UTF_8));
         }
-        return uri(file);
+        return uri(context, file);
     }
 
-    private static Uri uri(File file) {
-        return Uri.parse("content://chat.mesh.direct.logs/" + file.getName() + "/" + NAME);
+    private static Uri uri(Context context, File file) {
+        return Uri.parse("content://" + context.getPackageName() + ".logs/" + file.getName() + "/" + NAME);
     }
 
     private File snapshot(Uri requested) {
         File[] files = new File(getContext().getCacheDir(), "diagnostics").listFiles();
-        if (files == null || files.length != 1 || !uri(files[0]).equals(requested)) return null;
+        if (files == null || files.length != 1 || !uri(getContext(), files[0]).equals(requested)) return null;
         return files[0];
     }
 

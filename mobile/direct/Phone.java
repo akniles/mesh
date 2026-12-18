@@ -25,6 +25,7 @@ public final class Phone extends Activity {
             + "Через него проходят зашифрованные данные поиска и, если прямой связи нет, сообщения.";
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Chat chat;
+    private FieldLogs fieldLogs;
     private ConnectivityManager connections;
     private boolean registered, active, sending;
     private String peer, lastText;
@@ -59,7 +60,8 @@ public final class Phone extends Activity {
         super.onCreate(state);
         getWindow().setStatusBarColor(INK);
         getWindow().setNavigationBarColor(INK);
-        try { chat = new Chat(getFilesDir()); }
+        if (getPackageName().endsWith(".field")) fieldLogs = FieldLogs.get(this);
+        try { chat = new Chat(getFilesDir(), Net::new, true, fieldLogs == null ? null : fieldLogs::event); }
         catch (Exception e) {
             LinearLayout box = page();
             label(box, "Не удалось открыть чаты", 24, INK, true);
@@ -91,11 +93,13 @@ public final class Phone extends Activity {
             android.net.wifi.WifiManager wifi=getApplicationContext().getSystemService(android.net.wifi.WifiManager.class);
             lock=wifi.createMulticastLock("mesh-lan");lock.acquire();
         } catch(Exception ignored){}
+        if (fieldLogs != null) fieldLogs.event("FOREGROUND");
         active = true;
         tick.run();
     }
     @Override protected void onPause() {
         if(lock!=null && lock.isHeld())lock.release();
+        if (fieldLogs != null) fieldLogs.event("BACKGROUND");
         active = false;
         ui.removeCallbacks(tick);
         super.onPause(); // Keep transport and network callbacks live while sharing links.
@@ -237,6 +241,7 @@ public final class Phone extends Activity {
         block(body, contacts, 0);
         previous = null;
         refreshContacts();
+        if (fieldLogs != null) action(body, "Диагностика теста", false, v -> fieldSettings());
         action(body, "Поделиться логами", false, v -> shareLogs());
     }
     private void refreshContacts() {
@@ -292,6 +297,35 @@ public final class Phone extends Activity {
     private void share(Intent intent, String title) {
         try { startActivity(Intent.createChooser(intent.setType("text/plain"), title)); }
         catch (ActivityNotFoundException e) { toast("Нет приложений для отправки"); }
+    }
+    private void fieldSettings() {
+        LinearLayout box = layout(false, 20);
+        label(box, "Отправляет на указанный сервер время, смену сети и события доставки. "
+                + "Без текста сообщений, имён, ссылок-приглашений и ключей.", 14, MUTED, false);
+        label(box, fieldLogs.status(), 14, TEAL, true);
+        EditText url = field("https://…/mesh/logs", 240);
+        url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        int builtInUrl = getResources().getIdentifier("mesh_field_endpoint", "string", getPackageName());
+        String current = fieldLogs.endpoint();
+        url.setText(current.isEmpty() && builtInUrl != 0 ? getString(builtInUrl) : current);
+        block(box, url, 8);
+        EditText code = field("Код теста", 128);
+        code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        block(box, code, 8);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Диагностика теста").setView(box)
+                .setNegativeButton("Закрыть", null)
+                .setNeutralButton("Выключить", (d, w) -> fieldLogs.configure("", ""))
+                .setPositiveButton("Включить", null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String address = url.getText().toString().trim();
+            String token = code.getText().toString().trim();
+            if (!FieldLogs.validEndpoint(address)) { url.setError("Нужен HTTPS-адрес /mesh/logs"); return; }
+            if (!token.matches("[A-Za-z0-9_-]{24,128}")) { code.setError("Проверьте код теста"); return; }
+            fieldLogs.configure(address, token);
+            fieldLogs.event("NETWORK " + chat.type);
+            dialog.dismiss();
+        });
     }
     private void shareLogs() {
         try {

@@ -13,6 +13,7 @@ final class Chat {
  final File root;
  final Map<String,Peer> peers=new LinkedHashMap<>();
  final Net net;
+ private final java.util.function.Consumer<String> diagnostics;
  final Set<String> unreadableFiles=new HashSet<>();
  private final ExecutorService storage=Executors.newSingleThreadExecutor(r->{
   Thread t=new Thread(r,"mesh-storage");t.setDaemon(true);return t;
@@ -38,6 +39,10 @@ final class Chat {
  Chat(File dir,boolean online)throws Exception{this(dir,online?Net::new:null,true);}
  // Keep the application state machine and persistence intact under an injected transport.
  Chat(File dir,Function<Chat,Net> transport,boolean threaded)throws Exception{
+  this(dir,transport,threaded,null);
+ }
+ Chat(File dir,Function<Chat,Net> transport,boolean threaded,java.util.function.Consumer<String> diagnostics)throws Exception{
+  this.diagnostics=diagnostics;
   root=dir;Files.createDirectories(dir.toPath());
   File history=new File(root,"events.txt");if(history.isFile())trace.append(new String(Files.readAllBytes(history.toPath()),StandardCharsets.UTF_8));
   File own=new File(root,"profile");
@@ -163,6 +168,7 @@ final class Chat {
  }
  long timestamp(){return net==null?System.currentTimeMillis():net.timestamp();}
  synchronized void log(String s){
+  if(diagnostics!=null)diagnostics.accept(s);
   trace.append(timestamp()).append(' ').append(s).append('\n');
   if(trace.length()>90000)trace.delete(0,trace.indexOf("\n",18000)+1);
   try(FileOutputStream f=new FileOutputStream(new File(root,"events.txt"))){f.write(Identity.utf(trace.toString()));}catch(IOException ignored){}
