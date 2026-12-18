@@ -132,6 +132,9 @@ public final class MeshRuntime {
         final double remoteInvite;
         final Random events, packets;
         final double loss;
+        double currentLoss;
+        boolean pairedPackets;
+        long packetSeed;
         final ArrayList<Message> messages=new ArrayList<>();
         final Map<Long,List<Message>> streams=new HashMap<>();
         final long[] attempted=new long[EVENTS.length], applied=new long[EVENTS.length];
@@ -148,7 +151,7 @@ public final class MeshRuntime {
             this(capacity,null,seed,loss,latencyMin,latencyMax,0);
         }
         private World(int capacity,Graph graph,long seed,double loss,int latencyMin,int latencyMax,double remoteInvite)throws IOException {
-            this.graph=graph;this.loss=loss;this.latencyMin=latencyMin;this.latencyMax=latencyMax;this.remoteInvite=remoteInvite;
+            this.graph=graph;this.loss=loss;this.currentLoss=loss;this.packetSeed=seed;this.latencyMin=latencyMin;this.latencyMax=latencyMax;this.remoteInvite=remoteInvite;
             events=new Random(seed);packets=new Random(seed^0x39e64415bEL);
             nodes=new Node[capacity];links=new Links[capacity];oneWayBlock=new BitSet[capacity];
         }
@@ -238,11 +241,22 @@ public final class MeshRuntime {
                 schedulePacket(from,to,payload,false);
             }
         }
+        // Shared synthetic fate for the same directed link and simulated millisecond.
+        // Independent streams for fate and latency; policy packet volume does not shift them.
+        static long mix(long z){
+            z=(z^(z>>>30))*0xbf58476d1ce4e5b9L;
+            z=(z^(z>>>27))*0x94d049bb133111ebL;
+            return z^(z>>>31);
+        }
         void schedulePacket(Node from,Node to,byte[] packet,boolean broadcast){
             ++transmitted;wireBytes+=packet.length;
-            if(packets.nextDouble()<loss){++lost;return;}
+            long bucket=pairedPackets?mix(packetSeed^mix(now)^key(from.id,to.id)):0;
+            double draw=pairedPackets?(bucket>>>11)*0x1.0p-53:packets.nextDouble();
+            if(draw<currentLoss){++lost;return;}
             InetSocketAddress src=from.address,dst=to.address;
-            at(now+latencyMin+packets.nextInt(latencyMax-latencyMin+1),()->{
+            int spread=latencyMax-latencyMin+1;
+            int latency=latencyMin+(pairedPackets?(int)Math.floorMod(mix(bucket^0xd1b54a32d192ed03L),(long)spread):packets.nextInt(spread));
+            at(now+latency,()->{
                 if(!connected(from,to)||!from.address.equals(src)||!to.address.equals(dst)){++inFlightDrop;return;}
                 ++acceptedAtTransport;
                 String logical=to.app.net.onDatagram(packet,src,broadcast);
