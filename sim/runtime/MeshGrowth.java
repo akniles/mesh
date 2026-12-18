@@ -1,5 +1,6 @@
 package mesh.direct;
 
+import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 
@@ -12,11 +13,55 @@ public final class MeshGrowth {
         Path messages;
     }
 
+    static final class ContactLog {
+        static final class Window {
+            final long start;
+            long end=-1;
+            Window(long start){this.start=start;}
+        }
+        final Map<Long,List<Window>> pairs=new HashMap<>();
+        long key(int a,int b){return MeshRuntime.World.key(Math.max(a,b),Math.min(a,b));}
+        void change(int a,int b,boolean up,long time){
+            List<Window> history=pairs.computeIfAbsent(key(a,b),k->new ArrayList<>());
+            if(up)history.add(new Window(time));
+            else history.get(history.size()-1).end=time;
+        }
+        // Physical opportunity, independent of discovery, ACKs and random packet loss.
+        long first(int a,int b,long sent,long cutoff,int minPacketMs){
+            List<Window> history=pairs.get(key(a,b));
+            if(history==null)return -1;
+            int lo=0,hi=history.size();
+            while(lo<hi){
+                int mid=(lo+hi)/2;
+                long end=history.get(mid).end;
+                if(end>=0&&end<sent+minPacketMs)lo=mid+1;else hi=mid;
+            }
+            for(int i=lo;i<history.size();i++){
+                Window x=history.get(i);
+                long start=Math.max(sent,x.start),end=x.end<0?cutoff:x.end;
+                if(end-start>=minPacketMs)return start;
+            }
+            return -1;
+        }
+    }
+
+    static final class Score {
+        final long first;
+        final boolean eligible, delivered, confirmed;
+        Score(MeshRuntime.Message m,long first,long cutoff,int deadline){
+            this.first=first;
+            eligible=first>=0&&cutoff-first>=deadline;
+            delivered=eligible&&m.delivered>=first&&m.delivered-first<=deadline;
+            confirmed=eligible&&m.confirmed>=first&&m.confirmed-first<=deadline;
+        }
+    }
+
     static final class Growth {
         final Config c;
         final MeshRuntime.World w;
         final Random arrivals, topology, presence, links, messages;
         final ArrayList<Long> possible=new ArrayList<>();
+        final ContactLog contacts=new ContactLog();
         long onlineTrials,offlineTrials,off,on,linkUp,linkDown,linkRemovedOffline,sendAttempts,offlineSends,ticks;
         int online,peakOnline,activeLinks;
 
@@ -59,6 +104,8 @@ public final class MeshGrowth {
                     ++off;--online;
                     int removed=w.links[id].cardinality();
                     activeLinks-=removed;linkRemovedOffline+=removed;
+                    for(int j=w.links[id].nextSetBit(0);j>=0;j=w.links[id].nextSetBit(j+1))
+                        contacts.change(id,j,false,w.now);
                 }else{++on;++online;}
                 w.online(id,!wasOnline);
             }
@@ -68,8 +115,8 @@ public final class MeshGrowth {
                 double draw=links.nextDouble();
                 if(!w.nodes[a].online||!w.nodes[b].online)continue;
                 boolean up=w.links[a].get(b);
-                if(up&&draw<c.linkDown){w.setLink(a,b,false);++linkDown;--activeLinks;}
-                else if(!up&&draw<c.linkUp){w.setLink(a,b,true);++linkUp;++activeLinks;}
+                if(up&&draw<c.linkDown){w.setLink(a,b,false);contacts.change(a,b,false,w.now);++linkDown;--activeLinks;}
+                else if(!up&&draw<c.linkUp){w.setLink(a,b,true);contacts.change(a,b,true,w.now);++linkUp;++activeLinks;}
             }
             for(int id=0;id<w.joined;id++){
                 double draw=messages.nextDouble();int pick=messages.nextInt(Integer.MAX_VALUE);
@@ -89,25 +136,48 @@ public final class MeshGrowth {
             w.at(w.now+MeshRuntime.PUMP_MS,this::pump);
             while(w.joined<c.target)w.next(); // Stop immediately, even before other events at this timestamp.
         }
+        Score score(MeshRuntime.Message m){
+            return new Score(m,contacts.first(m.from,m.to,m.sent,w.now,c.latencyMin),w.now,c.deadlineMs);
+        }
         void report(){
             int delivered=0,confirmed=0,eligible=0,deadlineDelivered=0,deadlineConfirmed=0;
+            int noContact=0,censored=0,contactEligible=0,contactDelivered=0,contactConfirmed=0;
             for(MeshRuntime.Message m:w.messages){
                 MeshRuntime.require(m.sent<=w.now&&m.delivered<=w.now&&m.confirmed<=w.now,"event after cutoff");
                 MeshRuntime.require(m.confirmed<0||(m.delivered>=0&&m.confirmed>=m.delivered),"invalid confirmation");
                 if(m.delivered>=0)++delivered;
                 if(m.confirmed>=0)++confirmed;
+                Score s=score(m);
+                MeshRuntime.require(m.delivered<0||s.first>=0&&s.first<=m.delivered,"delivery without physical contact");
+                if(s.first<0)++noContact;
+                else if(!s.eligible)++censored;
+                else {
+                    ++contactEligible;
+                    if(s.delivered)++contactDelivered;
+                    if(s.confirmed)++contactConfirmed;
+                }
                 if(w.now-m.sent<c.deadlineMs)continue;
                 ++eligible;
                 if(m.delivered>=0&&m.delivered-m.sent<=c.deadlineMs)++deadlineDelivered;
                 if(m.confirmed>=0&&m.confirmed-m.sent<=c.deadlineMs)++deadlineConfirmed;
             }
-            System.out.println("seed,target,joined,stop_ms,arrival_rate_per_sec,tick_ms,ticks,toggle_p,link_up_p,link_down_p,send_p,loss,latency_min_ms,latency_max_ms,parents,online_at_stop,offline_at_stop,peak_online,candidate_edges,active_edges_at_stop,online_trials,offline_trials,went_offline,came_online,links_added,links_dropped,links_removed_by_offline,send_attempts,sent,sent_while_offline,delivered_at_stop,confirmed_at_stop,deadline_ms,deadline_eligible,deadline_censored,delivered_by_deadline,confirmed_by_deadline,datagram_attempts,random_lost,stale_endpoint,inflight_dropped,queued_events_at_stop");
+            System.out.println("seed,target,joined,stop_ms,arrival_rate_per_sec,tick_ms,ticks,toggle_p,link_up_p,link_down_p,send_p,loss,latency_min_ms,latency_max_ms,parents,online_at_stop,offline_at_stop,peak_online,candidate_edges,active_edges_at_stop,online_trials,offline_trials,went_offline,came_online,links_added,links_dropped,links_removed_by_offline,send_attempts,sent,sent_while_offline,delivered_at_stop,confirmed_at_stop,deadline_ms,contact_eligible,contact_censored,no_contact_by_stop,delivered_from_contact,confirmed_from_contact,send_eligible,send_censored,delivered_from_send,confirmed_from_send,datagram_attempts,random_lost,stale_endpoint,inflight_dropped,queued_events_at_stop");
             Object[] row={c.seed,c.target,w.joined,w.now-1,c.arrivalRate,c.tickMs,ticks,c.toggle,c.linkUp,c.linkDown,c.send,c.loss,c.latencyMin,c.latencyMax,c.parents,
                 online,w.joined-online,peakOnline,possible.size(),activeLinks,onlineTrials,offlineTrials,off,on,linkUp,linkDown,linkRemovedOffline,
-                sendAttempts,w.messages.size(),offlineSends,delivered,confirmed,c.deadlineMs,eligible,w.messages.size()-eligible,deadlineDelivered,deadlineConfirmed,
+                sendAttempts,w.messages.size(),offlineSends,delivered,confirmed,c.deadlineMs,contactEligible,censored,noContact,contactDelivered,contactConfirmed,eligible,w.messages.size()-eligible,deadlineDelivered,deadlineConfirmed,
                 w.transmitted,w.lost,w.staleAddress,w.inFlightDrop,w.queue.size()};
             StringJoiner csv=new StringJoiner(",");for(Object value:row)csv.add(value.toString());
             System.out.println(csv);
+        }
+        void reportMessages(Path path)throws IOException {
+            try(BufferedWriter writer=Files.newBufferedWriter(path)){
+                writer.write("from,to,sequence,sent_ms,first_contact_ms,delivered_ms,confirmed_ms,contact_result\n");
+                for(MeshRuntime.Message m:w.messages){
+                    Score s=score(m);
+                    String result=s.first<0?"no_contact":!s.eligible?"censored":s.delivered?"delivered":"miss";
+                    writer.write(m.from+","+m.to+","+m.sequence+","+m.sent+","+s.first+","+m.delivered+","+m.confirmed+","+result+"\n");
+                }
+            }
         }
     }
 
@@ -124,6 +194,20 @@ public final class MeshGrowth {
             MeshRuntime.require(w.queue.peek().time>=w.now,"scheduled work left at cutoff");
         }
         System.out.println("PASS incremental creation, symmetric transitions, edge accounting, exact arrival cutoff");
+        ContactLog log=new ContactLog();
+        log.change(0,1,true,100);
+        log.change(1,0,false,110);
+        log.change(1,0,true,500);
+        MeshRuntime.require(log.first(0,1,1,1000,20)==500,"ignore a link shorter than one packet");
+        MeshRuntime.require(log.first(1,0,510,1000,20)==510,"already connected at send");
+        MeshRuntime.require(log.first(0,1,1,510,20)==-1,"cutoff before minimum overlap");
+        MeshRuntime.require(log.first(0,2,1,1000,20)==-1,"never connected");
+        MeshRuntime.Message m=new MeshRuntime.Message(0,1,1,1);m.delivered=550;m.confirmed=570;
+        Score shortWindow=new Score(m,500,570,100), fullWindow=new Score(m,500,600,100);
+        MeshRuntime.require(!shortWindow.eligible&&fullWindow.delivered&&fullWindow.confirmed,"contact-relative deadline and censoring");
+        m.delivered=601;
+        MeshRuntime.require(!new Score(m,500,700,100).delivered,"late delivery is a miss");
+        System.out.println("PASS first usable contact, no contact, active contact at send, censoring, late delivery");
     }
 
     public static void main(String[] args)throws Exception {
@@ -163,7 +247,7 @@ public final class MeshGrowth {
             throw new IllegalArgumentException("Invalid growth configuration");
         try(MeshRuntime.World w=new MeshRuntime.World(c.target,c.seed,c.loss,c.latencyMin,c.latencyMax)){
             Growth g=new Growth(c,w);g.run();g.report();
-            if(c.messages!=null)MeshRuntime.reportMessages(w,c.messages);
+            if(c.messages!=null)g.reportMessages(c.messages);
         }
     }
 }

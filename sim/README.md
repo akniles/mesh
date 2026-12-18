@@ -157,11 +157,26 @@ as in the fixed-graph mode. Separate random streams drive arrivals, attachment,
 presence, link changes, sends and datagrams.
 
 The run stops **immediately at the 1,000th join**, including offline nodes
-in that count. Pending datagrams and callbacks do not run afterward. Report
-delivery and confirmation at the cutoff for all sends, and separately score a
-fixed deadline from each send for only those messages old enough at cutoff
-(default 5 s). The summary explicitly counts right-censored messages, measures
-on/off transitions against eligible node ticks, and separates topology edges
-from currently active edges. The CSV can be compared across
-seeds. `sim/runtime/growth-results.csv` records seed 42 defaults and one-at-a-time
-changes to churn (`--toggle .12`) and arrival rate (`--arrival-rate 30`).
+in that count. Pending datagrams and callbacks do not run afterward.
+
+**Primary score: delivery within five seconds of first usable direct contact.**
+The simulator records when a direct link between the two online devices is up.
+Starting at the send time, take the first overlap long enough to carry at least
+one packet at the configured minimum one-way latency. If it is already up when
+the message is sent and has sufficient time left, start the clock at send. This
+is a transport opportunity under the simulated LAN, independent of discovery
+success, the random loss draw, or whether the app used the opportunity. The
+five-second clock keeps running through subsequent disconnects.
+
+- No qualifying contact observed by cutoff is a separate count.
+- First contact less than five seconds before cutoff is **censored**, even if
+  the message is already observed delivered. All scored messages get a full
+  window. The actual delivery and ACK are still in the raw cutoff counts.
+- Among messages with a complete window, measure durable delivery and sender
+  confirmation separately. The optional message CSV includes the first
+  qualifying contact timestamp and delivery category. Send-relative latency
+  remains in secondary summary columns for comparability.
+
+`sim/runtime/growth-results.csv` preserves the old send-relative baseline.
+`sim/runtime/growth-contact-results.csv` records the new score on the same
+seed-42 topology and churn, varying `--send .10` and `--send .50`.
