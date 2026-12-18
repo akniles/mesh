@@ -151,3 +151,5 @@ of arbitrary worldwide reachability or eight billion simultaneously online.
 (2) ACK-loss/restart script with separate save and confirmation clocks,
 (3) sequential-contact script with exactly one surviving authorized copy.
 Fix failures before optimizing traffic; then run the first scale sweep.
+
+See [million-node simulator scaling](mesh-simulator-scale.md) for audited hot loops and scheduler results.
