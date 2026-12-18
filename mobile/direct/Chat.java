@@ -6,6 +6,7 @@ import java.security.spec.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.text.SimpleDateFormat;
 import java.nio.charset.StandardCharsets;
 final class Chat {
@@ -34,7 +35,9 @@ final class Chat {
   Peer(Identity id){who=id;}
  }
  Chat(File dir)throws Exception{this(dir,true);}
- Chat(File dir,boolean online)throws Exception{
+ Chat(File dir,boolean online)throws Exception{this(dir,online?Net::new:null,true);}
+ // Keep the application state machine and persistence intact under an injected transport.
+ Chat(File dir,Function<Chat,Net> transport,boolean threaded)throws Exception{
   root=dir;Files.createDirectories(dir.toPath());
   File history=new File(root,"events.txt");if(history.isFile())trace.append(new String(Files.readAllBytes(history.toPath()),StandardCharsets.UTF_8));
   File own=new File(root,"profile");
@@ -54,7 +57,7 @@ final class Chat {
     peers.put(p.who.id,p);
    }catch(Exception e){unreadableFiles.add(f.getName());}
   }
-  net=online?new Net(this):null;log("START contacts="+peers.size()+" unreadable="+unreadableFiles.size());if(net!=null)net.start();
+  net=transport==null?null:transport.apply(this);log("START contacts="+peers.size()+" unreadable="+unreadableFiles.size());if(net!=null&&threaded)net.start();
  }
  static DataInputStream input(File f)throws IOException{return new DataInputStream(new BufferedInputStream(new FileInputStream(f)));}
  interface Writer {void save(DataOutputStream d)throws IOException;}
@@ -119,7 +122,7 @@ final class Chat {
  }
  synchronized void send(String id,String text)throws Exception {
   if(text.trim().isEmpty()||text.length()>500)throw new IOException("Сообщение от 1 до 500 символов");
-  Peer p=peers.get(id);Msg m=new Msg(true,p.sent.size()+1,System.currentTimeMillis(),text);p.messages.add(m);p.sent.add(m);
+  Peer p=peers.get(id);Msg m=new Msg(true,p.sent.size()+1,timestamp(),text);p.messages.add(m);p.sent.add(m);
   try{save(p);}catch(IOException e){p.messages.remove(m);p.sent.remove(m);throw e;}
   p.transcript=null;log("QUEUE p"+index(id)+" #"+m.seq);
  }
@@ -158,8 +161,9 @@ final class Chat {
   if(net!=null)net.seen(id,ep,route,seq>0);
   return id;
  }
+ long timestamp(){return net==null?System.currentTimeMillis():net.timestamp();}
  synchronized void log(String s){
-  trace.append(System.currentTimeMillis()).append(' ').append(s).append('\n');
+  trace.append(timestamp()).append(' ').append(s).append('\n');
   if(trace.length()>90000)trace.delete(0,trace.indexOf("\n",18000)+1);
   try(FileOutputStream f=new FileOutputStream(new File(root,"events.txt"))){f.write(Identity.utf(trace.toString()));}catch(IOException ignored){}
  }

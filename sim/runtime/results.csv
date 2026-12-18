@@ -1,0 +1,4 @@
+nodes,turns,opportunities,turn_ms,drain_ms,seed,loss,p1,p2,p3,p4,p5,sent,delivered,confirmed,delivered_unconfirmed,delivery_p50_ms,delivery_p95_ms,confirm_p50_ms,confirm_p95_ms,emitted,transmitted,random_lost,unreachable,stale_endpoint,inflight_dropped,arrived,link_up_attempted,link_up_applied,offline_attempted,offline_applied,message_attempted,message_applied,online_attempted,online_applied,link_down_attempted,link_down_applied
+12,100,4,500,20000,42,0.00000,0.65000,0.22000,0.80000,0.28000,0.22000,208,143,141,2,7988,26672,8045,28689,816,437,0,80,96,4,432,262,57,86,53,305,208,119,50,87,17
+12,100,4,500,20000,42,0.20000,0.65000,0.22000,0.80000,0.28000,0.22000,208,134,131,3,10566,32147,11088,32243,841,462,86,79,96,6,369,262,57,86,53,305,208,119,50,87,17
+12,100,4,500,20000,42,0.40000,0.65000,0.22000,0.80000,0.28000,0.22000,208,103,96,7,13843,38502,14683,40520,865,510,226,70,77,2,282,262,57,86,53,305,208,119,50,87,17

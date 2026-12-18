@@ -52,3 +52,59 @@ dynamic connectivity; it does not claim logarithmic worst-case online edge updat
 online algorithm, see [Holm, de Lichtenberg and Thorup](https://www.cs.princeton.edu/courses/archive/fall07/cos521/handouts/poly.pdf).
 For packet, interference or MAC-level questions, use [ns-3](https://www2.nsnam.org/about/what-is-ns-3/);
 this model needs only graph events and deliberately leaves those layers out.
+
+## Run the actual Mesh Direct client core on a virtual LAN
+
+Use this harness for **implemented behavior**; the C++ models above are analytical baselines.
+
+```sh
+bash sim/runtime/run.sh --self-test
+bash sim/runtime/run.sh --seed 42 --loss .20 --messages-csv /tmp/mesh-messages.csv
+```
+
+Each virtual node runs the same Java `Chat`, `Identity` and `Net` logic as the
+desktop and Android clients, with its own keys and on-disk profile. The scheduler
+runs the existing network tick and hands encrypted datagrams to the existing
+receive handler. Only the clock and UDP transport are replaced: discovery,
+route cache, encryption, retry timing, durable receive and cumulative ACK all
+run in the app. No node is told the topology or sees another node's store. The
+harness observes those stores only to score actual delivery and confirmation.
+No live traffic, physical radios, Android/Swing UI, STUN, or MQTT is exercised.
+
+Each turn contains several opportunities (default 4 per 500 ms). In **each**
+opportunity, independently flip five Bernoulli coins. Schedule selected events
+at random offsets within the turn, interleaved with packet arrivals and client
+ticks (every 100 ms). A single turn can have several events of the same kind or
+different kinds; the probabilities need not sum to one. Equal timestamps use a
+stable FIFO tie-break. Ineligible events are counted as no-ops.
+
+| Coin | Default | Action |
+| --- | ---: | --- |
+| p1 | .65 | Pick a node and a ring neighbor; bring up the link if both are online. |
+| p2 | .22 | Pick a node to go offline; remove its active links. |
+| p3 | .80 | Pick an online sender by sampling a node without redrawing; send to a random known neighbor, who may be offline. |
+| p4 | .28 | Pick a node to come online with a new endpoint; old links are not restored. |
+| p5 | .22 | Pick a node and known neighbor; remove their link if active. |
+
+All nodes initially have two known ring neighbors (one for a two-node run);
+there are no initial links. Discovery broadcasts are delivered only to active
+neighbors. Frames take 20–80 ms, can be independently lost in either direction
+(`--loss`), and can drop in flight if the link or endpoint changes. Each run has
+a 20-second virtual drain with no new external events by default. World events
+and packet loss have separate RNGs: holding seed and event parameters fixed
+preserves the external scenario when varying loss. Keys and nonces still use
+the app's normal cryptographic RNG.
+
+The summary reports sends, durable deliveries, sender confirmations, losses,
+stale addresses and p50/p95 latencies among observed successes. Optional
+`--messages-csv` gives the times of each message's two journeys; -1 means
+unobserved by the cutoff. The scripted self-test drops the receiver-to-sender
+direction, restarts the receiver, checks that the receiver stores one copy,
+and confirms the message once the reverse path comes back. It also checks
+that a live two-hop path does not deliver through an unimplemented relay.
+
+The JVM scheduler was chosen to run the real Java core with no language bridge.
+[ns-3's scheduler](https://www2.nsnam.org/docs/release/3.45/manual/html/events.html)
+is a good fit when testing IP, Wi-Fi, contention, or radio models. This harness
+tests app behavior on a synthetic virtual LAN and makes no performance claim
+about a real network.

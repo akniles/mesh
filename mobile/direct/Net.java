@@ -4,8 +4,18 @@ import java.util.*;
 import java.nio.*;
 import java.io.*;
 import java.util.concurrent.*;
+import java.util.function.LongSupplier;
 final class Net extends Thread {
  final Chat chat;
+ // Only time and datagram I/O are replaced in the virtual run.
+ interface Datagrams { void send(byte[] payload,InetSocketAddress destination); }
+ private final LongSupplier clock;
+ private final Datagrams virtual;
+ private static final InetAddress BROADCAST;
+ static {
+  try { BROADCAST=InetAddress.getByAddress(new byte[]{-1,-1,-1,-1}); }
+  catch(UnknownHostException e){throw new AssertionError(e);}
+ }
  volatile boolean stop,dirty=true;
  volatile String candidates="";
  volatile DatagramSocket udp;
@@ -22,10 +32,14 @@ final class Net extends Thread {
  }
  final Map<String,Path> paths=new HashMap<>();
  final BlockingQueue<byte[]> incoming=new ArrayBlockingQueue<>(64);
- Net(Chat c){super("mesh-network");chat=c;setDaemon(true);}
+ Net(Chat c){this(c,()->System.nanoTime()/1000000,null);}
+ Net(Chat c,LongSupplier clock,Datagrams virtual){
+  super("mesh-network");chat=c;this.clock=clock;this.virtual=virtual;setDaemon(true);
+ }
  void reset(){dirty=true;}
  void shutdown(){stop=true;interrupt();}
- long now(){return System.nanoTime()/1000000;}
+ long now(){return clock.getAsLong();}
+ long timestamp(){return virtual==null?System.currentTimeMillis():now();}
  Path path(String id){return paths.computeIfAbsent(id,k->new Path());}
  void seen(String id,String ep,String route,boolean data){
   Path p=path(id);
@@ -44,6 +58,7 @@ final class Net extends Thread {
   cleanup();dirty=false;
   for(Chat.Peer p:chat.peers.values())p.state="Нет связи";
   if(chat.me==null||chat.type.equals("OFFLINE"))return;
+  if(virtual!=null){if(chat.web)throw new IllegalStateException("Virtual transport is LAN-only");chat.log("UDP_OPEN");return;}
   udp=new DatagramSocket();udp.setBroadcast(true);udp.setSoTimeout(90);
   try{lan=new DatagramSocket(null);lan.setReuseAddress(true);lan.bind(new InetSocketAddress(PORT));lan.setSoTimeout(20);}
   catch(Exception e){if(lan!=null)lan.close();lan=null;chat.log("LAN_BIND_ERROR");}
@@ -73,13 +88,21 @@ final class Net extends Thread {
   try{
    DatagramPacket packet=new DatagramPacket(new byte[4097],4097);socket.receive(packet);
    byte[] b=Arrays.copyOf(packet.getData(),packet.getLength());
-   synchronized(chat){if(dirty||stop||mapped(b))return;
-    String id=chat.accept(b,socket==lan?"LAN":"UDP");if(id==null)return;
-    Path p=path(id);p.direct=(InetSocketAddress)packet.getSocketAddress();p.directAt=now();if(socket==lan)p.reply=true;
-   }
+   onDatagram(b,(InetSocketAddress)packet.getSocketAddress(),socket==lan);
   }catch(Exception ignored){}
  }
- void send(byte[] b,InetSocketAddress addr){if(addr!=null)try{udp.send(new DatagramPacket(b,b.length,addr));}catch(IOException ignored){}}
+ void onDatagram(byte[] bytes,InetSocketAddress from,boolean broadcast)throws Exception{
+  synchronized(chat){
+   if(dirty||stop||chat.me==null||chat.type.equals("OFFLINE")||mapped(bytes))return;
+   String id=chat.accept(bytes,broadcast?"LAN":"UDP");if(id==null)return;
+   Path p=path(id);p.direct=from;p.directAt=now();if(broadcast)p.reply=true;
+  }
+ }
+ void send(byte[] b,InetSocketAddress addr){
+  if(addr==null)return;
+  if(virtual!=null){virtual.send(b,addr);return;}
+  try{udp.send(new DatagramPacket(b,b.length,addr));}catch(IOException ignored){}
+ }
  void tick(String id)throws Exception{
   Chat.Peer peer=chat.peers.get(id);Path p=path(id);long t=now();
   boolean direct=p.direct!=null&&t-p.directAt<9000;
@@ -91,7 +114,7 @@ final class Net extends Thread {
   if(t>=p.discovery){
    byte[] hello=chat.packet(id,false);
    if(!direct){
-    send(hello,new InetSocketAddress(InetAddress.getByName("255.255.255.255"),PORT));
+    send(hello,new InetSocketAddress(BROADCAST,PORT));
     send(hello,p.probe);if(p.direct!=null)send(hello,p.direct);
    }
    if(broker!=null&&broker.online()&&!direct)broker.offer(peer.who.topic(),hello);
@@ -104,17 +127,27 @@ final class Net extends Thread {
    p.next=t+(waiting?750:2700);p.reply=false;
   }
  }
+ private void tickAll()throws Exception{
+  if(dirty||stop)return;
+  if(chat.web&&now()>=stunAt)stun();
+  for(int i=0;i<8;i++){byte[] b=incoming.poll();if(b==null)break;try{chat.accept(b,"MQTT");}catch(Exception ignored){}}
+  for(String id:chat.ids())tick(id);
+ }
+ void pump()throws Exception{
+  if(virtual==null)throw new IllegalStateException("Production transport is threaded");
+  synchronized(chat){
+   if(stop)return;
+   if(dirty)open();
+   if(chat.me!=null&&!chat.type.equals("OFFLINE"))tickAll();
+  }
+ }
  @Override public void run(){
   try{while(!stop){
    try{
     synchronized(chat){if(dirty)open();}
     if(udp==null){Thread.sleep(150);continue;}
     receive(udp);receive(lan);
-    synchronized(chat){if(dirty||stop)continue;
-     if(chat.web&&now()>=stunAt)stun();
-     for(int i=0;i<8;i++){byte[] b=incoming.poll();if(b==null)break;try{chat.accept(b,"MQTT");}catch(Exception ignored){}}
-     for(String id:chat.ids())tick(id);
-    }
+    synchronized(chat){tickAll();}
    }catch(InterruptedException e){break;}catch(Exception e){chat.log("RETRY "+e.getClass().getSimpleName());dirty=true;try{Thread.sleep(1500);}catch(InterruptedException x){break;}}
   }}finally{cleanup();}
  }
