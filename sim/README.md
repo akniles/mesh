@@ -146,6 +146,11 @@ every joined node. It takes an online node offline or brings an offline node
 online with a fresh endpoint. Going offline removes incident links. Both
 endpoints must be online before a link can appear (`--link-up`, default .35);
 an active link can disappear independently (`--link-down`, default .15).
+This is the default `--link-model flapping` scenario. For a comparison,
+use `--link-model known`: an invited pair
+has a physical edge whenever both endpoints are online. The devices still
+need to rediscover their current endpoints and buffers still run through
+the real app; the simulator does not inject a UDP route into the app.
 
 Each tick requests a send from each node with probability `--send` (default
 .10). The destination is chosen from that node's actual Mesh contacts; an
@@ -156,20 +161,23 @@ link changes and sends; app pumps and packet callbacks use the virtual clock
 as in the fixed-graph mode. Separate random streams drive arrivals, attachment,
 presence, link changes, sends and datagrams.
 
-The run stops **immediately at the 1,000th join**, including offline nodes
-in that count. Pending datagrams and callbacks do not run afterward.
+The cohort is frozen at the 1,000th join (offline nodes count). By default
+the simulator observes another 60 seconds with a fixed population. Background
+traffic, presence, link changes and packet callbacks continue. Only messages
+queued during growth are scored. Set `--observe-ms 0` for the historical
+cutoff immediately at the target join.
 
-**Primary score: delivery within five seconds of first usable direct contact.**
+**Primary score: delivery within 30 seconds of first usable direct contact.**
 The simulator records when a direct link between the two online devices is up.
 Starting at the send time, take the first overlap long enough to carry at least
 one packet at the configured minimum one-way latency. If it is already up when
 the message is sent and has sufficient time left, start the clock at send. This
 is a transport opportunity under the simulated LAN, independent of discovery
 success, the random loss draw, or whether the app used the opportunity. The
-five-second clock keeps running through subsequent disconnects.
+deadline clock keeps running through subsequent disconnects.
 
 - No qualifying contact observed by cutoff is a separate count.
-- First contact less than five seconds before cutoff is **censored**, even if
+- First contact less than the configured deadline before cutoff is **censored**, even if
   the message is already observed delivered. All scored messages get a full
   window. The actual delivery and ACK are still in the raw cutoff counts.
 - Among messages with a complete window, measure durable delivery and sender
@@ -178,5 +186,30 @@ five-second clock keeps running through subsequent disconnects.
   remains in secondary summary columns for comparability.
 
 `sim/runtime/growth-results.csv` preserves the old send-relative baseline.
-`sim/runtime/growth-contact-results.csv` records the new score on the same
-seed-42 topology and churn, varying `--send .10` and `--send .50`.
+`sim/runtime/growth-contact-results.csv` records the historical five-second
+score at the growth cutoff, varying `--send .10` and `--send .50`.
+`sim/runtime/growth-30s-results.csv` compares the two link models over the
+same growth cohort. To rerun it:
+
+```sh
+bash sim/runtime/run.sh growth --send .50 --deadline-ms 5000 --observe-ms 0 --link-model flapping \
+  --messages-csv /tmp/mesh-original-cohort.csv
+for model in flapping known; do
+  bash sim/runtime/run.sh growth --send .50 --deadline-ms 30000 --observe-ms 60000 \
+    --link-model "$model" --replay-csv /tmp/mesh-original-cohort.csv \
+    --messages-csv "/tmp/mesh-${model}-30s.csv"
+done
+```
+
+Replay preserves sender, receiver, original send time and per-pair
+sequence. If the alternate topology has not revealed one of these known
+contacts yet, replay imports that contact explicitly. Post-growth sends are
+background load and can differ because the address books evolve.
+
+Seed 42, send probability .50: on the exact 2,383 messages scored in the
+original five-second comparison, 1,081 met the old deadline and 1,796 met
+30 seconds with the same flapping links. Of the 7,432 messages eligible
+under both 30-second models, 5,520 were delivered with flapping links and
+6,780 with known links. Another 329 messages were eligible only with known
+links. This measures a virtual UDP network and does not model HiveMQ or
+peer-mediated forwarding.

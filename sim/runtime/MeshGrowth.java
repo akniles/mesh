@@ -7,10 +7,11 @@ import java.util.*;
 /** Drives the same virtual UDP adapters and actual Mesh applications as MeshRuntime. */
 public final class MeshGrowth {
     static final class Config {
-        int target=1000,parents=2,tickMs=500,deadlineMs=5000,latencyMin=20,latencyMax=80;
+        int target=1000,parents=2,tickMs=500,deadlineMs=30000,observationMs=60000,latencyMin=20,latencyMax=80;
         long seed=42;
         double arrivalRate=60,toggle=.04,linkUp=.35,linkDown=.15,send=.10,loss=.20;
-        Path messages;
+        Path messages,replay;
+        boolean persistentContacts;
     }
 
     static final class ContactLog {
@@ -63,15 +64,26 @@ public final class MeshGrowth {
         final ArrayList<Long> possible=new ArrayList<>();
         final ContactLog contacts=new ContactLog();
         long onlineTrials,offlineTrials,off,on,linkUp,linkDown,linkRemovedOffline,sendAttempts,offlineSends,ticks;
-        int online,peakOnline,activeLinks;
+        int online,peakOnline,activeLinks,cohortSize,replayIndex,replayedInvites;
+        long growthEnd,offlineAtGrowth,attemptsAtGrowth;
+        final List<long[]> workload=new ArrayList<>(); // time, source, destination, sequence
 
-        Growth(Config c,MeshRuntime.World w){
+        Growth(Config c,MeshRuntime.World w)throws IOException{
             this.c=c;this.w=w;
             arrivals=new Random(c.seed^0x9e3779b97f4a7c15L);
             topology=new Random(c.seed^0xd1b54a32d192ed03L);
             presence=new Random(c.seed^0x94d049bb133111ebL);
             links=new Random(c.seed^0x8538bc3cd12905afL);
             messages=new Random(c.seed^0xda942042e4dd58b5L);
+            if(c.replay!=null)try(BufferedReader in=Files.newBufferedReader(c.replay)){
+                String header=in.readLine();
+                if(header==null||!header.startsWith("from,to,sequence,sent_ms,"))
+                    throw new IllegalArgumentException("Expected a growth --messages-csv file");
+                for(String line;(line=in.readLine())!=null;){
+                    String[] a=line.split(",");
+                    workload.add(new long[]{Long.parseLong(a[3]),Integer.parseInt(a[0]),Integer.parseInt(a[1]),Integer.parseInt(a[2])});
+                }
+            }
         }
 
         void nextBirth(){
@@ -87,10 +99,18 @@ public final class MeshGrowth {
             for(int j=id-k;j<id;j++){int b=topology.nextInt(j+1);if(!selected.add(b))selected.add(j);}
             for(int b:selected){
                 possible.add(((long)id<<32)|b);
-                // One-sided invite only; a candidate edge starts down.
-                w.invite(id,b);
+                w.invite(id,b); // One-sided invite; the peer learns the reverse contact from Mesh.
+                if(c.persistentContacts&&w.nodes[b].online)setLink(id,b,true);
             }
             if(w.joined<c.target)nextBirth();
+        }
+        void setLink(int a,int b,boolean up){
+            w.setLink(a,b,up);contacts.change(a,b,up,w.now);
+            if(up){++linkUp;++activeLinks;}else{++linkDown;--activeLinks;}
+        }
+        void submit(int from,int to)throws Exception {
+            w.message(from,to);
+            if(!w.nodes[from].online)++offlineSends;
         }
         void environment()throws Exception {
             ++ticks;
@@ -115,17 +135,26 @@ public final class MeshGrowth {
                 double draw=links.nextDouble();
                 if(!w.nodes[a].online||!w.nodes[b].online)continue;
                 boolean up=w.links[a].get(b);
-                if(up&&draw<c.linkDown){w.setLink(a,b,false);contacts.change(a,b,false,w.now);++linkDown;--activeLinks;}
-                else if(!up&&draw<c.linkUp){w.setLink(a,b,true);contacts.change(a,b,true,w.now);++linkUp;++activeLinks;}
+                if(c.persistentContacts){if(!up)setLink(a,b,true);}
+                else if(up&&draw<c.linkDown)setLink(a,b,false);
+                else if(!up&&draw<c.linkUp)setLink(a,b,true);
             }
             for(int id=0;id<w.joined;id++){
                 double draw=messages.nextDouble();int pick=messages.nextInt(Integer.MAX_VALUE);
-                if(draw>=c.send)continue;
+                if(draw>=c.send||c.replay!=null&&w.joined<c.target)continue;
                 ++sendAttempts;
                 String[] ids=w.nodes[id].app.ids();
                 if(ids.length==0)continue;
-                w.message(id,w.ids.get(ids[pick%ids.length]));
-                if(!w.nodes[id].online)++offlineSends;
+                submit(id,w.ids.get(ids[pick%ids.length]));
+            }
+            if(c.replay!=null&&w.joined<c.target)while(replayIndex<workload.size()&&workload.get(replayIndex)[0]==w.now){
+                long[] m=workload.get(replayIndex++);
+                int from=(int)m[1],to=(int)m[2];
+                // Replay the original selection of known contacts even if reverse discovery differs.
+                if(w.invite(from,to))++replayedInvites;
+                ++sendAttempts;
+                submit(from,to);
+                MeshRuntime.require(w.messages.get(w.messages.size()-1).sequence==m[3],"replay sequence mismatch");
             }
             w.at(w.now+c.tickMs,this::environment);
         }
@@ -134,7 +163,10 @@ public final class MeshGrowth {
             nextBirth();
             w.at(w.now+c.tickMs,this::environment);
             w.at(w.now+MeshRuntime.PUMP_MS,this::pump);
-            while(w.joined<c.target)w.next(); // Stop immediately, even before other events at this timestamp.
+            while(w.joined<c.target)w.next();
+            growthEnd=w.now;cohortSize=w.messages.size();offlineAtGrowth=offlineSends;attemptsAtGrowth=sendAttempts;
+            MeshRuntime.require(c.replay==null||replayIndex==workload.size(),"unused replay rows");
+            if(c.observationMs>0)w.runTo(growthEnd+c.observationMs);
         }
         Score score(MeshRuntime.Message m){
             return new Score(m,contacts.first(m.from,m.to,m.sent,w.now,c.latencyMin),w.now,c.deadlineMs);
@@ -142,7 +174,7 @@ public final class MeshGrowth {
         void report(){
             int delivered=0,confirmed=0,eligible=0,deadlineDelivered=0,deadlineConfirmed=0;
             int noContact=0,censored=0,contactEligible=0,contactDelivered=0,contactConfirmed=0;
-            for(MeshRuntime.Message m:w.messages){
+            for(MeshRuntime.Message m:w.messages.subList(0,cohortSize)){
                 MeshRuntime.require(m.sent<=w.now&&m.delivered<=w.now&&m.confirmed<=w.now,"event after cutoff");
                 MeshRuntime.require(m.confirmed<0||(m.delivered>=0&&m.confirmed>=m.delivered),"invalid confirmation");
                 if(m.delivered>=0)++delivered;
@@ -161,18 +193,18 @@ public final class MeshGrowth {
                 if(m.delivered>=0&&m.delivered-m.sent<=c.deadlineMs)++deadlineDelivered;
                 if(m.confirmed>=0&&m.confirmed-m.sent<=c.deadlineMs)++deadlineConfirmed;
             }
-            System.out.println("seed,target,joined,stop_ms,arrival_rate_per_sec,tick_ms,ticks,toggle_p,link_up_p,link_down_p,send_p,loss,latency_min_ms,latency_max_ms,parents,online_at_stop,offline_at_stop,peak_online,candidate_edges,active_edges_at_stop,online_trials,offline_trials,went_offline,came_online,links_added,links_dropped,links_removed_by_offline,send_attempts,sent,sent_while_offline,delivered_at_stop,confirmed_at_stop,deadline_ms,contact_eligible,contact_censored,no_contact_by_stop,delivered_from_contact,confirmed_from_contact,send_eligible,send_censored,delivered_from_send,confirmed_from_send,datagram_attempts,random_lost,stale_endpoint,inflight_dropped,queued_events_at_stop");
+            System.out.println("seed,target,joined,stop_ms,arrival_rate_per_sec,tick_ms,ticks,toggle_p,link_up_p,link_down_p,send_p,loss,latency_min_ms,latency_max_ms,parents,online_at_stop,offline_at_stop,peak_online,candidate_edges,active_edges_at_stop,online_trials,offline_trials,went_offline,came_online,links_added,links_dropped,links_removed_by_offline,send_attempts,sent,sent_while_offline,delivered_at_stop,confirmed_at_stop,deadline_ms,contact_eligible,contact_censored,no_contact_by_stop,delivered_from_contact,confirmed_from_contact,send_eligible,send_censored,delivered_from_send,confirmed_from_send,datagram_attempts,random_lost,stale_endpoint,inflight_dropped,queued_events_at_stop,growth_end_ms,background_messages,link_model,replayed_invites");
             Object[] row={c.seed,c.target,w.joined,w.now-1,c.arrivalRate,c.tickMs,ticks,c.toggle,c.linkUp,c.linkDown,c.send,c.loss,c.latencyMin,c.latencyMax,c.parents,
                 online,w.joined-online,peakOnline,possible.size(),activeLinks,onlineTrials,offlineTrials,off,on,linkUp,linkDown,linkRemovedOffline,
-                sendAttempts,w.messages.size(),offlineSends,delivered,confirmed,c.deadlineMs,contactEligible,censored,noContact,contactDelivered,contactConfirmed,eligible,w.messages.size()-eligible,deadlineDelivered,deadlineConfirmed,
-                w.transmitted,w.lost,w.staleAddress,w.inFlightDrop,w.queue.size()};
+                attemptsAtGrowth,cohortSize,offlineAtGrowth,delivered,confirmed,c.deadlineMs,contactEligible,censored,noContact,contactDelivered,contactConfirmed,eligible,cohortSize-eligible,deadlineDelivered,deadlineConfirmed,
+                w.transmitted,w.lost,w.staleAddress,w.inFlightDrop,w.queue.size(),growthEnd-1,w.messages.size()-cohortSize,c.persistentContacts?"known":"flapping",replayedInvites};
             StringJoiner csv=new StringJoiner(",");for(Object value:row)csv.add(value.toString());
             System.out.println(csv);
         }
         void reportMessages(Path path)throws IOException {
             try(BufferedWriter writer=Files.newBufferedWriter(path)){
                 writer.write("from,to,sequence,sent_ms,first_contact_ms,delivered_ms,confirmed_ms,contact_result\n");
-                for(MeshRuntime.Message m:w.messages){
+                for(MeshRuntime.Message m:w.messages.subList(0,cohortSize)){
                     Score s=score(m);
                     String result=s.first<0?"no_contact":!s.eligible?"censored":s.delivered?"delivered":"miss";
                     writer.write(m.from+","+m.to+","+m.sequence+","+m.sent+","+s.first+","+m.delivered+","+m.confirmed+","+result+"\n");
@@ -182,7 +214,7 @@ public final class MeshGrowth {
     }
 
     static void selfTest()throws Exception {
-        Config c=new Config();c.target=20;c.arrivalRate=10;c.tickMs=100;c.toggle=1;c.send=0;
+        Config c=new Config();c.target=20;c.arrivalRate=10;c.tickMs=100;c.toggle=1;c.send=0;c.observationMs=0;c.persistentContacts=false;
         try(MeshRuntime.World w=new MeshRuntime.World(c.target,c.seed,0,20,20)){
             Growth g=new Growth(c,w);g.run();
             MeshRuntime.require(w.joined==20&&!w.queue.isEmpty(),"stop at the twentieth arrival");
@@ -194,6 +226,19 @@ public final class MeshGrowth {
             MeshRuntime.require(w.queue.peek().time>=w.now,"scheduled work left at cutoff");
         }
         System.out.println("PASS incremental creation, symmetric transitions, edge accounting, exact arrival cutoff");
+        Config known=new Config();
+        known.target=25;known.arrivalRate=50;known.toggle=.12;known.send=0;
+        known.persistentContacts=true;known.observationMs=3000;
+        try(MeshRuntime.World w=new MeshRuntime.World(known.target,known.seed,0,20,20)){
+            Growth g=new Growth(known,w);g.run();
+            MeshRuntime.require(w.joined==25&&w.now-g.growthEnd==3000,"post-growth observation with fixed population");
+            for(long e:g.possible){
+                int a=(int)(e>>>32),b=(int)e;
+                MeshRuntime.require(w.links[a].get(b)==(w.nodes[a].online&&w.nodes[b].online),
+                    "known direct edges follow endpoint presence");
+            }
+        }
+        System.out.println("PASS continuing observation and restoring all online known links");
         ContactLog log=new ContactLog();
         log.change(0,1,true,100);
         log.change(1,0,false,110);
@@ -218,7 +263,8 @@ public final class MeshGrowth {
             if(key.equals("--help")){
                 System.out.println("--target N --arrival-rate nodes/sec --toggle P --tick-ms N --parents N\n"+
                     "--link-up P --link-down P --send P --loss P --latency-min-ms N --latency-max-ms N\n"+
-                    "--deadline-ms N --seed N --messages-csv FILE --self-test");
+                    "--deadline-ms N --observe-ms N --link-model flapping|known --seed N\n"+
+                    "--messages-csv FILE --replay-csv FILE --self-test");
                 return;
             }
             if(i+1==args.length)throw new IllegalArgumentException("Missing value for "+key);
@@ -235,6 +281,11 @@ public final class MeshGrowth {
                 case "--loss":c.loss=MeshRuntime.probability(v);break;
                 case "--latency-min-ms":c.latencyMin=Integer.parseInt(v);break;
                 case "--latency-max-ms":c.latencyMax=Integer.parseInt(v);break;
+                case "--observe-ms":c.observationMs=Integer.parseInt(v);break;
+                case "--link-model":
+                    if(!v.equals("known")&&!v.equals("flapping"))throw new IllegalArgumentException("Unknown link model "+v);
+                    c.persistentContacts=v.equals("known");break;
+                case "--replay-csv":c.replay=Paths.get(v);break;
                 case "--deadline-ms":c.deadlineMs=Integer.parseInt(v);break;
                 case "--seed":c.seed=Long.parseLong(v);break;
                 case "--messages-csv":c.messages=Paths.get(v);break;
@@ -243,7 +294,7 @@ public final class MeshGrowth {
         }
         if(c.target<1||c.target>2000||!Double.isFinite(c.arrivalRate)||c.arrivalRate<1||c.arrivalRate>1000||
            c.tickMs<20||c.tickMs>100000||c.parents<0||c.parents>20||c.latencyMin<1||
-           c.latencyMax<c.latencyMin||c.latencyMax>100000||c.deadlineMs<1)
+           c.latencyMax<c.latencyMin||c.latencyMax>100000||c.deadlineMs<1||c.observationMs<0||c.observationMs>300000)
             throw new IllegalArgumentException("Invalid growth configuration");
         try(MeshRuntime.World w=new MeshRuntime.World(c.target,c.seed,c.loss,c.latencyMin,c.latencyMax)){
             Growth g=new Growth(c,w);g.run();g.report();
