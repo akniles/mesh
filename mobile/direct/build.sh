@@ -10,7 +10,7 @@ s=mobile/direct
 w=$(mktemp -d)
 trap 'rm -rf "$w"' EXIT
 mkdir -p $w/{dex,classes,pc} dist
-core=($s/{Chat,Identity,Net,Broker}.java)
+core=($s/{Chat,Identity,Net,Broker,PeerRelay}.java)
 javac --release 8 -d $w/test "${core[@]}" $s/tests/*.java
 java -ea -cp $w/test mesh.direct.Pair
 java -ea -cp $w/test mesh.direct.Wire

@@ -91,17 +91,24 @@ final class Net extends Thread {
    onDatagram(b,(InetSocketAddress)packet.getSocketAddress(),socket==lan);
   }catch(Exception ignored){}
  }
- void onDatagram(byte[] bytes,InetSocketAddress from,boolean broadcast)throws Exception{
+ String onDatagram(byte[] bytes,InetSocketAddress from,boolean broadcast)throws Exception{
   synchronized(chat){
-   if(dirty||stop||chat.me==null||chat.type.equals("OFFLINE")||mapped(bytes))return;
-   String id=chat.accept(bytes,broadcast?"LAN":"UDP");if(id==null)return;
-   Path p=path(id);p.direct=from;p.directAt=now();if(broadcast)p.reply=true;
+   if(dirty||stop||chat.me==null||chat.type.equals("OFFLINE")||mapped(bytes))return null;
+   String id=chat.accept(bytes,broadcast?"LAN":"UDP");if(id==null)return null;
+   // An authenticated inner packet says nothing about the original sender's network address.
+   if(id.startsWith("!"))return id.substring(1);
+   Path p=path(id);p.direct=from;p.directAt=now();if(broadcast)p.reply=true;return id;
   }
  }
  void send(byte[] b,InetSocketAddress addr){
   if(addr==null)return;
   if(virtual!=null){virtual.send(b,addr);return;}
   try{udp.send(new DatagramPacket(b,b.length,addr));}catch(IOException ignored){}
+ }
+ void relaySend(Identity to,byte[] bytes)throws Exception{
+  if(bytes.length>4096)throw new IOException("Relay packet too large");
+  send(bytes,new InetSocketAddress(BROADCAST,PORT));
+  if(broker!=null&&broker.online())broker.offer(to.topic(),bytes);
  }
  void tick(String id)throws Exception{
   Chat.Peer peer=chat.peers.get(id);Path p=path(id);long t=now();
@@ -132,6 +139,7 @@ final class Net extends Thread {
   if(chat.web&&now()>=stunAt)stun();
   for(int i=0;i<8;i++){byte[] b=incoming.poll();if(b==null)break;try{chat.accept(b,"MQTT");}catch(Exception ignored){}}
   for(String id:chat.ids())tick(id);
+  if(chat.relay!=null)chat.relay.tick();
  }
  void pump()throws Exception{
   if(virtual==null)throw new IllegalStateException("Production transport is threaded");

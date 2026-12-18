@@ -49,6 +49,8 @@ final class Identity {
   c.init(Cipher.ENCRYPT_MODE,derive(dest.key,pub,dest.pub,dest.token),new GCMParameterSpec(128,nonce));
   ByteArrayOutputStream buf=new ByteArrayOutputStream();buf.write(decode(dest.id));buf.write(pub);buf.write(nonce);buf.write(c.doFinal(plain));return buf.toByteArray();
  }
+ static String source(byte[] data)throws Exception{return b64(Arrays.copyOf(hash(Arrays.copyOfRange(data,16,107)),16));}
+ String technicalLink(){return PREFIX+b64(pub)+"."+b64(token)+".LQ";}
  static String dest(byte[] data){return b64(Arrays.copyOf(data,16));}
  byte[] open(byte[] data)throws Exception{
   byte[] from=Arrays.copyOfRange(data,16,107);

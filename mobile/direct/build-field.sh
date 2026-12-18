@@ -15,7 +15,7 @@ sed -e 's/chat\.mesh\.direct/chat.mesh.direct.field/g' -e 's/Личные чат
   -e 's/versionName="0.4"/versionName="0.4-field"/' "$s/AndroidManifest.xml" > "$w/AndroidManifest.xml"
 if command -v javac >/dev/null; then compiler=(javac); else compiler=(java -m jdk.compiler/com.sun.tools.javac.Main); fi
 "${compiler[@]}" -encoding UTF-8 -source 8 -target 8 -Xlint:-options -cp "$ANDROID_JAR" -d "$w/classes" \
-  "$s"/{Chat,Identity,Net,Broker,Phone,Logs,FieldLogs}.java
+  "$s"/{Chat,Identity,Net,Broker,PeerRelay,Phone,Logs,FieldLogs}.java
 python3 - "$w" <<'PY'
 from pathlib import Path
 import sys, zipfile

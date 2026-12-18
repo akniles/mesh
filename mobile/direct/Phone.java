@@ -61,7 +61,7 @@ public final class Phone extends Activity {
         getWindow().setStatusBarColor(INK);
         getWindow().setNavigationBarColor(INK);
         if (getPackageName().endsWith(".field")) fieldLogs = FieldLogs.get(this);
-        try { chat = new Chat(getFilesDir(), Net::new, true, fieldLogs == null ? null : fieldLogs::event); }
+        try { chat = new Chat(getFilesDir(), Net::new, true, fieldLogs == null ? null : fieldLogs::event); if(fieldLogs!=null)chat.enableRelay(); }
         catch (Exception e) {
             LinearLayout box = page();
             label(box, "Не удалось открыть чаты", 24, INK, true);
@@ -190,6 +190,7 @@ public final class Phone extends Activity {
         option.setChecked(enabled);
         block(box, option, 12);
         label(box, NOTICE, 14, MUTED, false);
+        if(fieldLogs!=null)label(box, "Тестовая версия помогает контактам хранить и пересылать зашифрованные письма.", 14, MUTED, false);
         return option;
     }
     private void setup() {

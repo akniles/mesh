@@ -13,6 +13,7 @@ final class Chat {
  final File root;
  final Map<String,Peer> peers=new LinkedHashMap<>();
  final Net net;
+ PeerRelay relay;
  private final java.util.function.Consumer<String> diagnostics;
  final Set<String> unreadableFiles=new HashSet<>();
  private final ExecutorService storage=Executors.newSingleThreadExecutor(r->{
@@ -138,18 +139,25 @@ final class Chat {
    done.accept(failure);
   });
  }
- synchronized byte[] packet(String id,boolean include)throws Exception{
+ synchronized void enableRelay()throws IOException{if(relay==null)relay=new PeerRelay(this);}
+ synchronized byte[] packet(String id,boolean include)throws Exception{return packet(id,include,true);}
+ synchronized byte[] packet(String id,boolean include,boolean announce)throws Exception{
   Peer p=peers.get(id);ByteArrayOutputStream buf=new ByteArrayOutputStream();DataOutputStream d=new DataOutputStream(buf);
   d.writeUTF(me.link());d.writeInt(p.received);
   if(include&&p.ack<p.sent.size()){
    Msg m=p.sent.get(p.ack);d.writeInt(m.seq);d.writeLong(m.time);d.writeUTF(m.text);
   }else d.writeInt(0);
-  d.writeUTF(net==null?"":net.candidates);return me.seal(p.who,buf.toByteArray());
+  d.writeUTF(net==null||!announce?"":net.candidates);
+  if(relay!=null&&announce)relay.append(d,id);
+  return me.seal(p.who,buf.toByteArray());
  }
  synchronized String accept(byte[] bytes,String route)throws Exception{
   if(bytes.length<140||bytes.length>4096||!Identity.dest(bytes).equals(me.id))return null;
   DataInputStream d=new DataInputStream(new ByteArrayInputStream(me.open(bytes)));
-  Identity from=Identity.parse(d.readUTF(),null);if(!Arrays.equals(from.pub,Arrays.copyOfRange(bytes,16,107)))return null;
+  String link=d.readUTF();
+  if(link.isEmpty())return relay==null||route.equals("RELAY")?null:relay.control(d,Identity.source(bytes));
+  Identity from=Identity.parse(link,null);if(!Arrays.equals(from.pub,Arrays.copyOfRange(bytes,16,107)))return null;
+  if(route.equals("RELAY")&&!peers.containsKey(from.id))return null;
   int ack=d.readInt(),seq=d.readInt();long t=0;String text="";
   if(seq>0){t=d.readLong();text=d.readUTF();if(text.isEmpty()||text.length()>500)return null;}
   String ep=d.readUTF();if(ep.length()>512)return null;
@@ -163,6 +171,8 @@ final class Chat {
    if(incoming)log("RX p"+index(id)+" #"+seq+" "+route);
    if(p.ack!=old)log("ACK p"+index(id)+" #"+p.ack+" "+route);
   }
+  if(relay!=null&&!route.equals("RELAY")&&d.available()>0)
+   try{relay.learn(d,from);}catch(Exception e){log("RELAY_HINT_ERROR");}
   if(net!=null)net.seen(id,ep,route,seq>0);
   return id;
  }

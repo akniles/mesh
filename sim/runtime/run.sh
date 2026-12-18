@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-sources=(mobile/direct/{Identity,Chat,Net,Broker}.java sim/runtime/{MeshRuntime,MeshGrowth}.java)
+sources=(mobile/direct/{Identity,Chat,Net,Broker,PeerRelay}.java sim/runtime/{MeshRuntime,MeshGrowth}.java)
 if command -v javac >/dev/null; then
   javac -encoding UTF-8 --release 8 -d "$out" "${sources[@]}"
 else

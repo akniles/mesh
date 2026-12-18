@@ -213,3 +213,42 @@ under both 30-second models, 5,520 were delivered with flapping links and
 6,780 with known links. Another 329 messages were eligible only with known
 links. This measures a virtual UDP network and does not model HiveMQ or
 peer-mediated forwarding.
+
+## Peer mailboxes
+
+`bash sim/runtime/run.sh --relay-self-test` exercises the same peer relay
+code as the Android and Windows field builds. Ordinary builds keep the
+experiment off. The growth benchmark above remains a comparable direct-only
+baseline.
+
+- A sends C up to two encrypted introductions to peers that announced relay
+  support. A signs each grant for the specific C, relay and expiry. The grant
+  only permits depositing ciphertext addressed to A.
+- C can send the ciphertext to B over an available local UDP link (or via
+  the existing MQTT transport when enabled). B saves it on disk, including
+  across restarts, then acknowledges storage. That acknowledgement does not
+  set the chat message to delivered.
+- B retries to A. A decrypts and saves the message once, then acknowledges
+  receipt to B. B deletes its copy; the sender's normal delivered indicator
+  still needs an end-to-end ACK. Introductions are independent of address
+  books, and a forwarded packet cannot install B's address as C's.
+- A grant expires after seven days; a relay holds a message for at most a
+  day. The mailbox is bounded to 64 messages total / 12 per recipient.
+  This first version handles one relay hop and keeps the existing
+  per-conversation send order.
+
+A sender's count of distinct storage receipts is message-level evidence of
+replication among locally known peers. It does not prove global
+k-vertex-connectivity, current liveness, independent failure domains or
+eventual delivery. A relay needs to meet the sender and then the recipient
+before the message expires. A local path certificate describes the paths
+whose edges are known within that view; an incomplete or stale view cannot
+certify connectivity for the whole graph. The simulation tests explicit
+physical B–C and B–A links. It does not turn a referral into a physical
+radio or internet link.
+
+For exploratory fixed-graph runs, pass `--peer-relay true`. The output adds
+`delivered_via_peer` for messages first saved through a peer mailbox. The
+environment schedule (including packet-link and node changes) can be held
+fixed by seed. The workload and realized packet-loss draws can still differ
+because the app learns contacts and sends additional packets.

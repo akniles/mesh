@@ -25,6 +25,7 @@ public final class MeshRuntime {
         final int from,to,sequence;
         final long sent;
         long delivered=-1, confirmed=-1;
+        boolean deliveredViaPeer;
         Message(int from,int to,int sequence,long sent){
             this.from=from;this.to=to;this.sequence=sequence;this.sent=sent;
         }
@@ -125,6 +126,7 @@ public final class MeshRuntime {
         final long[] attempted=new long[EVENTS.length], applied=new long[EVENTS.length];
         long now=1, ordinal, emitted, transmitted, lost, unreachable, inFlightDrop, staleAddress, acceptedAtTransport;
         int offlineSends;
+        boolean peerRelays;
 
         World(int size,long seed,double loss)throws Exception {
             this(Graph.generate("ring",size,2,seed),seed,loss,20,80,2,.15);
@@ -176,6 +178,7 @@ public final class MeshRuntime {
             n.address=n.nextAddress();
             n.app=new Chat(n.folder.toFile(),c->new Net(c,()->now,(payload,dst)->emit(n,payload,dst)),false);
             if(n.app.me==null)n.app.setup("node-"+n.id,false);
+            if(peerRelays)n.app.enableRelay();
             n.app.network(n.online?"WIFI":"OFFLINE",n.address);
         }
         void restart(int i)throws Exception {
@@ -229,8 +232,8 @@ public final class MeshRuntime {
             at(now+latencyMin+packets.nextInt(latencyMax-latencyMin+1),()->{
                 if(!connected(from,to)||!from.address.equals(src)||!to.address.equals(dst)){++inFlightDrop;return;}
                 ++acceptedAtTransport;
-                to.app.net.onDatagram(packet,src,broadcast);
-                observe(from,to);
+                String logical=to.app.net.onDatagram(packet,src,broadcast);
+                if(logical!=null&&ids.containsKey(logical))observe(nodes[ids.get(logical)],to,!logical.equals(from.app.me.id));
             });
         }
         static long key(int a,int b){return ((long)a<<32)|b;}
@@ -243,19 +246,19 @@ public final class MeshRuntime {
             return m;
         }
         // Observe the actual application stores, never infer delivery from a link or packet.
-        void observe(Node peer,Node local){
+        void observe(Node peer,Node local,boolean relayed){
             Chat.Peer p=local.app.peers.get(peer.app.me.id);
             if(p==null)return;
-            mark(streams.get(key(peer.id,local.id)),p.received,false);
-            mark(streams.get(key(local.id,peer.id)),p.ack,true);
+            mark(streams.get(key(peer.id,local.id)),p.received,false,relayed);
+            mark(streams.get(key(local.id,peer.id)),p.ack,true,false);
         }
-        void mark(List<Message> stream,int count,boolean ack){
+        void mark(List<Message> stream,int count,boolean ack,boolean relayed){
             if(stream==null)return;
             count=Math.min(count,stream.size());
             for(int i=count-1;i>=0;i--){
                 Message m=stream.get(i);
                 if(ack){if(m.confirmed>=0)break;m.confirmed=now;}
-                else {if(m.delivered>=0)break;m.delivered=now;}
+                else {if(m.delivered>=0)break;m.delivered=now;m.deliveredViaPeer=relayed;}
             }
         }
         // A pre-generated environment schedule stays independent of packet loss and app state.
@@ -353,6 +356,65 @@ public final class MeshRuntime {
         }
     }
 
+    static void enablePeerRelay(World w)throws Exception {
+        w.peerRelays=true;
+        for(int i=0;i<w.nodes.length;i++)w.join();
+    }
+
+    static void peerRelayTest()throws Exception {
+        // A=0, B=1, C=2. C adds only A. Physical B-C adjacency is independent of contacts.
+        try(World w=new World(3,42,0,20,80)){
+            enablePeerRelay(w);
+            w.invite(0,1);w.setLink(0,1,true);
+            w.pumps(1,27000);w.runTo(3501);
+            w.invite(2,0);w.setLink(0,2,true);w.setLink(1,2,true);
+            w.runTo(6001);
+            Chat a=w.nodes[0].app,b=w.nodes[1].app,c=w.nodes[2].app;
+            require(c.relay.hints.get(a.me.id).get(0).via.id.equals(b.me.id),"A introduced B");
+            require(!c.peers.containsKey(b.me.id),"technical neighbor leaked into contacts");
+            w.online(0,false);w.setLink(1,2,false);
+            Message m=w.message(2,0);w.runTo(7201);
+            require(b.relay.mail.isEmpty(),"a saved introduction is not a live B-C route");
+            w.setLink(1,2,true);w.runTo(8501);
+            require(b.relay.mail.size()==1&&m.delivered<0&&m.confirmed<0,"relay stored but recipient offline");
+            require(!b.peers.containsKey(c.me.id),"deposit leaked sender into relay contacts");
+            require(c.relay.held.get(a.me.id+":1").size()==1,"sender sees one stored copy");
+            w.online(2,false);
+            w.restart(1);b=w.nodes[1].app;b.enableRelay();
+            require(b.relay.mail.size()==1,"relay mailbox survived app restart");
+            w.online(0,true);w.setLink(0,1,true);
+            w.oneWayBlock[0].set(1);
+            w.runTo(14001);
+            require(m.deliveredViaPeer&&m.delivered>=8501&&m.confirmed<0&&!w.nodes[2].online,"A received while C offline");
+            require(a.peers.get(c.me.id).received==1&&b.relay.mail.size()==1,"repeated relay delivery deduplicated");
+            Net.Path learned=a.net.paths.get(c.me.id);
+            require(learned==null||learned.direct==null,"relay address must not become sender's address");
+            w.oneWayBlock[0].clear(1);w.runTo(18001);
+            require(b.relay.mail.isEmpty(),"A acknowledged receipt to B");
+            w.online(2,true);w.setLink(0,2,true);w.runTo(24001);
+            require(m.confirmed>=18001&&a.peers.get(c.me.id).received==1,"genuine A ACK when direct contact returns");
+            System.out.printf(Locale.ROOT,"PASS C → B → A: one durable copy after relay restart, A saved +%d ms after reconnect while C was offline; no extra contacts.%n",m.delivered-8501);
+        }
+
+        // Two independently introduced relay identities; one disappears after accepting a copy.
+        try(World w=new World(4,77,.20,20,80)){
+            enablePeerRelay(w);
+            w.invite(0,1);w.invite(0,3);w.setLink(0,1,true);w.setLink(0,3,true);
+            w.pumps(1,56000);w.runTo(7001);
+            w.invite(2,0);w.setLink(0,2,true);w.setLink(1,2,true);w.setLink(2,3,true);
+            w.runTo(17001);
+            Chat a=w.nodes[0].app,c=w.nodes[2].app;
+            require(c.relay.hints.get(a.me.id).size()==2,"two distinct local introductions");
+            w.online(0,false);
+            Message m=w.message(2,0);w.runTo(32001);
+            require(c.relay.held.get(a.me.id+":1").size()==2,"two authenticated storage receipts");
+            w.online(1,false);w.online(2,false);
+            w.online(0,true);w.setLink(0,3,true);w.runTo(47001);
+            require(m.delivered>=32001&&m.confirmed<0,"one relay delivered after the other failed");
+            System.out.println("PASS two replicas, 20% random datagram loss, one relay disappears and the other delivers.");
+        }
+    }
+
     static long percentile(List<Long> values,int pct){
         Collections.sort(values);return values.isEmpty()?-1:values.get((values.size()*pct+99)/100-1);
     }
@@ -368,6 +430,7 @@ public final class MeshRuntime {
         }
         System.out.print("topology,candidate_edges,max_candidate_degree,latency_min_ms,latency_max_ms,initial_contacts,remote_invite,deadline_ms,delivered_by_deadline,confirmed_by_deadline,nodes,turns,opportunities,turn_ms,drain_ms,seed,loss,p1,p2,p3,p4,p5,p6,sent,sent_while_offline,delivered,confirmed,delivered_unconfirmed,delivery_p50_ms,delivery_p95_ms,confirm_p50_ms,confirm_p95_ms,emitted,transmitted,random_lost,unreachable,stale_endpoint,inflight_dropped,arrived");
         for(String event:EVENTS)System.out.print(","+event+"_attempted,"+event+"_applied");
+        System.out.print(",peer_relay,delivered_via_peer");
         System.out.println();
         System.out.printf(Locale.ROOT,"%s,%d,%d,%d,%d,%d,%.5f,%d,%d,%d,",w.graph.label,w.graph.count,w.graph.maxDegree,w.latencyMin,w.latencyMax,initialContacts,w.remoteInvite,deadlineMs,deliveredBy,confirmedBy);
         System.out.printf(Locale.ROOT,"%d,%d,%d,%d,%d,%d,%.5f",w.nodes.length,turns,opportunities,turnMs,drainMs,seed,w.loss);
@@ -377,13 +440,14 @@ public final class MeshRuntime {
             percentile(delivery,50),percentile(delivery,95),percentile(receipt,50),percentile(receipt,95),
             w.emitted,w.transmitted,w.lost,w.unreachable,w.staleAddress,w.inFlightDrop,w.acceptedAtTransport);
         for(int i=0;i<EVENTS.length;i++)System.out.printf(Locale.ROOT,",%d,%d",w.attempted[i],w.applied[i]);
+        System.out.print(","+w.peerRelays+","+w.messages.stream().filter(m->m.deliveredViaPeer).count());
         System.out.println();
     }
     static void reportMessages(World w,Path output)throws IOException {
         try(BufferedWriter writer=Files.newBufferedWriter(output)) {
-            writer.write("from,to,sequence,sent_ms,delivered_ms,confirmed_ms\n");
+            writer.write("from,to,sequence,sent_ms,delivered_ms,confirmed_ms,delivered_via_peer\n");
             for(Message m:w.messages)
-                writer.write(m.from+","+m.to+","+m.sequence+","+m.sent+","+m.delivered+","+m.confirmed+"\n");
+                writer.write(m.from+","+m.to+","+m.sequence+","+m.sent+","+m.delivered+","+m.confirmed+","+m.deliveredViaPeer+"\n");
         }
     }
     static void reportViews(World w,Path output)throws IOException {
@@ -406,16 +470,17 @@ public final class MeshRuntime {
         return x;
     }
     public static void main(String[] args)throws Exception {
-        if(args.length==1&&args[0].equals("--self-test")){scripted();discoveryTest();return;}
+        if(args.length==1&&args[0].equals("--relay-self-test")){peerRelayTest();return;}
+        if(args.length==1&&args[0].equals("--self-test")){scripted();discoveryTest();peerRelayTest();return;}
         int nodes=12,turns=100,opportunities=4,turnMs=500,drainMs=20000;
         long seed=42;double loss=.20;double[] p=DEFAULT_P.clone();
         Path messageCsv=null,graphFile=null,viewsCsv=null;String topology="random";
         int degree=-1,latencyMin=20,latencyMax=80,deadlineMs=20000,initialContacts=2;
-        double remoteInvite=.15;
+        double remoteInvite=.15;boolean peerRelays=false;
         for(int i=0;i<args.length;i+=2){
             String key=args[i];
             if(key.equals("--help")) {
-                System.out.println("--self-test or --nodes N --turns N --opportunities N --turn-ms N --drain-ms N --seed N --loss P --p1 P .. --p6 P --messages-csv FILE --views-csv FILE\n                   --topology ring|random|clustered|hubs|complete --mean-degree N --graph-file EDGES\n                   --latency-min-ms N --latency-max-ms N --deadline-ms N --initial-contacts N --remote-invite P");
+                System.out.println("--self-test or --nodes N --turns N --opportunities N --turn-ms N --drain-ms N --seed N --loss P --p1 P .. --p6 P --messages-csv FILE --views-csv FILE\n                   --topology ring|random|clustered|hubs|complete --mean-degree N --graph-file EDGES\n                   --latency-min-ms N --latency-max-ms N --deadline-ms N --initial-contacts N --remote-invite P --peer-relay true|false");
                 return;
             }
             if(i+1==args.length)throw new IllegalArgumentException("Missing value for "+key);
@@ -437,6 +502,9 @@ public final class MeshRuntime {
                 case "--latency-max-ms":latencyMax=Integer.parseInt(value);break;
                 case "--deadline-ms":deadlineMs=Integer.parseInt(value);break;
                 case "--initial-contacts":initialContacts=Integer.parseInt(value);break;
+                case "--peer-relay":
+                    if(!value.equals("true")&&!value.equals("false"))throw new IllegalArgumentException("--peer-relay needs true or false");
+                    peerRelays=Boolean.parseBoolean(value);break;
                 case "--remote-invite":remoteInvite=probability(value);break;
                 default:
                     if(key.matches("--p[1-6]"))p[key.charAt(3)-'1']=probability(value);
@@ -452,6 +520,8 @@ public final class MeshRuntime {
             throw new IllegalArgumentException("Invalid degree, latency or deadline (deadline must fit in drain)");
         Graph graph=graphFile==null?Graph.generate(topology,nodes,degree,seed):Graph.load(graphFile,nodes);
         try(World w=new World(graph,seed,loss,latencyMin,latencyMax,initialContacts,remoteInvite)){
+            w.peerRelays=peerRelays;
+            if(peerRelays)for(Node n:w.nodes)n.app.enableRelay();
             long end=1L+(long)turns*turnMs+drainMs;
             w.stochastic(turns,opportunities,turnMs,p);
             w.pumps(1,end);w.runTo(end);report(w,turns,opportunities,turnMs,drainMs,seed,p,deadlineMs,initialContacts);
