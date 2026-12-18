@@ -7,6 +7,7 @@ import java.util.*;
 /** One-hop, recipient-authorized mailbox. All calls run under Chat's lock. */
 final class PeerRelay {
     static final int COPIES=2, MAX_MAIL=64, MAX_HINTS=256, PER_RECIPIENT=12;
+    int advertisedCopies=COPIES;
     static final long GRANT_TTL=7*24*3600*1000L, MAIL_TTL=24*3600*1000L, FRESH=180000, RETRY=1500;
     private static final String FILE="peer-relay-v1";
     private static final int DEPOSIT=1, FORWARD=2, RECEIVED=3, STORED=4, PACKED_DEPOSIT=5;
@@ -120,7 +121,7 @@ final class PeerRelay {
         for(Chat.Peer p:chat.peers.values()){
             Long seen=capable.get(p.who.id);
             if(!p.who.id.equals(to)&&seen!=null&&now-seen<FRESH)selected.add(issue(to,p.who,now));
-            if(selected.size()==COPIES)break;
+            if(selected.size()==advertisedCopies)break;
         }
         if(compact&&!selected.isEmpty()){
             List<String> ids=new ArrayList<>();
@@ -160,7 +161,7 @@ final class PeerRelay {
         if(d.read()!=-1)throw new IOException("Unexpected introduction data");
         capable.put(from.id,now);
         // Keep still-valid introductions during a temporary link outage.
-        for(Grant g:old)if(received.size()<COPIES&&g.expires>now&&ids.add(g.via.id))received.add(g);
+        for(Grant g:old)if(received.size()<advertisedCopies&&g.expires>now&&ids.add(g.via.id))received.add(g);
         if(received.isEmpty())return;
         if(old.size()==received.size()){
             boolean same=true;

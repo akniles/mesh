@@ -142,7 +142,7 @@ public final class MeshRuntime {
         long now=1, ordinal, emitted, transmitted, lost, unreachable, inFlightDrop, staleAddress, acceptedAtTransport;
         int offlineSends;
         boolean peerRelays, pacedRelays, compactRelays, packedRelays;
-        int directGraceMs;
+        int directGraceMs, advertisedCopies=PeerRelay.COPIES;
         long wireBytes, offeredBytes;
 
         World(int size,long seed,double loss)throws Exception {
@@ -195,7 +195,7 @@ public final class MeshRuntime {
             n.address=n.nextAddress();
             n.app=new Chat(n.folder.toFile(),c->new Net(c,()->now,(payload,dst)->emit(n,payload,dst)),false);
             if(n.app.me==null)n.app.setup("node-"+n.id,false);
-            if(peerRelays){n.app.enableRelay();n.app.relay.paced=pacedRelays;n.app.relay.compact=compactRelays;n.app.relay.packed=packedRelays;n.app.relay.directGraceMs=directGraceMs;}
+            if(peerRelays){n.app.enableRelay();n.app.relay.paced=pacedRelays;n.app.relay.compact=compactRelays;n.app.relay.packed=packedRelays;n.app.relay.directGraceMs=directGraceMs;n.app.relay.advertisedCopies=advertisedCopies;}
             n.app.network(n.online?"WIFI":"OFFLINE",n.address);
         }
         void restart(int i)throws Exception {

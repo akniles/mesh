@@ -85,3 +85,7 @@ justifies enabling it by default.
   latency and 8-billion-account deployment capacity remain unverified.
 
 [Proposed acceptance tests and latency budgets](mesh-acceptance.md)
+
+## Follow-up diagnostic
+
+[Current path hints, send timing, and one versus two relay grants](mesh-path-and-replication.md) isolate discovery and retry scheduling on paired traces at 300 clients.

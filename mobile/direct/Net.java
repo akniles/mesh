@@ -147,12 +147,17 @@ final class Net extends Thread {
   for(String id:chat.ids())tick(id);
   if(chat.relay!=null)chat.relay.tick();
  }
- void pump()throws Exception{
+ void pump()throws Exception{pump(null);}
+ // Hook for virtual-network counterfactuals, after reconnect clears cached paths.
+ void pump(Runnable beforeTick)throws Exception{
   if(virtual==null)throw new IllegalStateException("Production transport is threaded");
   synchronized(chat){
    if(stop)return;
    if(dirty)open();
-   if(chat.me!=null&&!chat.type.equals("OFFLINE"))tickAll();
+   if(chat.me!=null&&!chat.type.equals("OFFLINE")){
+    if(beforeTick!=null)beforeTick.run();
+    tickAll();
+   }
   }
  }
  @Override public void run(){
