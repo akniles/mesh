@@ -155,7 +155,7 @@ final class Chat {
   if(bytes.length<140||bytes.length>4096||!Identity.dest(bytes).equals(me.id))return null;
   DataInputStream d=new DataInputStream(new ByteArrayInputStream(me.open(bytes)));
   String link=d.readUTF();
-  if(link.isEmpty())return relay==null||route.equals("RELAY")?null:relay.control(d,Identity.source(bytes));
+  if(link.isEmpty())return relay==null||route.equals("RELAY")?null:relay.control(d,Identity.source(bytes),Arrays.copyOfRange(bytes,16,107));
   Identity from=Identity.parse(link,null);if(!Arrays.equals(from.pub,Arrays.copyOfRange(bytes,16,107)))return null;
   if(route.equals("RELAY")&&!peers.containsKey(from.id))return null;
   int ack=d.readInt(),seq=d.readInt();long t=0;String text="";

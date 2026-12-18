@@ -252,3 +252,87 @@ For exploratory fixed-graph runs, pass `--peer-relay true`. The output adds
 environment schedule (including packet-link and node changes) can be held
 fixed by seed. The workload and realized packet-loss draws can still differ
 because the app learns contacts and sends additional packets.
+
+## 1,000-node relay traffic benchmark
+
+The 30-second primary metric is durable delivery from enqueue time over
+the **entire replayed cohort**, including never-connected pairs. Sender ACKs
+are reported separately. Contact-conditioned columns are secondary: a
+message can be relayed before any direct contact, or without one at all.
+
+Replay the same original sender, receiver, time and sequence across all
+policies. Use the same seed and physical candidate graph. With
+`--relay-underlay 2` the simulator samples at most two extra physical
+candidate neighbors per original parent (from that parent's attachment
+neighbors) without creating address-book contacts. These links can still
+flap. This models an opportunity for C to reach B independently of A; it
+does not assume that an introduction creates a live route. Set
+`--background false` to stop new messages at the 1,000th join while retaining
+60 seconds of churn and retries. Traffic counts are total UDP payload bytes
+on the simulated network, including broadcast fan-out and dropped
+datagrams. They exclude L2/IP/UDP headers, real WAN and broker traffic.
+
+```sh
+bash sim/runtime/run.sh growth --send .50 --deadline-ms 5000 --observe-ms 0 \
+  --link-model flapping --messages-csv /tmp/mesh-original-cohort.csv
+for policy in off eager paced compact packed; do
+  bash sim/runtime/run.sh growth --send .50 --relay "$policy" --relay-underlay 2 \
+    --background false --replay-csv /tmp/mesh-original-cohort.csv
+done
+```
+
+- `eager`: previous two-copy relay.
+- `paced`: give a recent direct path a short head start; back off when a
+  destination has no fresh reachability proof. A newer proof can trigger a
+  forward before the retry delay. The number of relay copies stays two.
+- `compact`: also avoid appending identical introductions more than once
+  every 3 s, and use authenticated fresh unicast opportunistically.
+  Disclosure still works across a broadcast-only link; normal UDP uses its
+  existing discovery and ACK behavior.
+- `packed`: preserve eager scheduling and encode technical introductions
+  in binary form. For a deposit, reuse the authenticated outer envelope's
+  sender key instead of sending a second copy as an invite link. This is
+  an experimental simulator policy, not enabled on installed devices.
+
+`sim/runtime/relay-1000-results.csv` contains 1,000-node runs for seeds 42,
+43 and 44 (generate each replay with the corresponding seed). Across
+25,739 submitted messages, eager and packed delivered the same 14,905 by
+30 seconds and returned 14,145 sender ACKs by that deadline. A per-message
+comparison across all three seeds matched delivery and ACK timestamps,
+routes and the first direct contact exactly. Both issued 1,255,538 virtual
+UDP packet copies. Packed reduced measured payload size from 797.8 MB to
+696.8 MB (~12.7%); random signature lengths can vary the byte totals
+slightly. Baseline without relays delivered 14,527 on 161.9 MB. Pacing and
+compact retry variants change the schedule and did not preserve the exact
+quality baseline.
+
+### Sparse topology and what can be guaranteed
+
+The growth simulator stores live edges as sparse adjacency lists: O(n+m)
+for n vertices and m currently live edges. The bounded-attachment formation
+model creates at most `parents * (1 + relay-underlay)` new candidate edges
+at each join. Contact-history and message logs are additional event storage;
+the benchmark still scans candidates at each simulated environment tick.
+
+For a pair, a certificate is k distinct paths with no shared internal
+vertices, whose edges are certified in the same relevant epoch. Removing
+fewer than k internal vertices cannot hit every path, provided surviving
+edges still work. Incomplete views may provide a valid positive certificate
+but cannot disprove the property. Stale edge evidence needs renewal; the
+independently flapping edges in the stress test are outside a vertex-only
+failure guarantee. Two storage receipts have different semantics: two
+peers stored the same ciphertext; a peer must later reach the recipient.
+
+A possible sparse forwarding backbone is a single membership ring with
+bidirectional links to r predecessors and r successors. With one neighbor
+each way it tolerates one vertex failure. With three each way, fewer than
+six failures cannot form two gaps of at least three consecutive failed
+vertices: walking the surviving vertices encounters at most one gap the
+links cannot cross, so the remaining graph is connected. This gives
+k=5 or better at degree six if those links work. A pair of local neighbor
+lists does not establish that there is one global ring. Membership epochs
+need independent agreement, and insertions should establish the new links
+before retiring old ones. An ordered lookup index can use O(log n) state
+per node, O(n log n) aggregate, without storing a full graph per phone.
+This is a design target, not a feature or a measured complexity bound
+for lookup and repair in the current app.

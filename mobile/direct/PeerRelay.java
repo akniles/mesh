@@ -9,7 +9,7 @@ final class PeerRelay {
     static final int COPIES=2, MAX_MAIL=64, MAX_HINTS=256, PER_RECIPIENT=12;
     static final long GRANT_TTL=7*24*3600*1000L, MAIL_TTL=24*3600*1000L, FRESH=180000, RETRY=1500;
     private static final String FILE="peer-relay-v1";
-    private static final int DEPOSIT=1, FORWARD=2, RECEIVED=3, STORED=4;
+    private static final int DEPOSIT=1, FORWARD=2, RECEIVED=3, STORED=4, PACKED_DEPOSIT=5;
     final Chat chat;
     final Map<String,Long> capable=new HashMap<>();
     final Map<String,Grant> issued=new HashMap<>();
@@ -17,6 +17,11 @@ final class PeerRelay {
     final Map<String,Mail> mail=new LinkedHashMap<>();
     final Map<String,Map<String,Long>> held=new HashMap<>(); // Keyed by destination + sequence, not a delivery ACK.
     long next;
+    int directGraceMs;
+    boolean paced, compact, packed;
+    final Map<String,Long> sentIntroAt=new HashMap<>();
+    final Map<String,List<String>> sentIntroIds=new HashMap<>();
+    final Map<String,Long> forwardAt=new HashMap<>(), lastRouteProof=new HashMap<>();
 
     static final class Grant {
         final Identity via;
@@ -117,20 +122,35 @@ final class PeerRelay {
             if(!p.who.id.equals(to)&&seen!=null&&now-seen<FRESH)selected.add(issue(to,p.who,now));
             if(selected.size()==COPIES)break;
         }
-        d.writeByte(1); // capability and version, appended after legacy fields
+        if(compact&&!selected.isEmpty()){
+            List<String> ids=new ArrayList<>();
+            for(Grant g:selected)ids.add(g.via.id);
+            long last=sentIntroAt.getOrDefault(to,Long.MIN_VALUE/2);
+            if(ids.equals(sentIntroIds.get(to))&&now-last<3000)selected=Collections.emptyList();
+            else{sentIntroAt.put(to,now);sentIntroIds.put(to,ids);}
+        }
+        d.writeByte(packed?2:1); // capability and version, appended after legacy fields
         d.writeShort(selected.size());
-        for(Grant g:selected)writeGrant(d,g);
+        for(Grant g:selected){
+            if(!packed)writeGrant(d,g);
+            else{d.write(g.via.pub);d.write(g.via.token);d.writeLong(g.expires);blob(d,g.signature);}
+        }
     }
 
     void learn(DataInputStream d,Identity from)throws Exception{
-        if(d.readUnsignedByte()!=1)return;
+        int version=d.readUnsignedByte();if(version!=1&&version!=2)return;
         long now=chat.timestamp();
         int n=count(d,COPIES);
         List<Grant> received=new ArrayList<>();
         List<Grant> old=hints.getOrDefault(from.id,Collections.emptyList());
         Set<String> ids=new HashSet<>();
         for(int i=0;i<n;i++){
-            Grant g=readGrant(d);
+            Grant g;
+            if(version==1)g=readGrant(d);
+            else{
+                byte[] key=new byte[91],token=new byte[16];d.readFully(key);d.readFully(token);
+                g=new Grant(new Identity(key,token,"-",null),d.readLong(),blob(d,96));
+            }
             if(g.via.id.equals(chat.me.id)||g.via.id.equals(from.id)||!ids.add(g.via.id))continue;
             boolean remembered=false;
             for(Grant prev:old)if(prev.expires==g.expires&&prev.via.id.equals(g.via.id)
@@ -161,10 +181,13 @@ final class PeerRelay {
         chat.net.relaySend(to,chat.me.seal(to,buf.toByteArray()));
     }
 
-    String control(DataInputStream d,String outer)throws Exception{
+    String control(DataInputStream d,String outer,byte[] senderKey)throws Exception{
         int type=d.readUnsignedByte();long now=chat.timestamp();
-        if(type==DEPOSIT){
-            Identity source=identity(d.readUTF());String target=d.readUTF();int seq=d.readInt();
+        if(type==DEPOSIT||type==PACKED_DEPOSIT){
+            Identity source;
+            if(type==DEPOSIT)source=identity(d.readUTF());
+            else{byte[] token=new byte[16];d.readFully(token);source=new Identity(senderKey,token,"-",null);}
+            String target=d.readUTF();int seq=d.readInt();
             long expires=d.readLong();byte[] sign=blob(d,96),packet=blob(d,3500);
             Chat.Peer owner=chat.peers.get(target);
             if(d.read()!=-1||seq<=0||!outer.equals(source.id)||target.equals(source.id)||owner==null
@@ -223,19 +246,37 @@ final class PeerRelay {
         if(mail.values().removeIf(m->m.expires<=now))save();
         for(Mail m:mail.values()){
             Chat.Peer target=chat.peers.get(m.to);
-            if(target!=null)send(target.who,FORWARD,d->{d.writeUTF(m.from.id);d.writeInt(m.seq);blob(d,m.packet);});
+            if(target==null)continue;
+            String key=m.key();
+            Net.Path route=chat.net.paths.get(m.to);
+            long proof=route==null?0:Math.max(route.directAt,route.relayAt);
+            if(paced&&clock<forwardAt.getOrDefault(key,0L)
+                    &&proof<=lastRouteProof.getOrDefault(key,0L))continue;
+            if(paced){
+                boolean recent=proof>0&&clock-proof<3500;
+                forwardAt.put(key,clock+(recent?RETRY:6000));
+                lastRouteProof.put(key,proof);
+            }
+            send(target.who,FORWARD,d->{d.writeUTF(m.from.id);d.writeInt(m.seq);blob(d,m.packet);});
         }
+        forwardAt.keySet().retainAll(mail.keySet());
+        lastRouteProof.keySet().retainAll(mail.keySet());
         Set<String> pending=new HashSet<>();
         for(Map.Entry<String,List<Grant>> entry:hints.entrySet()){
             String to=entry.getKey();Chat.Peer p=chat.peers.get(to);
             if(p==null||p.ack>=p.sent.size())continue;
             int seq=p.ack+1;String key=to+":"+seq;pending.add(key);
+            Net.Path route=chat.net.paths.get(to);
+            long proof=route==null?0:Math.max(route.directAt,route.relayAt);
+            if(directGraceMs>0&&proof>0&&clock-proof<=directGraceMs&&now-p.sent.get(p.ack).time<directGraceMs)continue;
             Map<String,Long> copies=held.getOrDefault(key,Collections.emptyMap());
             byte[] packet=null;
             for(Grant g:entry.getValue())if(g.expires>now&&copies.getOrDefault(g.via.id,0L)<=now){
                 if(packet==null)packet=chat.packet(to,true,false);
                 byte[] encrypted=packet;
-                send(g.via,DEPOSIT,d->{d.writeUTF(chat.me.technicalLink());d.writeUTF(to);d.writeInt(seq);
+                send(g.via,packed?PACKED_DEPOSIT:DEPOSIT,d->{
+                    if(packed)d.write(chat.me.token);else d.writeUTF(chat.me.technicalLink());
+                    d.writeUTF(to);d.writeInt(seq);
                     d.writeLong(g.expires);blob(d,g.signature);blob(d,encrypted);});
             }
         }

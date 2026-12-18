@@ -107,7 +107,10 @@ final class Net extends Thread {
  }
  void relaySend(Identity to,byte[] bytes)throws Exception{
   if(bytes.length>4096)throw new IOException("Relay packet too large");
-  send(bytes,new InetSocketAddress(BROADCAST,PORT));
+  Path familiar=paths.get(to.id);
+  if(chat.relay!=null&&chat.relay.compact&&familiar!=null&&familiar.direct!=null&&now()-familiar.directAt<1600)
+   send(bytes,familiar.direct);
+  else send(bytes,new InetSocketAddress(BROADCAST,PORT));
   if(broker!=null&&broker.online())broker.offer(to.topic(),bytes);
  }
  void tick(String id)throws Exception{
@@ -119,18 +122,21 @@ final class Net extends Thread {
   if(!peer.state.equals(state)){peer.state=state;chat.log("PATH p"+chat.index(id)+" "+state);}
   if(!waiting)p.attempt=0;else if(p.attempt==0)p.attempt=t;
   if(t>=p.discovery){
-   byte[] hello=chat.packet(id,false);
    if(!direct){
+    byte[] hello=chat.packet(id,false);
     send(hello,new InetSocketAddress(BROADCAST,PORT));
     send(hello,p.probe);if(p.direct!=null)send(hello,p.direct);
+    if(broker!=null&&broker.online())broker.offer(peer.who.topic(),hello);
    }
-   if(broker!=null&&broker.online()&&!direct)broker.offer(peer.who.topic(),hello);
    p.discovery=t+(via?4500:2500);
   }
   if(p.reply||t>=p.next){
-   byte[] b=chat.packet(id,true);
-   if(direct)send(b,p.direct);
-   if(broker!=null&&broker.online()&&(!direct||waiting&&t-p.attempt>4000)&&(waiting||p.reply))broker.offer(peer.who.topic(),b);
+   boolean mqtt=broker!=null&&broker.online()&&(!direct||waiting&&t-p.attempt>4000)&&(waiting||p.reply);
+   if(direct||mqtt){
+    byte[] b=chat.packet(id,true);
+    if(direct)send(b,p.direct);
+    if(mqtt)broker.offer(peer.who.topic(),b);
+   }
    p.next=t+(waiting?750:2700);p.reply=false;
   }
  }

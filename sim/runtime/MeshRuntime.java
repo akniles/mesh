@@ -109,11 +109,22 @@ public final class MeshRuntime {
         }
     }
 
+    // Sorted adjacency gives the same deterministic broadcast order without a V-bit row per node.
+    static final class Links {
+        final NavigableSet<Integer> neighbors=new TreeSet<>();
+        boolean get(int node){return neighbors.contains(node);}
+        void set(int node,boolean up){if(up)neighbors.add(node);else neighbors.remove(node);}
+        void clear(int node){neighbors.remove(node);}
+        void clear(){neighbors.clear();}
+        int cardinality(){return neighbors.size();}
+    }
+
     static final class World implements AutoCloseable {
         final Path root=Files.createTempDirectory("mesh-runtime-");
         final PriorityQueue<Scheduled> queue=new PriorityQueue<>();
         final Node[] nodes;
-        final BitSet[] links, oneWayBlock;
+        final Links[] links;
+        final BitSet[] oneWayBlock;
         int joined;
         final Graph graph;
         final Map<String,Integer> ids=new HashMap<>();
@@ -126,7 +137,9 @@ public final class MeshRuntime {
         final long[] attempted=new long[EVENTS.length], applied=new long[EVENTS.length];
         long now=1, ordinal, emitted, transmitted, lost, unreachable, inFlightDrop, staleAddress, acceptedAtTransport;
         int offlineSends;
-        boolean peerRelays;
+        boolean peerRelays, pacedRelays, compactRelays, packedRelays;
+        int directGraceMs;
+        long wireBytes, offeredBytes;
 
         World(int size,long seed,double loss)throws Exception {
             this(Graph.generate("ring",size,2,seed),seed,loss,20,80,2,.15);
@@ -137,7 +150,7 @@ public final class MeshRuntime {
         private World(int capacity,Graph graph,long seed,double loss,int latencyMin,int latencyMax,double remoteInvite)throws IOException {
             this.graph=graph;this.loss=loss;this.latencyMin=latencyMin;this.latencyMax=latencyMax;this.remoteInvite=remoteInvite;
             events=new Random(seed);packets=new Random(seed^0x39e64415bEL);
-            nodes=new Node[capacity];links=new BitSet[capacity];oneWayBlock=new BitSet[capacity];
+            nodes=new Node[capacity];links=new Links[capacity];oneWayBlock=new BitSet[capacity];
         }
         World(Graph graph,long seed,double loss,int latencyMin,int latencyMax,int initialContacts,double remoteInvite)throws Exception {
             this(graph.edge.length,graph,seed,loss,latencyMin,latencyMax,remoteInvite);
@@ -160,7 +173,7 @@ public final class MeshRuntime {
         int join()throws Exception {
             int id=joined;
             Node n=new Node(id,root.resolve("node-"+id));nodes[id]=n;
-            open(n);ids.put(n.app.me.id,id);links[id]=new BitSet();oneWayBlock[id]=new BitSet();
+            open(n);ids.put(n.app.me.id,id);links[id]=new Links();oneWayBlock[id]=new BitSet();
             ++joined;
             return id;
         }
@@ -178,7 +191,7 @@ public final class MeshRuntime {
             n.address=n.nextAddress();
             n.app=new Chat(n.folder.toFile(),c->new Net(c,()->now,(payload,dst)->emit(n,payload,dst)),false);
             if(n.app.me==null)n.app.setup("node-"+n.id,false);
-            if(peerRelays)n.app.enableRelay();
+            if(peerRelays){n.app.enableRelay();n.app.relay.paced=pacedRelays;n.app.relay.compact=compactRelays;n.app.relay.packed=packedRelays;n.app.relay.directGraceMs=directGraceMs;}
             n.app.network(n.online?"WIFI":"OFFLINE",n.address);
         }
         void restart(int i)throws Exception {
@@ -189,7 +202,7 @@ public final class MeshRuntime {
             n.online=up;
             if(up)n.address=n.nextAddress();
             else {
-                for(int j=links[i].nextSetBit(0);j>=0;j=links[i].nextSetBit(j+1))links[j].clear(i);
+                for(int j:links[i].neighbors)links[j].clear(i);
                 links[i].clear();
             }
             n.app.network(up?"WIFI":"OFFLINE",n.address);
@@ -209,10 +222,10 @@ public final class MeshRuntime {
             return from.online&&to.online&&links[from.id].get(to.id)&&!oneWayBlock[from.id].get(to.id);
         }
         void emit(Node from,byte[] payload,InetSocketAddress dst){
-            ++emitted;
+            ++emitted;offeredBytes+=payload.length;
             boolean broadcast=dst.getPort()==Net.PORT&&"255.255.255.255".equals(dst.getAddress().getHostAddress());
             if(broadcast) {
-                for(int i=links[from.id].nextSetBit(0);i>=0;i=links[from.id].nextSetBit(i+1))
+                for(int i:links[from.id].neighbors)
                     if(connected(from,nodes[i]))schedulePacket(from,nodes[i],payload,true);
             } else {
                 byte[] ip=dst.getAddress().getAddress();
@@ -226,7 +239,7 @@ public final class MeshRuntime {
             }
         }
         void schedulePacket(Node from,Node to,byte[] packet,boolean broadcast){
-            ++transmitted;
+            ++transmitted;wireBytes+=packet.length;
             if(packets.nextDouble()<loss){++lost;return;}
             InetSocketAddress src=from.address,dst=to.address;
             at(now+latencyMin+packets.nextInt(latencyMax-latencyMin+1),()->{
@@ -361,10 +374,10 @@ public final class MeshRuntime {
         for(int i=0;i<w.nodes.length;i++)w.join();
     }
 
-    static void peerRelayTest()throws Exception {
+    static void peerRelayTest(boolean packed)throws Exception {
         // A=0, B=1, C=2. C adds only A. Physical B-C adjacency is independent of contacts.
         try(World w=new World(3,42,0,20,80)){
-            enablePeerRelay(w);
+            w.packedRelays=packed;enablePeerRelay(w);
             w.invite(0,1);w.setLink(0,1,true);
             w.pumps(1,27000);w.runTo(3501);
             w.invite(2,0);w.setLink(0,2,true);w.setLink(1,2,true);
@@ -398,7 +411,7 @@ public final class MeshRuntime {
 
         // Two independently introduced relay identities; one disappears after accepting a copy.
         try(World w=new World(4,77,.20,20,80)){
-            enablePeerRelay(w);
+            w.packedRelays=packed;enablePeerRelay(w);
             w.invite(0,1);w.invite(0,3);w.setLink(0,1,true);w.setLink(0,3,true);
             w.pumps(1,56000);w.runTo(7001);
             w.invite(2,0);w.setLink(0,2,true);w.setLink(1,2,true);w.setLink(2,3,true);
@@ -470,8 +483,8 @@ public final class MeshRuntime {
         return x;
     }
     public static void main(String[] args)throws Exception {
-        if(args.length==1&&args[0].equals("--relay-self-test")){peerRelayTest();return;}
-        if(args.length==1&&args[0].equals("--self-test")){scripted();discoveryTest();peerRelayTest();return;}
+        if(args.length==1&&args[0].equals("--relay-self-test")){peerRelayTest(false);peerRelayTest(true);return;}
+        if(args.length==1&&args[0].equals("--self-test")){scripted();discoveryTest();peerRelayTest(false);return;}
         int nodes=12,turns=100,opportunities=4,turnMs=500,drainMs=20000;
         long seed=42;double loss=.20;double[] p=DEFAULT_P.clone();
         Path messageCsv=null,graphFile=null,viewsCsv=null;String topology="random";
