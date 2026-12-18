@@ -112,7 +112,8 @@ public final class MeshRuntime {
         final Path root=Files.createTempDirectory("mesh-runtime-");
         final PriorityQueue<Scheduled> queue=new PriorityQueue<>();
         final Node[] nodes;
-        final boolean[][] links, oneWayBlock;
+        final BitSet[] links, oneWayBlock;
+        int joined;
         final Graph graph;
         final Map<String,Integer> ids=new HashMap<>();
         final int latencyMin,latencyMax;
@@ -128,16 +129,18 @@ public final class MeshRuntime {
         World(int size,long seed,double loss)throws Exception {
             this(Graph.generate("ring",size,2,seed),seed,loss,20,80,2,.15);
         }
-        World(Graph graph,long seed,double loss,int latencyMin,int latencyMax,int initialContacts,double remoteInvite)throws Exception {
+        World(int capacity,long seed,double loss,int latencyMin,int latencyMax)throws IOException {
+            this(capacity,null,seed,loss,latencyMin,latencyMax,0);
+        }
+        private World(int capacity,Graph graph,long seed,double loss,int latencyMin,int latencyMax,double remoteInvite)throws IOException {
             this.graph=graph;this.loss=loss;this.latencyMin=latencyMin;this.latencyMax=latencyMax;this.remoteInvite=remoteInvite;
             events=new Random(seed);packets=new Random(seed^0x39e64415bEL);
-            int size=graph.edge.length;
-            nodes=new Node[size];links=new boolean[size][size];oneWayBlock=new boolean[size][size];
+            nodes=new Node[capacity];links=new BitSet[capacity];oneWayBlock=new BitSet[capacity];
+        }
+        World(Graph graph,long seed,double loss,int latencyMin,int latencyMax,int initialContacts,double remoteInvite)throws Exception {
+            this(graph.edge.length,graph,seed,loss,latencyMin,latencyMax,remoteInvite);
             try {
-                for(int i=0;i<size;i++){
-                    nodes[i]=new Node(i,root.resolve("node-"+i));
-                    open(nodes[i]);ids.put(nodes[i].app.me.id,i);
-                }
+                for(int i=0;i<nodes.length;i++)join();
                 Random initial=new Random(seed^0xbb67ae8584caa73bL);
                 for(Node a:nodes){
                     int[] candidates=graph.candidates[a.id].clone();
@@ -152,6 +155,14 @@ public final class MeshRuntime {
                 throw failure;
             }
         }
+        int join()throws Exception {
+            int id=joined;
+            Node n=new Node(id,root.resolve("node-"+id));nodes[id]=n;
+            open(n);ids.put(n.app.me.id,id);links[id]=new BitSet();oneWayBlock[id]=new BitSet();
+            ++joined;
+            return id;
+        }
+        void setLink(int a,int b,boolean up){links[a].set(b,up);links[b].set(a,up);}
 
         boolean invite(int a,int b)throws Exception {
             if(a==b)return false;
@@ -174,33 +185,37 @@ public final class MeshRuntime {
             Node n=nodes[i];
             n.online=up;
             if(up)n.address=n.nextAddress();
-            else for(int j=0;j<nodes.length;j++)links[i][j]=links[j][i]=false;
+            else {
+                for(int j=links[i].nextSetBit(0);j>=0;j=links[i].nextSetBit(j+1))links[j].clear(i);
+                links[i].clear();
+            }
             n.app.network(up?"WIFI":"OFFLINE",n.address);
         }
         void at(long time,Action action){queue.add(new Scheduled(time,ordinal++,action));}
+        void next()throws Exception {Scheduled e=queue.remove();now=e.time;e.action.run();}
         void runTo(long time)throws Exception {
-            while(!queue.isEmpty()&&queue.peek().time<=time){
-                Scheduled e=queue.remove();now=e.time;e.action.run();
-            }
+            while(!queue.isEmpty()&&queue.peek().time<=time)next();
             now=time;
         }
         void pumps(long first,long end){
             for(long t=first;t<=end;t+=PUMP_MS)
-                at(t,()->{for(Node n:nodes)n.app.net.pump();});
+                at(t,this::pumpNodes);
         }
+        void pumpNodes()throws Exception {for(int i=0;i<joined;i++)nodes[i].app.net.pump();}
         boolean connected(Node from,Node to){
-            return from.online&&to.online&&links[from.id][to.id]&&!oneWayBlock[from.id][to.id];
+            return from.online&&to.online&&links[from.id].get(to.id)&&!oneWayBlock[from.id].get(to.id);
         }
         void emit(Node from,byte[] payload,InetSocketAddress dst){
             ++emitted;
             boolean broadcast=dst.getPort()==Net.PORT&&"255.255.255.255".equals(dst.getAddress().getHostAddress());
             if(broadcast) {
-                for(Node to:nodes)if(connected(from,to))schedulePacket(from,to,payload,true);
+                for(int i=links[from.id].nextSetBit(0);i>=0;i=links[from.id].nextSetBit(i+1))
+                    if(connected(from,nodes[i]))schedulePacket(from,nodes[i],payload,true);
             } else {
                 byte[] ip=dst.getAddress().getAddress();
                 if(ip.length!=4||ip[0]!=10||ip[1]!=0){++unreachable;return;}
                 int i=(ip[2]&255)*256+(ip[3]&255);
-                if(i>=nodes.length){++unreachable;return;}
+                if(i>=joined){++unreachable;return;}
                 Node to=nodes[i];
                 if(!to.address.equals(dst)){++staleAddress;return;}
                 if(!connected(from,to)){++unreachable;return;}
@@ -262,8 +277,8 @@ public final class MeshRuntime {
             ++attempted[kind];
             switch(kind) {
                 case 0:
-                    if(b<0||!nodes[a].online||!nodes[b].online||links[a][b])return;
-                    links[a][b]=links[b][a]=true;break;
+                    if(b<0||!nodes[a].online||!nodes[b].online||links[a].get(b))return;
+                    setLink(a,b,true);break;
                 case 1:
                     if(!nodes[a].online)return;
                     online(a,false);break;
@@ -277,8 +292,8 @@ public final class MeshRuntime {
                     if(nodes[a].online)return;
                     online(a,true);break;
                 case 4:
-                    if(b<0||!links[a][b])return;
-                    links[a][b]=links[b][a]=false;break;
+                    if(b<0||!links[a].get(b))return;
+                    setLink(a,b,false);break;
                 case 5:
                     if(b<0||!nodes[a].online||!invite(a,b))return;
                     break;
@@ -299,24 +314,24 @@ public final class MeshRuntime {
     static void scripted()throws Exception {
         try(World w=new World(3,42,0)){
             // Start discovered; then suppress only the receiver-to-sender direction.
-            w.links[0][1]=w.links[1][0]=true;
+            w.setLink(0,1,true);
             w.pumps(1,45000);w.runTo(8001);
-            w.oneWayBlock[1][0]=true;
+            w.oneWayBlock[1].set(0,true);
             Message a=w.message(0,1);w.runTo(11501);
             require(a.delivered>=0&&a.confirmed<0,"receive must precede confirmation during ACK outage");
             require(w.nodes[1].app.peers.get(w.nodes[0].app.me.id).received==1,"retry duplicated the message");
             w.restart(1);
             require(w.nodes[1].app.peers.get(w.nodes[0].app.me.id).received==1,"restart lost the receipt state");
-            w.oneWayBlock[1][0]=false;w.runTo(28001);
+            w.oneWayBlock[1].set(0,false);w.runTo(28001);
             require(a.confirmed>=0&&a.confirmed>a.delivered,"sender failed to recover end-to-end ACK");
             require(w.nodes[1].app.peers.get(w.nodes[0].app.me.id).received==1,"restart/retry duplicated the message");
 
             // A live 0–2–1 path doesn't imply forwarding in the current app.
-            w.links[0][1]=w.links[1][0]=false;
-            w.links[0][2]=w.links[2][0]=w.links[1][2]=w.links[2][1]=true;
+            w.setLink(0,1,false);
+            w.setLink(0,2,true);w.setLink(1,2,true);
             Message b=w.message(0,1);w.runTo(38001);
             require(b.delivered<0&&b.confirmed<0,"app shouldn't deliver through an unimplemented relay");
-            w.links[0][1]=w.links[1][0]=true;w.runTo(45000);
+            w.setLink(0,1,true);w.runTo(45000);
             require(b.delivered>=38001&&b.confirmed>=b.delivered,"direct reconnection failed");
             System.out.printf(Locale.ROOT,"PASS ACK outage: delivered at %d ms, confirmed at %d ms; one stored copy after restart.%n",a.delivered,a.confirmed);
             System.out.printf(Locale.ROOT,"PASS 0–2–1 stayed queued; direct reconnect: delivered at %d ms, confirmed at %d ms.%n",b.delivered,b.confirmed);
@@ -324,8 +339,8 @@ public final class MeshRuntime {
     }
     static void discoveryTest()throws Exception {
         try(World w=new World(Graph.generate("complete",3,2,42),42,0,320,320,0,0)){
-            w.links[0][1]=w.links[1][0]=true;
-            w.links[0][2]=w.links[2][0]=true;
+            w.setLink(0,1,true);
+            w.setLink(0,2,true);
             w.pumps(1,14000);w.runTo(3501);
             require(w.emitted==0&&w.nodes[0].app.ids().length==0,"a physical link must not import a contact");
             require(w.invite(0,1)&&w.nodes[1].app.ids().length==0,"one-sided address book import");

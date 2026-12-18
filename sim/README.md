@@ -126,3 +126,42 @@ random, clustered and hubs, compare 20–80 ms to 300–600 ms per packet, then
 restore 20–80 ms and set `--p1 .9 --p2 .44 --p4 .55 --p5 .40`. This last row is
 a compound churn stress test. To read results, use each row's own accepted-send
 denominator; the actual address books and admitted workload can differ.
+
+## Grow the network to 1,000 Mesh nodes
+
+```sh
+bash sim/runtime/run.sh growth --self-test
+bash sim/runtime/run.sh growth --target 1000 --arrival-rate 60 --toggle .04 \\
+  --messages-csv /tmp/mesh-growth-messages.csv
+```
+
+Starts empty. The next join is scheduled with an exponential interarrival
+time (rounded to milliseconds, minimum 1 ms); `--arrival-rate` is the input
+rate in joins per virtual second. A new node starts online and opens a new
+Mesh app profile. It samples up to `--parents` distinct existing users
+(default 2). The newcomer imports their contact links one-way through
+`Chat.add`; this creates potential network edges, not live links or learned
+UDP routes. Each tick (default 500 ms) flips the same `--toggle` coin for
+every joined node. It takes an online node offline or brings an offline node
+online with a fresh endpoint. Going offline removes incident links. Both
+endpoints must be online before a link can appear (`--link-up`, default .35);
+an active link can disappear independently (`--link-down`, default .15).
+
+Each tick requests a send from each node with probability `--send` (default
+.10). The destination is chosen from that node's actual Mesh contacts; an
+offline sender can queue a message. The app builds its own routes from UDP
+discovery. By default the simulated network drops 20% of offered frames and
+adds 20–80 ms one-way latency. Within each tick, presence changes precede
+link changes and sends; app pumps and packet callbacks use the virtual clock
+as in the fixed-graph mode. Separate random streams drive arrivals, attachment,
+presence, link changes, sends and datagrams.
+
+The run stops **immediately at the 1,000th join**, including offline nodes
+in that count. Pending datagrams and callbacks do not run afterward. Report
+delivery and confirmation at the cutoff for all sends, and separately score a
+fixed deadline from each send for only those messages old enough at cutoff
+(default 5 s). The summary explicitly counts right-censored messages, measures
+on/off transitions against eligible node ticks, and separates topology edges
+from currently active edges. The CSV can be compared across
+seeds. `sim/runtime/growth-results.csv` records seed 42 defaults and one-at-a-time
+changes to churn (`--toggle .12`) and arrival rate (`--arrival-rate 30`).
