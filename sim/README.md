@@ -1,4 +1,8 @@
-# Temporal contacts: first experiment
+# Mesh simulation
+
+Start with [verified results and open limits](RESULTS.md). Use the [fixed-load runner](mesh-steady-load.md) for network-size comparisons. Earlier experiments and reproduction notes follow.
+
+## Temporal contacts: first experiment
 Run `bash run.sh > results.csv` using GCC/libstdc++ on Linux. No network calls. Three seeds; per seed and condition 20k independent message draws on a shared synthetic population with replacement. All policies see the same draws.
 
 Each phone opens 4/8/16/32 times per day (uniform classes), random minutes within a 16h window offset by group. Sender sends at one sampled opening on day one to another of 20 local friends. Horizon 1440 minutes inclusive. Schedules use minute slots, instantaneous transfers. Each attempted edge independently works for the trial with probability reach_pct, fixed across retries. This is a sensitivity parameter, not measured NAT behavior.
