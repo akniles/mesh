@@ -53,58 +53,76 @@ online algorithm, see [Holm, de Lichtenberg and Thorup](https://www.cs.princeton
 For packet, interference or MAC-level questions, use [ns-3](https://www2.nsnam.org/about/what-is-ns-3/);
 this model needs only graph events and deliberately leaves those layers out.
 
-## Run the actual Mesh Direct client core on a virtual LAN
+## Run the actual Mesh Direct client core on changing network graphs
 
-Use this harness for **implemented behavior**; the C++ models above are analytical baselines.
+This harness executes the same Java `Chat`, `Identity` and `Net` as Android
+and desktop, with per-node disk profiles and keys. Only clock and UDP transport
+are replaced. The simulator controls which links can carry packets; it never
+fills Mesh's route cache. Each Mesh process builds its own view with its
+actual discovery packets, endpoint observations, retry timers, and ACKs.
 
 ```sh
 bash sim/runtime/run.sh --self-test
-bash sim/runtime/run.sh --seed 42 --loss .20 --messages-csv /tmp/mesh-messages.csv
+bash sim/runtime/run.sh --nodes 24 --seed 42 --topology clustered --mean-degree 4 \
+  --latency-min-ms 100 --latency-max-ms 300 --loss .2 \
+  --p1 .85 --p2 .15 --p3 .80 --p4 .40 --p5 .15 --p6 .12 \
+  --messages-csv /tmp/mesh-messages.csv --views-csv /tmp/mesh-views.csv
 ```
 
-Each virtual node runs the same Java `Chat`, `Identity` and `Net` logic as the
-desktop and Android clients, with its own keys and on-disk profile. The scheduler
-runs the existing network tick and hands encrypted datagrams to the existing
-receive handler. Only the clock and UDP transport are replaced: discovery,
-route cache, encryption, retry timing, durable receive and cumulative ACK all
-run in the app. No node is told the topology or sees another node's store. The
-harness observes those stores only to score actual delivery and confirmation.
-No live traffic, physical radios, Android/Swing UI, STUN, or MQTT is exercised.
-
-Each turn contains several opportunities (default 4 per 500 ms). In **each**
-opportunity, independently flip five Bernoulli coins. Schedule selected events
-at random offsets within the turn, interleaved with packet arrivals and client
-ticks (every 100 ms). A single turn can have several events of the same kind or
-different kinds; the probabilities need not sum to one. Equal timestamps use a
-stable FIFO tie-break. Ineligible events are counted as no-ops.
+- **Candidate network:** choose `random` (default), `clustered`, `hubs`, `ring`,
+  or `complete`. Random, clustered and hubs choose the same edge count for the
+  same node count and mean degree, weighting intra-cluster edges or hub endpoints
+  for the latter two. Alternatively, `--graph-file graph.csv --nodes N` reads a
+  supplied undirected edge list of zero-based `u,v` pairs, no header; blank and
+  `#` lines are accepted. Isolated nodes are allowed. The candidate graph is
+  hidden from the app. No links start active.
+- **Contacts and discoveries:** each node starts with up to `--initial-contacts`
+  manually imported contact links (default 2; 0 starts with empty address books).
+  Import uses Mesh's actual `Chat.add`; it does not install a route. P6 performs
+  another one-sided import; `--remote-invite` (default .15) picks from the whole
+  population rather than just potential neighbors. An authenticated inbound
+  datagram can create a reciprocal contact through production code. P3 uses
+  the sender app's resulting address book, not the candidate graph. A packet
+  link alone cannot introduce two strangers.
+- **Timing:** default 100 turns of 500 ms, four opportunities per turn.
+  Each opportunity independently flips all six coins; multiple events can
+  land in the same turn. Callbacks are scheduled at random offsets and
+  interleaved with packet arrivals and client ticks every 100 ms. Same-time
+  events run FIFO. The sender's activity, contact imports and network events
+  are seeded independently of packet loss, though app-learned contacts can
+  change which sends are admitted or which target is selected.
 
 | Coin | Default | Action |
 | --- | ---: | --- |
-| p1 | .65 | Pick a node and a ring neighbor; bring up the link if both are online. |
-| p2 | .22 | Pick a node to go offline; remove its active links. |
-| p3 | .80 | Pick an online sender by sampling a node without redrawing; send to a random known neighbor, who may be offline. |
-| p4 | .28 | Pick a node to come online with a new endpoint; old links are not restored. |
-| p5 | .22 | Pick a node and known neighbor; remove their link if active. |
+| p1 | .65 | Pick a node and candidate neighbor; add the live link if both are online. |
+| p2 | .22 | Take a sampled online node offline and remove all of its live links. |
+| p3 | .80 | Ask a sampled node to send to a contact its app knows. Offline senders can queue too. |
+| p4 | .28 | Bring a sampled offline node online at a fresh UDP endpoint, without restoring links. |
+| p5 | .22 | Remove a sampled node–candidate edge if active. |
+| p6 | .12 | Give a sampled online node another person's invite link. |
 
-All nodes initially have two known ring neighbors (one for a two-node run);
-there are no initial links. Discovery broadcasts are delivered only to active
-neighbors. Frames take 20–80 ms, can be independently lost in either direction
-(`--loss`), and can drop in flight if the link or endpoint changes. Each run has
-a 20-second virtual drain with no new external events by default. World events
-and packet loss have separate RNGs: holding seed and event parameters fixed
-preserves the external scenario when varying loss. Keys and nonces still use
-the app's normal cryptographic RNG.
+Impossible events count as no-ops. The probabilities **need not sum to one**.
+Frames take a configurable uniform integer delay (default 20–80 ms).
+The same latency and loss settings apply in both directions. Packets can also
+be lost in flight if a link drops or an endpoint changes. These are synthetic
+LAN scenarios, not measurements of Wi-Fi, NAT, MQTT, STUN, or human mobility.
 
-The summary reports sends, durable deliveries, sender confirmations, losses,
-stale addresses and p50/p95 latencies among observed successes. Optional
-`--messages-csv` gives the times of each message's two journeys; -1 means
-unobserved by the cutoff. The scripted self-test drops the receiver-to-sender
-direction, restarts the receiver, checks that the receiver stores one copy,
-and confirms the message once the reverse path comes back. It also checks
-that a live two-hop path does not deliver through an unimplemented relay.
+The summary counts durable deliveries and sender confirmations by a fixed
+deadline from each send (default 20 s), and by the end. `--drain-ms` must be at
+least `--deadline-ms` so every send gets equal follow-up. Message CSV rows include
+actual sender sequence number and send, save and ACK times (-1 if not observed).
+The optional views CSV compares possible links and live links with each
+app's actual contacts and fresh endpoint cache at the cutoff. It is scoring
+output only; the virtual nodes never consult it.
 
-The JVM scheduler was chosen to run the real Java core with no language bridge.
-[ns-3's scheduler](https://www2.nsnam.org/docs/release/3.45/manual/html/events.html)
-is a good fit when testing IP, Wi-Fi, contention, or radio models. This harness
-tests app behavior on a synthetic virtual LAN and makes no performance claim
-about a real network.
+The self-test checks ACK outage across a restart, two-hop non-delivery versus
+direct reconnect, and one-sided import followed by real discovery with 320 ms
+one-way packet latency. `sim/runtime/results.csv` preserves the old fixed-ring
+baseline; `sim/runtime/graph-results.csv` is the configurable-graph sweep.
+
+Sweep settings: seed 42, 24 nodes, candidate mean degree 4, 8 opportunities per
+turn and 20% random frame loss, with other options at defaults. For each of
+random, clustered and hubs, compare 20–80 ms to 300–600 ms per packet, then
+restore 20–80 ms and set `--p1 .9 --p2 .44 --p4 .55 --p5 .40`. This last row is
+a compound churn stress test. To read results, use each row's own accepted-send
+denominator; the actual address books and admitted workload can differ.
