@@ -4,15 +4,22 @@ import java.nio.file.*;
 import java.security.*;
 import java.security.spec.*;
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Consumer;
 import java.text.SimpleDateFormat;
 import java.nio.charset.StandardCharsets;
 final class Chat {
  final File root;
  final Map<String,Peer> peers=new LinkedHashMap<>();
  final Net net;
+ final Set<String> unreadableFiles=new HashSet<>();
+ private final ExecutorService storage=Executors.newSingleThreadExecutor(r->{
+  Thread t=new Thread(r,"mesh-storage");t.setDaemon(true);return t;
+ });
  Identity me;
  boolean web;
  String type="OTHER";
+ private Object networkIdentity;
  final StringBuilder trace=new StringBuilder();
  static final class Msg {
   boolean own;int seq;long time;String text;
@@ -21,7 +28,8 @@ final class Chat {
  static final class Peer {
   Identity who;
   final ArrayList<Msg> messages=new ArrayList<>(),sent=new ArrayList<>();
-  int received,ack,read;
+  int received,ack,read,readScheduled;
+  String transcript;
   String state="Ищем связь…";
   Peer(Identity id){who=id;}
  }
@@ -37,13 +45,16 @@ final class Chat {
    }
    File[] files=dir.listFiles((a,b)->b.endsWith(".chat"));if(files==null)throw new IOException();
    for(File f:files)try(DataInputStream d=input(f)){
-    Peer p=new Peer(Identity.parse(d.readUTF(),null));p.ack=d.readInt();p.read=d.readInt();
-    int n=d.readInt();for(int i=0;i<n;i++){
+    Peer p=new Peer(Identity.parse(d.readUTF(),null));p.ack=d.readInt();p.read=d.readInt();p.readScheduled=p.read;
+    if(!f.getName().equals(p.who.id+".chat"))throw new IOException("Wrong conversation file");
+    int n=d.readInt();if(n<0||n>f.length()/15)throw new IOException("Invalid message count");for(int i=0;i<n;i++){
      Msg m=new Msg(d.readBoolean(),d.readInt(),d.readLong(),d.readUTF());p.messages.add(m);if(m.own)p.sent.add(m);else p.received++;
-    }peers.put(p.who.id,p);
-   }
+    }
+    if(p.ack<0||p.ack>p.sent.size()||p.read<0||p.read>p.received||d.read()!=-1)throw new IOException("Invalid conversation");
+    peers.put(p.who.id,p);
+   }catch(Exception e){unreadableFiles.add(f.getName());}
   }
-  net=online?new Net(this):null;log("START contacts="+peers.size());if(net!=null)net.start();
+  net=online?new Net(this):null;log("START contacts="+peers.size()+" unreadable="+unreadableFiles.size());if(net!=null)net.start();
  }
  static DataInputStream input(File f)throws IOException{return new DataInputStream(new BufferedInputStream(new FileInputStream(f)));}
  interface Writer {void save(DataOutputStream d)throws IOException;}
@@ -69,10 +80,16 @@ final class Chat {
  }
  synchronized boolean internet(){return web;}
  synchronized void internet(boolean enabled){try{if(me!=null&&web!=enabled)profile(me,enabled);}catch(IOException e){log("PROFILE_WRITE_ERROR");}}
- synchronized void network(String value){if(!type.equals(value)){type=value;log("NETWORK "+value);if(net!=null)net.reset();}}
+ synchronized void network(String value){network(value,null);}
+ synchronized void network(String value,Object identity){
+  if(!type.equals(value)||!Objects.equals(networkIdentity,identity)){
+   type=value;networkIdentity=identity;log("NETWORK "+value);if(net!=null)net.reset();
+  }
+ }
  synchronized String add(String link)throws Exception {
   Identity i=Identity.parse(link.trim(),null);
   if(me.id.equals(i.id))throw new IOException("Это твоя ссылка");
+  if(unreadableFiles.contains(i.id+".chat"))throw new IOException("Conversation needs recovery");
   if(!peers.containsKey(i.id)){Peer p=new Peer(i);save(p);peers.put(i.id,p);log("ADD p"+index(i.id));}
   return i.id;
  }
@@ -80,19 +97,38 @@ final class Chat {
  synchronized String[] ids(){return peers.keySet().toArray(new String[0]);}
  synchronized String title(String id){return peers.get(id).who.display+" · "+id.substring(0,6);}
  synchronized int unread(String id){Peer p=peers.get(id);return p.received-p.read;}
- synchronized void read(String id){Peer p=peers.get(id);if(p.read!=p.received){p.read=p.received;try{save(p);}catch(IOException e){log("READ_MARK_ERROR");}}}
+ synchronized void read(String id){
+  Peer p=peers.get(id);int target=p.received;
+  if(target<=p.readScheduled||storage.isShutdown())return;
+  p.readScheduled=target;
+  storage.execute(()->markRead(id,target));
+ }
+ private synchronized void markRead(String id,int target){
+  Peer p=peers.get(id);int old=p.read;
+  if(target<=old)return;
+  p.read=target;
+  try{save(p);}catch(IOException e){p.read=old;if(p.readScheduled==target)p.readScheduled=old;log("READ_MARK_ERROR");}
+ }
  synchronized String status(String id){return peers.get(id).state;}
  synchronized String transcript(String id){
-  Peer p=peers.get(id);StringBuilder out=new StringBuilder();SimpleDateFormat fmt=new SimpleDateFormat("HH:mm",Locale.ROOT);
+  Peer p=peers.get(id);if(p.transcript!=null)return p.transcript;
+  StringBuilder out=new StringBuilder();SimpleDateFormat fmt=new SimpleDateFormat("HH:mm",Locale.ROOT);
   for(Msg m:p.messages){out.append(fmt.format(new Date(m.time))).append("   ").append(m.own?"Вы":p.who.display);
    if(m.own)out.append(m.seq<=p.ack?"  ·  доставлено":"  ·  в очереди");out.append("\n").append(m.text).append("\n\n");}
-  return out.toString();
+  return p.transcript=out.toString();
  }
  synchronized void send(String id,String text)throws Exception {
   if(text.trim().isEmpty()||text.length()>500)throw new IOException("Сообщение от 1 до 500 символов");
   Peer p=peers.get(id);Msg m=new Msg(true,p.sent.size()+1,System.currentTimeMillis(),text);p.messages.add(m);p.sent.add(m);
   try{save(p);}catch(IOException e){p.messages.remove(m);p.sent.remove(m);throw e;}
-  log("QUEUE p"+index(id)+" #"+m.seq);
+  p.transcript=null;log("QUEUE p"+index(id)+" #"+m.seq);
+ }
+ synchronized void sendAsync(String id,String text,Consumer<Exception> done){
+  if(storage.isShutdown()){done.accept(new IOException("Conversation closed"));return;}
+  storage.execute(()->{
+   Exception failure=null;try{send(id,text);}catch(Exception e){failure=e;}
+   done.accept(failure);
+  });
  }
  synchronized byte[] packet(String id,boolean include)throws Exception{
   Peer p=peers.get(id);ByteArrayOutputStream buf=new ByteArrayOutputStream();DataOutputStream d=new DataOutputStream(buf);
@@ -115,6 +151,7 @@ final class Chat {
   if(incoming){p.messages.add(new Msg(false,seq,t,text));p.received++;}
   if(incoming||p.ack!=old){
    try{save(p);}catch(IOException e){p.ack=old;if(incoming){p.messages.remove(p.messages.size()-1);p.received--;}throw e;}
+   p.transcript=null;
    if(incoming)log("RX p"+index(id)+" #"+seq+" "+route);
    if(p.ack!=old)log("ACK p"+index(id)+" #"+p.ack+" "+route);
   }
@@ -127,5 +164,5 @@ final class Chat {
   try(FileOutputStream f=new FileOutputStream(new File(root,"events.txt"))){f.write(Identity.utf(trace.toString()));}catch(IOException ignored){}
  }
  synchronized String logs(){return "Mesh Direct / 04 · UTC epoch ms · "+type+"\n"+trace;}
- synchronized void close(){if(net!=null)net.shutdown();log("STOP");}
+ synchronized void close(){if(net!=null)net.shutdown();storage.shutdown();log("STOP");}
 }

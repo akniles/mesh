@@ -33,7 +33,8 @@ public final class Desktop {
     private final Map<String,String> drafts = new HashMap<>();
     private String[] ids = {};
     private String current;
-    private boolean updating;
+    private boolean updating, sending;
+    private String shownText;
     private final Timer timer = new Timer(1000, e -> refresh(null));
 
     public static void main(String[] args) {
@@ -244,7 +245,8 @@ public final class Desktop {
         JScrollBar bar = scroll.getVerticalScrollBar();
         int y = bar.getValue();
         boolean bottom = changed || y + bar.getVisibleAmount() >= bar.getMaximum() - 8;
-        if (changed || !text.equals(history.getText())) {
+        if (changed || text != shownText) {
+            shownText = text;
             history.setText(text);
             SwingUtilities.invokeLater(() -> {
                 if (Objects.equals(current, id)) bar.setValue(bottom ? bar.getMaximum() : y);
@@ -258,17 +260,25 @@ public final class Desktop {
         hint.setForeground(n > 500 ? new Color(0xB12A32) : MUTED);
         hint.setText(current == null ? "Буфер обмена читается только по нажатию кнопки."
                 : "Enter — отправить    Shift+Enter — новая строка       " + n + " / 500");
-        send.setEnabled(current != null && n <= 500 && !input.getText().trim().isEmpty());
+        send.setEnabled(!sending && current != null && n <= 500 && !input.getText().trim().isEmpty());
     }
 
     private void send() {
         if (!send.isEnabled()) return;
-        try { chat.send(current, input.getText().trim()); }
-        catch (Exception ex) { error("Не удалось отправить сообщение. Текст сохранён в поле ввода."); return; }
-        input.setText("");
-        select(current);
-        history.setCaretPosition(history.getDocument().getLength());
-        input.requestFocusInWindow();
+        String id = current, original = input.getText();
+        sending = true;
+        validateInput();
+        chat.sendAsync(id, original.trim(), failure -> SwingUtilities.invokeLater(() -> {
+            sending = false;
+            validateInput();
+            if (failure != null) { error("Не удалось отправить сообщение. Текст сохранён в поле ввода."); return; }
+            if (Objects.equals(current, id)) {
+                if (original.equals(input.getText())) input.setText("");
+                select(id);
+                history.setCaretPosition(history.getDocument().getLength());
+                input.requestFocusInWindow();
+            } else if (original.equals(drafts.get(id))) drafts.remove(id);
+        }));
     }
 
     private void copy() {

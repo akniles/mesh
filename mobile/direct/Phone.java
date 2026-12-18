@@ -26,7 +26,7 @@ public final class Phone extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Chat chat;
     private ConnectivityManager connections;
-    private boolean registered, active;
+    private boolean registered, active, sending;
     private String peer, lastText;
     private LinearLayout contacts;
     private List<String> previous;
@@ -42,9 +42,10 @@ public final class Phone extends Activity {
     };
     private void updateNetwork() {
         if (chat == null) return;
-        NetworkCapabilities c = connections.getNetworkCapabilities(connections.getActiveNetwork());
+        Network network = connections.getActiveNetwork();
+        NetworkCapabilities c = network == null ? null : connections.getNetworkCapabilities(network);
         chat.network(c == null ? "OFFLINE" : c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? "WIFI"
-                : c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? "CELL" : "OTHER");
+                : c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? "CELL" : "OTHER", network);
     }
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -344,21 +345,27 @@ public final class Phone extends Activity {
         refreshChat(true);
     }
     private void send() {
-        String text = input.getText().toString().trim();
-        if (text.isEmpty()) return;
-        try { chat.send(peer, text); }
-        catch (Exception e) { toast("Не удалось отправить сообщение"); return; }
-        input.setText("");
-        refreshChat(true);
+        String original = input.getText().toString(), text = original.trim(), id = peer;
+        if (text.isEmpty() || sending || chat == null) return;
+        sending = true;
+        chat.sendAsync(id, text, failure -> ui.post(() -> {
+            sending = false;
+            if (chat == null || isDestroyed()) return;
+            if (failure != null) { toast("Не удалось отправить сообщение"); return; }
+            if (Objects.equals(peer, id)) {
+                if (original.contentEquals(input.getText())) input.setText("");
+                refreshChat(true);
+            } else if (original.equals(drafts.get(id))) drafts.remove(id);
+        }));
     }
     private void refreshChat(boolean forceBottom) {
         String state = chat.status(peer);
         if (!TextUtils.equals(status.getText(), state)) status.setText(state);
         String text = chat.transcript(peer);
-        if (active && chat.unread(peer) > 0) chat.read(peer);
-        if (text.equals(lastText)) return;
-        lastText = text;
         boolean follow = forceBottom || !history.canScrollVertically(1);
+        if (active && follow && chat.unread(peer) > 0) chat.read(peer);
+        if (text == lastText && !forceBottom) return;
+        lastText = text;
         transcript.setText(text.isEmpty() ? "Начните разговор — напишите первое сообщение." : text);
         ScrollView scroll = history;
         if (follow) scroll.post(() -> scroll.scrollTo(0, scroll.getChildAt(0).getHeight()));
