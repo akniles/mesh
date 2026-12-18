@@ -22,6 +22,7 @@ public final class Desktop {
             + "идут зашифрованные данные поиска и, если прямое соединение\n"
             + "недоступно, зашифрованные сообщения.";
     private final Chat chat;
+    private final DesktopField field;
     private final JFrame frame = new JFrame("Mesh — Личные чаты");
     private final JList<String> contacts = new JList<>();
     private final JLabel heading = label("Личный чат", 19, INK);
@@ -46,7 +47,7 @@ public final class Desktop {
             UIManager.put("OptionPane.yesButtonText", "Да");
             UIManager.put("OptionPane.noButtonText", "Нет");
             String base = System.getenv("LOCALAPPDATA");
-            File dir = new File(base == null || base.isEmpty() ? System.getProperty("user.home") : base, "MeshDirect");
+            File dir = new File(base == null || base.isEmpty() ? System.getProperty("user.home") : base, DesktopField.included() ? "MeshFieldTest" : "MeshDirect");
             try {
                 Files.createDirectories(dir.toPath());
                 FileChannel channel = FileChannel.open(dir.toPath().resolve("desktop.lock"),
@@ -57,13 +58,16 @@ public final class Desktop {
                     JOptionPane.showMessageDialog(null, "Mesh уже запущен.", "Mesh", JOptionPane.INFORMATION_MESSAGE);
                     return;
                 }
-                Chat core = new Chat(dir);
+                DesktopField field = DesktopField.included() ? new DesktopField(dir) : null;
+                Chat core = new Chat(dir, Net::new, true, field == null ? null : field::event);
+                if (field != null) field.monitor(core);
                 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                    if (field != null) field.stopMonitoring();
                     try { core.close(); } finally {
                         try { lock.release(); channel.close(); } catch (Exception ignored) {}
                     }
                 }));
-                new Desktop(core).open();
+                new Desktop(core, field).open();
             } catch (Exception ex) {
                 JOptionPane.showMessageDialog(null, "Не удалось запустить Mesh. Проверьте доступ к папке:\n" + dir,
                         "Ошибка запуска", JOptionPane.ERROR_MESSAGE);
@@ -72,7 +76,11 @@ public final class Desktop {
         });
     }
 
-    private Desktop(Chat chat) { this.chat = chat; }
+    private Desktop(Chat chat, DesktopField field) {
+        this.chat = chat;
+        this.field = field;
+        if (field != null) frame.setTitle("Mesh Field Test");
+    }
 
     private static JLabel label(String text, int size, Color color) {
         JLabel l = new JLabel(text);
@@ -128,9 +136,31 @@ public final class Desktop {
         return false;
     }
 
+    private void diagnostics() {
+        JPasswordField pin = new JPasswordField(30);
+        Object[] form = {field.status(), "Только события сети и доставки. Текст сообщений не отправляется.",
+                "Код теста:", pin};
+        int choice = JOptionPane.showOptionDialog(frame, form, "Диагностика теста",
+                JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null,
+                new String[]{"Включить", "Выключить", "Закрыть"}, "Закрыть");
+        if (choice != 0 && choice != 1) return;
+        char[] chars = pin.getPassword();
+        String code = choice == 1 ? "" : new String(chars).trim();
+        Arrays.fill(chars, '\0');
+        if (choice == 0 && !code.matches("[A-Za-z0-9_-]{24,128}")) {
+            error("Проверьте код теста.");
+            return;
+        }
+        try {
+            synchronized (chat) { field.configure(code, chat.type); }
+        } catch (java.io.IOException ex) {
+            error("Не удалось сохранить настройки диагностики.");
+        }
+    }
+
     private void open() {
         if (chat.name().isEmpty() && !setup()) { frame.dispose(); System.exit(0); return; }
-        chat.network("DESKTOP");
+        if (field == null) chat.network("DESKTOP");
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         JPanel side = panel(16);
         side.setPreferredSize(new Dimension(292, 0));
@@ -168,7 +198,9 @@ public final class Desktop {
             chat.internet(internet.isSelected());
             refresh(null);
         });
-        side.add(stack(internet, button("Поделиться логами", false, this::share)), BorderLayout.SOUTH);
+        JButton share = button("Поделиться логами", false, this::share);
+        side.add(field == null ? stack(internet, share)
+                : stack(internet, button("Диагностика теста", false, this::diagnostics), share), BorderLayout.SOUTH);
 
         JPanel main = panel(18);
         main.setBackground(PALE);

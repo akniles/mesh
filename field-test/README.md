@@ -24,3 +24,9 @@ Compare `QUEUE` and `ACK` for the same message sequence on the sender. `RX` is t
 For deployment, put the Python 3 collector in `/opt/mesh-field/`, put the service unit in `/etc/systemd/system/`, and create a root-only `/etc/mesh-field.env` containing `MESH_FIELD_CODE` (24+ random URL-safe characters). Install the TLS certificate/key at the credential paths in the unit. The certificate must match the collector host/IP. Start with `systemctl enable --now mesh-field` and only expose TCP 8766. For a trusted existing HTTPS reverse proxy instead, run the collector on loopback without TLS and proxy only `/mesh/logs` and `/mesh/health`. Never publish the code or private TLS key.
 
 Build with `mobile/direct/build-field.sh`. With a private collector CA, pass `MESH_FIELD_CA` (public PEM only), `MESH_FIELD_HOST`, and optionally `MESH_FIELD_PORT`; the build embeds that CA for that host only and prepopulates the address. No user has to install any CA on their phone. Reuse the test signing keystore for updates to this APK.
+
+## Windows
+
+Run **Mesh-Field-Test-Windows-x64.exe** on a 64-bit Windows PC. It's portable and includes its Java runtime. Keep it open, enable internet chat, exchange links with the Android testers, then open **Диагностика теста** and use the same test code. This build uses its own profile in `%LOCALAPPDATA%\MeshFieldTest`. It records network interface/route changes without saving the interface names or addresses. Windows network events are labeled `OTHER` or `OFFLINE`; the app-layer events still distinguish UDP and MQTT. The launcher is unsigned.
+
+Build with `mobile/direct/build-field-windows.sh` using NSIS, the same pinned Windows JRE as the regular desktop build, the public CA PEM, and `MESH_FIELD_URL`. No test code is embedded in the EXE.
