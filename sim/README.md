@@ -1,5 +1,9 @@
 # Mesh simulation
 
+**[Problem statement](PROBLEM.md):** the network model and the success criteria every protocol is judged against.
+
+**New: [internet simulation](runtime/WAN.md).** It covers no servers, changing addresses and NAT. The LAN runs below deliver broadcasts to every neighbor, so they can't show whether devices find each other on the internet.
+
 Start with [verified results and open limits](RESULTS.md). Use the [fixed-load runner](mesh-steady-load.md) for network-size comparisons. Earlier experiments and reproduction notes follow.
 
 For algorithm comparisons, start with the [paired, no-hint benchmark](mesh-benchmark.md).

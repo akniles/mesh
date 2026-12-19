@@ -146,6 +146,9 @@ public final class MeshRuntime {
         boolean peerRelays, pacedRelays, compactRelays, packedRelays, useRelayClientDefaults;
         int directGraceMs, advertisedCopies=PeerRelay.COPIES;
         long wireBytes, offeredBytes;
+        // Replaces the LAN link model with another packet fate (e.g. MeshWan's internet with NAT).
+        interface Underlay { void emit(Node from,byte[] payload,InetSocketAddress dst); }
+        Underlay underlay;
 
         World(int size,long seed,double loss)throws Exception {
             this(Graph.generate("ring",size,2,seed),seed,loss,20,80,2,.15);
@@ -236,6 +239,7 @@ public final class MeshRuntime {
         void emit(Node from,byte[] payload,InetSocketAddress dst){
             ++emitted;offeredBytes+=payload.length;
             ++from.udpCalls;from.udpPayloadBytes+=payload.length;
+            if(underlay!=null){underlay.emit(from,payload,dst);return;}
             boolean broadcast=dst.getPort()==Net.PORT&&"255.255.255.255".equals(dst.getAddress().getHostAddress());
             if(broadcast) {
                 for(int i:links[from.id].neighbors)
