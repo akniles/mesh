@@ -10,13 +10,14 @@ import static mesh.direct.MeshRuntime.require;
 /** Paired scorecard for the actual client core. No environment information is fed into routing. */
 public final class MeshBenchmark {
     private static final long SHORT=1000, LIVE=5000, RECOVERY=30000;
-    private static final String[] POLICIES={"direct","packed-1","packed-2"};
+    private static final String BASELINE="field-main";
+    private static final String[] POLICIES={BASELINE,"standard-main","packed-1","packed-2"};
     private static final String[] SCENARIOS={"stable","churn"};
     private static final String HEADER="scenario,seed,nodes,measure_ms,send_p,algorithm,workload_fingerprint,environment_fingerprint,"
         +"delivery_1s,delivery_5s,delivery_30s,ack_5s,ack_30s,delivery_5s_both_online_at_send,"
         +"delivery_30s_endpoint_offline_at_send,udp_payload_B_per_offer,udp_calls_per_offer,"
         +"p95_udp_payload_B_per_node_min,peak_routing_records_per_node,peak_mail_entries_per_node,"
-        +"delta_delivery_5s_vs_direct,delta_udp_payload_B_per_offer_vs_direct";
+        +"delta_delivery_5s_vs_field_main,delta_delivery_30s_vs_field_main,delta_udp_payload_B_per_offer_vs_field_main";
 
     static final class Quality {
         long count,d1,d5,d30,a5,a30,warm,warm5,cold,cold30,hash;
@@ -48,6 +49,7 @@ public final class MeshBenchmark {
         double tailBytesPerMinute;
         double cost(){return fraction(bytes,q.count);}
         double delivery(){return fraction(q.d5,q.count);}
+        double recovery(){return fraction(q.d30,q.count);}
         void checkSameInput(Score baseline){
             require(q.count==baseline.q.count&&q.hash==baseline.q.hash&&environmentHash==baseline.environmentHash,
                 "paired runs received different offers or environment");
@@ -66,8 +68,7 @@ public final class MeshBenchmark {
         else{c.toggle=.04;c.loss=.10;}
         try(MeshRuntime.World w=new MeshRuntime.World(c.target,c.seed,c.loss,c.latencyMin,c.latencyMax)){
             w.pairedPackets=true;
-            w.peerRelays=!policy.equals("direct");w.packedRelays=w.peerRelays;
-            w.advertisedCopies=policy.equals("packed-1")?1:2;
+            configure(w,policy);
             MeshGrowth.Growth g=new MeshGrowth.Growth(c,w);
             g.run();
             Score s=new Score();
@@ -90,14 +91,22 @@ public final class MeshBenchmark {
         }
     }
 
+    static void configure(MeshRuntime.World w,String policy){
+        w.peerRelays=!policy.equals("standard-main");
+        w.useRelayClientDefaults=policy.equals(BASELINE);
+        w.packedRelays=policy.startsWith("packed-");
+        w.advertisedCopies=policy.equals("packed-1")?1:PeerRelay.COPIES;
+    }
+
     static String row(String scenario,String policy,int nodes,int measure,double send,long seed,Score s,Score baseline){
         Quality q=s.q;
         return String.join(",",scenario,Long.toString(seed),Integer.toString(nodes),Integer.toString(measure),Double.toString(send),policy,
             Long.toHexString(q.hash),Long.toHexString(s.environmentHash),
-            value(fraction(q.d1,q.count)),value(s.delivery()),value(fraction(q.d30,q.count)),
+            value(fraction(q.d1,q.count)),value(s.delivery()),value(s.recovery()),
             value(fraction(q.a5,q.count)),value(fraction(q.a30,q.count)),value(fraction(q.warm5,q.warm)),
             value(fraction(q.cold30,q.cold)),value(s.cost()),value(fraction(s.calls,q.count)),value(s.tailBytesPerMinute),
-            Long.toString(s.routes),Long.toString(s.mail),value(s.delivery()-baseline.delivery()),value(s.cost()-baseline.cost()));
+            Long.toString(s.routes),Long.toString(s.mail),value(s.delivery()-baseline.delivery()),
+            value(s.recovery()-baseline.recovery()),value(s.cost()-baseline.cost()));
     }
 
     static void selfTest()throws Exception{
@@ -115,7 +124,22 @@ public final class MeshBenchmark {
             try{new MeshGrowth.Growth(c,w);throw new IllegalStateException("accepted privileged route");}
             catch(IllegalArgumentException expected){}
         }
-        System.out.println("PASS ratio, deadline, ACK, full observation window, and no-hint guard");
+        try(MeshRuntime.World w=new MeshRuntime.World(3,1,0,20,20)){
+            configure(w,BASELINE);
+            // Even non-default simulator settings must leave the app defaults intact.
+            w.packedRelays=true;w.advertisedCopies=1;w.directGraceMs=99;
+            w.join();
+            PeerRelay actual=w.nodes[0].app.relay;
+            Chat app=new Chat(w.root.resolve("reference-app").toFile(),false);
+            try{
+                app.enableRelay();
+                PeerRelay ref=app.relay;
+                require(actual.advertisedCopies==ref.advertisedCopies&&actual.packed==ref.packed
+                    &&actual.paced==ref.paced&&actual.compact==ref.compact&&actual.directGraceMs==ref.directGraceMs,
+                    "field baseline must use the same relay defaults as the app");
+            }finally{app.close();}
+        }
+        System.out.println("PASS ratio, deadline, ACK, full observation window, no-hint guard, and field defaults");
     }
 
     static Set<String> choices(String input,String[] allowed){
@@ -127,14 +151,14 @@ public final class MeshBenchmark {
         if(args.length==1&&args[0].equals("--self-test")){selfTest();return;}
         if(args.length==1&&args[0].equals("--help")){
             System.out.println("benchmark [--nodes N] [--seeds 42,43] [--measure-ms N] [--send-p P] "
-                +"[--scenarios stable,churn] [--algorithms direct,packed-1,packed-2]");
+                +"[--scenarios stable,churn] [--algorithms field-main,standard-main,packed-1,packed-2]");
             return;
         }
         int nodes=32,measure=10000;
         double send=.10;
         Set<Long> seeds=new LinkedHashSet<>(Arrays.asList(42L,43L));
         Set<String> scenarios=new LinkedHashSet<>(Arrays.asList(SCENARIOS));
-        Set<String> policies=new LinkedHashSet<>(Arrays.asList(POLICIES));
+        Set<String> policies=new LinkedHashSet<>(Arrays.asList(BASELINE));
         for(int i=0;i<args.length;i+=2){
             if(i+1==args.length)throw new IllegalArgumentException("Missing option value: "+args[i]);
             String arg=args[i+1];
@@ -152,10 +176,10 @@ public final class MeshBenchmark {
         if(nodes<3||nodes>2000||measure<500||measure>300000||send<=0)throw new IllegalArgumentException("Invalid benchmark size");
         System.out.println(HEADER);
         for(String scenario:scenarios)for(long seed:seeds){
-            Score baseline=run(scenario,"direct",nodes,measure,send,seed);
+            Score baseline=run(scenario,BASELINE,nodes,measure,send,seed);
             // Emit a pair only after both runs have passed their input identity checks.
             for(String policy:policies){
-                Score s=policy.equals("direct")?baseline:run(scenario,policy,nodes,measure,send,seed);
+                Score s=policy.equals(BASELINE)?baseline:run(scenario,policy,nodes,measure,send,seed);
                 s.checkSameInput(baseline);
                 System.out.println(row(scenario,policy,nodes,measure,send,seed,s,baseline));
             }

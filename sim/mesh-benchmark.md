@@ -6,12 +6,26 @@ bash sim/runtime/run.sh benchmark > scorecard.csv
 bash sim/runtime/run.sh benchmark --nodes 300 --seeds 51,52,53 --scenarios churn > holdout.csv
 ```
 
-This invokes the Java application core (Chat, Net, PeerRelay) behind a virtual UDP
-adapter. Each row is an algorithm, scenario and seed. The current variants are
-direct, packed with one advertised relay, and packed with two advertised relays.
-Those limits are candidate counts per advertisement, not promises of durable
-copies or lifetime limits. Add new algorithms through the same app/network seam;
-keep their routing and retry decisions inside the app.
+## Baseline
+
+The default command scores **field-main**: the current Java client core with
+the same `Chat.enableRelay()` call and untouched relay settings as the Android
+and Windows **Mesh Field Test** builds. At the pinned baseline, clients
+advertise up to two potential relays and use the default relay frame format.
+A relay candidate can hold a sealed copy; a candidate does not imply a
+durable copy, delivery, or a lifetime limit. Direct delivery remains enabled.
+
+Each row represents one algorithm, scenario and seed. The regular builds
+do not enable peer relay; to test their LAN-only behavior, select
+`standard-main`. The packed encoding and capped candidate counts are
+experimental variants; opt in explicitly:
+
+```sh
+bash sim/runtime/run.sh benchmark --algorithms field-main,standard-main,packed-1,packed-2
+```
+
+The benchmark uses virtual UDP with internet mode off for all variants.
+It runs the protocol code, not the Android/Windows app UI or transport stack.
 
 ## Score
 
@@ -45,8 +59,12 @@ The primary cost is input-normalized so it does not reward quietly dropping
 demand. To select a policy, set the minimum delivery_5s and delivery_30s on
 each required scenario, then minimize udp_payload_B_per_offer among policies
 that meet both. Before setting those thresholds, keep both coordinates and use
-the paired deltas vs direct. Compare using matching seeds and separate scenarios;
+the paired deltas vs field-main. Compare using matching seeds and separate scenarios;
 use additional seeds held out from tuning before accepting an improvement.
+For an actual client-code change, run the default command on the pinned base
+and candidate commits with the same arguments. Join rows by scenario and seed
+and check both fingerprints before comparing delivery and costs. Commit the
+paired scorecards alongside the change so the reference cannot drift.
 
 ## Pairing and isolation
 
@@ -78,21 +96,17 @@ NAT, mobile OS background scheduling, shared link queues, or filesystem latency.
 It scores the actual protocol under the stated scenarios; scaling and the
 effect of replication on a congested uplink need separate scenarios.
 
-## Example run
+## Pinned baseline
 
-[Example scorecard](runtime/benchmark-v1.csv) uses the default command.
+[Field Test scorecard](runtime/benchmark-main.csv) was measured with the default
+command, using [the app code at 2a7f960](https://github.com/akniles/mesh/tree/2a7f960508ecec3cdaeb268ec553fe1a3babcec8/mobile/direct).
+This baseline and the earlier [variant-only experiments](runtime/benchmark-v1.csv)
+are small runs with two seeds, suitable as starting points for paired
+comparisons. They are not mobile delivery guarantees.
 
-This small run validates comparison and reporting; use the larger sweep and
-independent seeds to compare algorithms.
-
-Churn case, mean across seeds 42 and 43 (32 nodes):
-
-| Algorithm | Delivery by 5 s | Delivery by 30 s | UDP payload B / offer |
+| Scenario | Delivery by 5 s | Delivery by 30 s | UDP payload B / offer |
 | --- | ---: | ---: | ---: |
-| direct | 0.1949 | 0.6864 | 7,954 |
-| packed-1 | 0.1949 | 0.6949 | 13,961 |
-| packed-2 | 0.1949 | 0.6949 | 18,729 |
+| stable | 1.0000 | 1.0000 | 28,943 |
+| churn | 0.1949 | 0.6949 | 21,891 |
 
-All variants scored 1.0 at 5 and 30 seconds in the stable control. In this
-sample the second relay did not improve either deadline; that is not evidence
-against redundancy in rare outages or with longer queues.
+Each value is the mean of the per-seed score for the corresponding scenario.
