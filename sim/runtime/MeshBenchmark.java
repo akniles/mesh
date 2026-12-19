@@ -9,6 +9,7 @@ import static mesh.direct.MeshRuntime.require;
 
 /** Paired scorecard for the actual client core. No environment information is fed into routing. */
 public final class MeshBenchmark {
+    private static final boolean CONTACTS="1".equals(System.getenv("MESH_SCORE_CONTACTS"));
     private static final long SHORT=1000, LIVE=5000, RECOVERY=30000;
     private static final String BASELINE="field-main";
     private static final String[] POLICIES={BASELINE,"standard-main","packed-1","packed-2"};
@@ -45,6 +46,33 @@ public final class MeshBenchmark {
 
     static final class Score {
         final Quality q=new Quality();
+        final long[] missedDirect=new long[2], missedNoDirect=new long[2], direct=new long[2];
+        final long[] firstSum=new long[2], feasible=new long[2];
+        void observe(MeshRuntime.Message m,MeshGrowth.ContactLog contacts,MeshGrowth.Oracle oracle,int packetMs){
+            for(int i=0;i<2;i++){
+                long d=i==0?LIVE:RECOVERY;
+                long first=contacts.first(m.from,m.to,m.sent,m.sent+d,packetMs);
+                if(oracle.earliest(m.from,m.to,m.sent,m.sent+d)>=0)feasible[i]++;
+                if(first>=m.sent){direct[i]++;firstSum[i]+=first-m.sent;}
+                if(!Quality.hit(m.sent,m.delivered,d)){
+                    if(first>=m.sent)missedDirect[i]++;else missedNoDirect[i]++;
+                }
+            }
+        }
+        String contacts(){
+            if(!CONTACTS)return "";
+            StringBuilder result=new StringBuilder();
+            for(int i=0;i<2;i++){
+                long saved=i==0?q.d5:q.d30;
+                require(saved+missedDirect[i]+missedNoDirect[i]==q.count,"complete miss partition");
+                result.append(',').append(value(fraction(direct[i],q.count)));
+                result.append(',').append(value(fraction(missedDirect[i],q.count)));
+                result.append(',').append(value(fraction(missedNoDirect[i],q.count)));
+                result.append(',').append(value(fraction(firstSum[i],direct[i])));
+                result.append(',').append(value(fraction(feasible[i],q.count)));
+            }
+            return result.toString();
+        }
         long environmentHash, bytes, calls, routes, mail;
         double tailBytesPerMinute;
         double cost(){return fraction(bytes,q.count);}
@@ -60,7 +88,7 @@ public final class MeshBenchmark {
 
     static Score run(String scenario,String policy,int nodes,int measureMs,double send,long seed)throws Exception{
         MeshGrowth.Config c=new MeshGrowth.Config();
-        c.steady=true;c.benchmark=true;c.target=nodes;c.measureMs=measureMs;c.observationMs=(int)RECOVERY;
+        c.steady=true;c.benchmark=true;c.observeContacts=CONTACTS;c.target=nodes;c.measureMs=measureMs;c.observationMs=(int)RECOVERY;
         c.seed=seed;c.send=send;c.relayUnderlay=1;c.steadyUnderlay="closure";c.sparseTrials=true;
         c.persistentContacts=scenario.equals("stable");
         c.profile=c.persistentContacts?"fixed":"drift";
@@ -75,9 +103,11 @@ public final class MeshBenchmark {
             s.environmentHash=g.environmentHash;s.routes=g.peakRoutingRecords;s.mail=g.peakRelayMail;
             require(g.peakOnline==nodes&&w.messages.size()==g.cohortSize&&g.cohortSize==g.attemptsAtGrowth,
                 "every workload offer must be reflected in the application");
+            MeshGrowth.Oracle oracle=CONTACTS?new MeshGrowth.Oracle(g.contacts,nodes,c.latencyMin):null;
             for(MeshRuntime.Message m:w.messages){
                 require(m.sent>=g.measureStartMs&&m.sent<g.measureEndMs,"offer not in measurement window");
                 s.q.add(m,w.now);
+                if(CONTACTS)s.observe(m,g.contacts,oracle,c.latencyMax);
             }
             require(s.q.count>0,"empty offer cohort; increase --measure-ms or --nodes");
             long[] bytes=new long[nodes];
@@ -106,7 +136,7 @@ public final class MeshBenchmark {
             value(fraction(q.a5,q.count)),value(fraction(q.a30,q.count)),value(fraction(q.warm5,q.warm)),
             value(fraction(q.cold30,q.cold)),value(s.cost()),value(fraction(s.calls,q.count)),value(s.tailBytesPerMinute),
             Long.toString(s.routes),Long.toString(s.mail),value(s.delivery()-baseline.delivery()),
-            value(s.recovery()-baseline.recovery()),value(s.cost()-baseline.cost()));
+            value(s.recovery()-baseline.recovery()),value(s.cost()-baseline.cost()))+s.contacts();
     }
 
     static void selfTest()throws Exception{
@@ -173,8 +203,10 @@ public final class MeshBenchmark {
                 default:throw new IllegalArgumentException("Unknown benchmark option: "+args[i]);
             }
         }
-        if(nodes<3||nodes>2000||measure<500||measure>300000||send<=0)throw new IllegalArgumentException("Invalid benchmark size");
-        System.out.println(HEADER);
+        if(nodes<3||nodes>10000||measure<500||measure>300000||send<=0)throw new IllegalArgumentException("Invalid benchmark size");
+        System.out.println(HEADER+(CONTACTS?
+            ",direct_5s,miss_direct_5s,miss_no_direct_5s,mean_first_direct_5s_ms,feasible_5s"
+            +",direct_30s,miss_direct_30s,miss_no_direct_30s,mean_first_direct_30s_ms,feasible_30s":""));
         for(String scenario:scenarios)for(long seed:seeds){
             Score baseline=run(scenario,BASELINE,nodes,measure,send,seed);
             // Emit a pair only after both runs have passed their input identity checks.

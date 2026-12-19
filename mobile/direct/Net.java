@@ -25,10 +25,14 @@ final class Net extends Thread {
  byte[] transaction;
  long stunAt;
  static final int PORT=42187;
+ private static final long DIRECT_FRESH_MS=9000, EARLY_DATA_GAP_MS=250;
  static class Path {
   InetSocketAddress direct,probe;
   long directAt,relayAt,next,discovery,attempt;
-  boolean reply;
+  boolean reply,routeChanged;
+  int lastDirectHead;
+  long earlyAfter;
+  boolean directFresh(long t){return direct!=null&&t-directAt<DIRECT_FRESH_MS;}
  }
  final Map<String,Path> paths=new HashMap<>();
  final BlockingQueue<byte[]> incoming=new ArrayBlockingQueue<>(64);
@@ -97,7 +101,9 @@ final class Net extends Thread {
    String id=chat.accept(bytes,broadcast?"LAN":"UDP");if(id==null)return null;
    // An authenticated inner packet says nothing about the original sender's network address.
    if(id.startsWith("!"))return id.substring(1);
-   Path p=path(id);p.direct=from;p.directAt=now();if(broadcast)p.reply=true;return id;
+   Path p=path(id);long t=now();
+   if(!p.directFresh(t)||!from.equals(p.direct))p.routeChanged=true;
+   p.direct=from;p.directAt=t;if(broadcast)p.reply=true;return id;
   }
  }
  void send(byte[] b,InetSocketAddress addr){
@@ -115,7 +121,7 @@ final class Net extends Thread {
  }
  void tick(String id)throws Exception{
   Chat.Peer peer=chat.peers.get(id);Path p=path(id);long t=now();
-  boolean direct=p.direct!=null&&t-p.directAt<9000;
+  boolean direct=p.directFresh(t);
   boolean via=p.relayAt!=0&&t-p.relayAt<14000;
   boolean waiting=peer.sent.size()>peer.ack;
   String state=direct?"Напрямую · UDP":via?"Через HiveMQ":chat.web?"Ищем связь…":"Поиск в локальной сети";
@@ -130,11 +136,19 @@ final class Net extends Thread {
    }
    p.discovery=t+(via?4500:2500);
   }
-  if(p.reply||t>=p.next){
-   boolean mqtt=broker!=null&&broker.online()&&(!direct||waiting&&t-p.attempt>4000)&&(waiting||p.reply);
+  int head=waiting?peer.ack+1:0;
+  boolean due=p.reply||t>=p.next;
+  // Advance an existing send timer after new work or an observed path change.
+  boolean early=direct&&waiting&&t>=p.earlyAfter&&(head!=p.lastDirectHead||p.routeChanged);
+  if(due||early){
+   boolean mqtt=due&&broker!=null&&broker.online()&&(!direct||waiting&&t-p.attempt>4000)&&(waiting||p.reply);
    if(direct||mqtt){
     byte[] b=chat.packet(id,true);
-    if(direct)send(b,p.direct);
+    if(direct){
+     send(b,p.direct);
+     p.lastDirectHead=head;p.routeChanged=false;
+     if(waiting)p.earlyAfter=t+EARLY_DATA_GAP_MS;
+    }
     if(mqtt)broker.offer(peer.who.topic(),b);
    }
    p.next=t+(waiting?750:2700);p.reply=false;

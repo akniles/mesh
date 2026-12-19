@@ -393,6 +393,26 @@ public final class MeshRuntime {
         }
     }
 
+    static void fastHeadTest()throws Exception {
+        try(World w=new World(2,42,0,20,20)){
+            enablePeerRelay(w);
+            w.invite(0,1);w.setLink(0,1,true);w.pumps(1,18000);w.runTo(10001);
+            Node a=w.nodes[0], b=w.nodes[1];
+            Net.Path route=a.app.net.paths.get(b.app.me.id);
+            require(route!=null&&route.direct!=null,"real discovery before send");
+            while(route.next-w.now<2300&&w.now<12001)w.runTo(w.now+100);
+            require(route.next-w.now>=2300,"test observes a pending idle timer");
+            long start=w.now;
+            Message first=w.message(0,1),second=w.message(0,1);
+            w.runTo(start+2000);
+            require(first.delivered>=start&&first.delivered-start<=400,"new head bypasses idle timer");
+            require(second.delivered>first.delivered&&second.delivered-start<=850,"next head follows ACK");
+            require(first.confirmed>=first.delivered&&second.confirmed>=second.delivered,"end-to-end ACKs");
+            require(b.app.peers.get(a.app.me.id).received==2,"no duplicate save");
+            System.out.println("PASS known route gets both queued heads promptly, in order, and with end-to-end ACKs");
+        }
+    }
+
     static void enablePeerRelay(World w)throws Exception {
         w.peerRelays=true;
         for(int i=0;i<w.nodes.length;i++)w.join();
@@ -508,7 +528,7 @@ public final class MeshRuntime {
     }
     public static void main(String[] args)throws Exception {
         if(args.length==1&&args[0].equals("--relay-self-test")){peerRelayTest(false);peerRelayTest(true);return;}
-        if(args.length==1&&args[0].equals("--self-test")){scripted();discoveryTest();peerRelayTest(false);return;}
+        if(args.length==1&&args[0].equals("--self-test")){scripted();discoveryTest();peerRelayTest(false);fastHeadTest();return;}
         int nodes=12,turns=100,opportunities=4,turnMs=500,drainMs=20000;
         long seed=42;double loss=.20;double[] p=DEFAULT_P.clone();
         Path messageCsv=null,graphFile=null,viewsCsv=null;String topology="random";

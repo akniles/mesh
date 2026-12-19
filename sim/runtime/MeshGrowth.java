@@ -14,7 +14,7 @@ public final class MeshGrowth {
         String profile="legacy";
         boolean oracle,sparseTrials;
         int oracleMaxQueries;
-        boolean steady, benchmark;
+        boolean steady, benchmark, observeContacts;
         int warmupMs=10000,measureMs=20000;
         boolean persistentContacts, noBackground;
         int relayUnderlay, graceMs=2500;
@@ -217,7 +217,7 @@ public final class MeshGrowth {
         void setLink(int a,int b,boolean up){
             benchmarkEvent(up?1:2,MeshRuntime.World.key(a,b));
             w.setLink(a,b,up);
-            if(!c.benchmark)contacts.change(a,b,up,w.now);
+            if(!c.benchmark||c.observeContacts)contacts.change(a,b,up,w.now);
             if(up){++linkUp;++activeLinks;}else{++linkDown;--activeLinks;}
         }
         void submit(int from,int to)throws Exception {
@@ -231,7 +231,7 @@ public final class MeshGrowth {
                 ++off;--online;
                 int removed=w.links[id].cardinality();
                 activeLinks-=removed;linkRemovedOffline+=removed;
-                if(!c.benchmark)for(int j:w.links[id].neighbors)contacts.change(id,j,false,w.now);
+                if(!c.benchmark||c.observeContacts)for(int j:w.links[id].neighbors)contacts.change(id,j,false,w.now);
             }else{++on;++online;}
             w.online(id,!wasOnline);
         }
