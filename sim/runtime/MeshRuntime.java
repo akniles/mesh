@@ -23,11 +23,13 @@ public final class MeshRuntime {
 
     static final class Message {
         final int from,to,sequence;
+        final boolean senderOnline, recipientOnline;
         final long sent;
         long delivered=-1, confirmed=-1;
         boolean deliveredViaPeer;
-        Message(int from,int to,int sequence,long sent){
+        Message(int from,int to,int sequence,long sent,boolean senderOnline,boolean recipientOnline){
             this.from=from;this.to=to;this.sequence=sequence;this.sent=sent;
+            this.senderOnline=senderOnline;this.recipientOnline=recipientOnline;
         }
     }
 
@@ -38,7 +40,7 @@ public final class MeshRuntime {
         InetSocketAddress address;
         boolean online=true;
         int epoch;
-        long wireBytes;
+        long wireBytes, udpPayloadBytes, udpCalls;
         Node(int id,Path folder){this.id=id;this.folder=folder;}
         InetSocketAddress nextAddress() {
             byte[] ip={10,0,(byte)(id>>>8),(byte)id};
@@ -227,6 +229,7 @@ public final class MeshRuntime {
         }
         void emit(Node from,byte[] payload,InetSocketAddress dst){
             ++emitted;offeredBytes+=payload.length;
+            ++from.udpCalls;from.udpPayloadBytes+=payload.length;
             boolean broadcast=dst.getPort()==Net.PORT&&"255.255.255.255".equals(dst.getAddress().getHostAddress());
             if(broadcast) {
                 for(int i:links[from.id].neighbors)
@@ -268,7 +271,7 @@ public final class MeshRuntime {
         Message message(int from,int to)throws Exception {
             Node a=nodes[from],b=nodes[to];
             List<Message> stream=streams.computeIfAbsent(key(from,to),k->new ArrayList<>());
-            Message m=new Message(from,to,stream.size()+1,now);
+            Message m=new Message(from,to,stream.size()+1,now,a.online,b.online);
             a.app.send(b.app.me.id,"message-"+from+"-"+to+"-"+m.sequence);
             stream.add(m);messages.add(m);
             return m;

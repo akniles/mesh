@@ -2,6 +2,8 @@
 
 Start with [verified results and open limits](RESULTS.md). Use the [fixed-load runner](mesh-steady-load.md) for network-size comparisons. Earlier experiments and reproduction notes follow.
 
+For algorithm comparisons, start with the [paired, no-hint benchmark](mesh-benchmark.md).
+
 ## Temporal contacts: first experiment
 Run `bash run.sh > results.csv` using GCC/libstdc++ on Linux. No network calls. Three seeds; per seed and condition 20k independent message draws on a shared synthetic population with replacement. All policies see the same draws.
 

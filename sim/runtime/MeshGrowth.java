@@ -14,7 +14,7 @@ public final class MeshGrowth {
         String profile="legacy";
         boolean oracle,sparseTrials;
         int oracleMaxQueries;
-        boolean steady;
+        boolean steady, benchmark;
         int warmupMs=10000,measureMs=20000;
         boolean persistentContacts, noBackground;
         int relayUnderlay, graceMs=2500;
@@ -147,12 +147,15 @@ public final class MeshGrowth {
         long growthEnd,offlineAtGrowth,attemptsAtGrowth;
         final List<long[]> workload=new ArrayList<>(); // time, source, destination, sequence
         int[][] steadyContacts;
-        long[] steadyOfferCount, steadyWireBefore;
+        long[] steadyOfferCount, steadyWireBefore, benchBytesBefore, benchCallsBefore;
+        long environmentHash=0x6a09e667f3bcc909L;
         long measureStartMs,measureEndMs;
         int[][] lastKickHead;
         boolean[][] lastProbeLive;
 
         Growth(Config c,MeshRuntime.World w)throws IOException{
+            if(c.benchmark&&(!c.steady||!c.pathHint.equals("off")||c.oracle||c.replay!=null))
+                throw new IllegalArgumentException("Benchmark forbids privileged routes, oracle, and replay invites");
             this.c=c;this.w=w;profile=new Profile(c);
             arrivals=new Random(c.seed^0x9e3779b97f4a7c15L);
             topology=new Random(c.seed^0xd1b54a32d192ed03L);
@@ -207,8 +210,14 @@ public final class MeshGrowth {
             }
             if(w.joined<c.target)nextBirth();
         }
+        void benchmarkEvent(int kind,long key){
+            if(c.benchmark)environmentHash=MeshRuntime.World.mix(
+                environmentHash^MeshRuntime.World.mix(w.now)^MeshRuntime.World.mix(key)^kind);
+        }
         void setLink(int a,int b,boolean up){
-            w.setLink(a,b,up);contacts.change(a,b,up,w.now);
+            benchmarkEvent(up?1:2,MeshRuntime.World.key(a,b));
+            w.setLink(a,b,up);
+            if(!c.benchmark)contacts.change(a,b,up,w.now);
             if(up){++linkUp;++activeLinks;}else{++linkDown;--activeLinks;}
         }
         void submit(int from,int to)throws Exception {
@@ -217,11 +226,12 @@ public final class MeshGrowth {
         }
         void flip(int id)throws Exception{
             boolean wasOnline=w.nodes[id].online;
+            benchmarkEvent(wasOnline?3:4,id);
             if(wasOnline){
                 ++off;--online;
                 int removed=w.links[id].cardinality();
                 activeLinks-=removed;linkRemovedOffline+=removed;
-                for(int j:w.links[id].neighbors)contacts.change(id,j,false,w.now);
+                if(!c.benchmark)for(int j:w.links[id].neighbors)contacts.change(id,j,false,w.now);
             }else{++on;++online;}
             w.online(id,!wasOnline);
         }
@@ -242,6 +252,7 @@ public final class MeshGrowth {
             ++ticks;
             profile.step();
             w.currentLoss=profile.loss();
+            if(c.benchmark)benchmarkEvent(5,Double.doubleToLongBits(w.currentLoss));
             double toggle=profile.toggle(),upProb=profile.up(),downProb=profile.down();
             if(c.profileCsv!=null)profileRows.add(w.now+","+profile.level+","+toggle+","+upProb+","+downProb+","+w.currentLoss);
             onlineTrials+=online;offlineTrials+=w.joined-online;
@@ -370,11 +381,12 @@ public final class MeshGrowth {
                 Set<Integer> known=inferred.get(a);
                 int[] peers=steadyContacts[a]=new int[known.size()];
                 int i=0;
-                for(int b:known){peers[i++]=b;w.invite(a,b);}
+                for(int b:known){peers[i++]=b;benchmarkEvent(6,MeshRuntime.World.key(a,b));w.invite(a,b);}
             }
             // Extra radio edges are not contacts. Every layer adds at most two per node.
             if(c.steadyUnderlay.equals("random"))addLayers(n,c.relayUnderlay,0,radio,null,candidates);
             possible.addAll(candidates);
+            if(c.benchmark)for(long e:possible)benchmarkEvent(7,e);
             if(c.persistentContacts)for(long e:possible)setLink((int)(e>>>32),(int)e,true);
         }
         void nextOffer(MeshLoad load,int node,MeshTrials.Cursor trials){
@@ -403,7 +415,14 @@ public final class MeshGrowth {
             measureStartMs=w.now+c.warmupMs;
             measureEndMs=measureStartMs+c.measureMs;
             if(c.warmupMs>0)w.runTo(measureStartMs-1); // Exclude the first offer boundary.
-            for(int u=0;u<w.joined;u++)steadyWireBefore[u]=w.nodes[u].wireBytes;
+            if(c.benchmark){benchBytesBefore=new long[w.joined];benchCallsBefore=new long[w.joined];}
+            for(int u=0;u<w.joined;u++){
+                steadyWireBefore[u]=w.nodes[u].wireBytes;
+                if(c.benchmark){
+                    benchBytesBefore[u]=w.nodes[u].udpPayloadBytes;
+                    benchCallsBefore[u]=w.nodes[u].udpCalls;
+                }
+            }
             MeshLoad load=new MeshLoad((c.measureMs-1)/c.tickMs+1,c.send,c.seed);
             for(int u=0;u<w.joined;u++)nextOffer(load,u,load.offers(u));
             w.runTo(measureEndMs-1);
@@ -596,7 +615,7 @@ public final class MeshGrowth {
         MeshRuntime.require(log.first(1,0,510,1000,20)==510,"already connected at send");
         MeshRuntime.require(log.first(0,1,1,510,20)==-1,"cutoff before minimum overlap");
         MeshRuntime.require(log.first(0,2,1,1000,20)==-1,"never connected");
-        MeshRuntime.Message m=new MeshRuntime.Message(0,1,1,1);m.delivered=550;m.confirmed=570;
+        MeshRuntime.Message m=new MeshRuntime.Message(0,1,1,1,true,true);m.delivered=550;m.confirmed=570;
         Score shortWindow=new Score(m,500,570,100), fullWindow=new Score(m,500,600,100);
         MeshRuntime.require(!shortWindow.eligible&&fullWindow.delivered&&fullWindow.confirmed,"contact-relative deadline and censoring");
         m.delivered=601;

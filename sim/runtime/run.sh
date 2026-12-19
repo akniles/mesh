@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-sources=(mobile/direct/{Identity,Chat,Net,Broker,PeerRelay}.java sim/runtime/{MeshRuntime,MeshGrowth,MeshTrials,MeshScale,MeshLoad}.java)
+sources=(mobile/direct/{Identity,Chat,Net,Broker,PeerRelay}.java sim/runtime/{MeshRuntime,MeshGrowth,MeshTrials,MeshScale,MeshLoad,MeshBenchmark}.java)
 if command -v javac >/dev/null; then
   javac -encoding UTF-8 --release 8 -d "$out" "${sources[@]}"
 else
@@ -15,4 +15,5 @@ if [[ "${1:-}" == growth ]]; then entry=MeshGrowth; shift; fi
 if [[ "${1:-}" == scale ]]; then entry=MeshScale; shift; fi
 if [[ "${1:-}" == steady ]]; then entry=MeshGrowth; shift; set -- --population steady "$@"; fi
 if [[ "${1:-}" == load-audit ]]; then entry=MeshLoad; shift; fi
+if [[ "${1:-}" == benchmark ]]; then entry=MeshBenchmark; shift; fi
 java -ea -cp "$out" "mesh.direct.$entry" "$@"
