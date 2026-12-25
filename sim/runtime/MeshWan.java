@@ -40,7 +40,7 @@ public final class MeshWan {
         double switchNetworkPerTick = 0.002;
         double sendPerTick = 0.01;
 
-        long holeLifetimeMs = 30_000;
+        long holeLifetimeMs = 60_000;
         double packetLoss = 0.05;
         int latencyMinMs = 20;
         int latencyMaxMs = 150;

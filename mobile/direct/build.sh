@@ -10,11 +10,11 @@ s=mobile/direct
 w=$(mktemp -d)
 trap 'rm -rf "$w"' EXIT
 mkdir -p $w/{dex,classes,pc} dist
-core=($s/{Chat,Identity,Net,Broker,PeerRelay}.java)
+core=($s/{Chat,Identity,Net,Broker,PeerRelay,Contacts,OverlayPacket,MailStore,TcpLinks,Settings,Mailboxes,Content,MediaFiles,Groups,Channels,ChannelStore}.java)
 javac --release 8 -d $w/test "${core[@]}" $s/tests/*.java
 java -ea -cp $w/test mesh.direct.Pair
 java -ea -cp $w/test mesh.direct.Wire
-javac --release 8 -cp "$api" -d $w/classes "${core[@]}" $s/{Phone,Logs,FieldLogs}.java
+javac --release 8 -cp "$api" -d $w/classes "${core[@]}" $s/{Phone,Background,Logs,FieldLogs}.java
 jar cf $w/src.jar -C $w/classes .
 $bt/aapt2 compile --dir mobile/android/res -o $w/res.zip
 $bt/aapt2 link -I "$api" --manifest $s/AndroidManifest.xml -o $w/base.apk $w/res.zip
@@ -27,7 +27,7 @@ $bt/apksigner sign --ks $k/android.p12 --ks-pass file:$k/pass --out $apk $w/alig
 $bt/apksigner verify --verbose $apk
 $bt/zipalign -c 4 $apk
 $bt/aapt2 dump badging $apk | head -15
-javac --release 8 -d $w/pc "${core[@]}" $s/Desktop.java
+javac --release 8 -d $w/pc "${core[@]}" $s/{Desktop,DesktopField}.java
 jar cfe $w/mesh.jar mesh.direct.Desktop -C $w/pc .
 python3 - "$sdk/win.zip" $w <<'PY'
 import sys,hashlib,zipfile,pathlib

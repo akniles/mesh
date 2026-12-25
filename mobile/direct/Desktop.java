@@ -3,15 +3,25 @@ package mesh.direct;
 import java.awt.*;
 import java.awt.datatransfer.*;
 import java.awt.event.*;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.nio.channels.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.List;
+import javax.imageio.IIOImage;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.ImageWriter;
+import javax.imageio.stream.ImageOutputStream;
 import javax.swing.*;
 import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.*;
+import javax.swing.filechooser.FileNameExtensionFilter;
 
 public final class Desktop {
     private static final Color INK = new Color(0x192F45), BLUE = new Color(0x1261AC),
@@ -21,21 +31,28 @@ public final class Desktop {
             + "HiveMQ (MQTT) видит IP-адрес и время подключений. Через него\n"
             + "идут зашифрованные данные поиска и, если прямое соединение\n"
             + "недоступно, зашифрованные сообщения.";
+    private static final String[] REACTIONS = {"👍", "❤", "😂", "😮", "😢", "🔥"};
+    private static final int PICTURE_WIDTH = 360;
     private final Chat chat;
     private final DesktopField field;
-    private final JFrame frame = new JFrame("Mesh — Личные чаты");
+    private final JFrame frame = new JFrame("Mesh — Чаты");
     private final JList<String> contacts = new JList<>();
-    private final JLabel heading = label("Личный чат", 19, INK);
+    private final JLabel heading = label("Чаты", 19, INK);
     private final JLabel status = label("", 13, MUTED);
     private final JLabel hint = label("", 12, MUTED);
-    private final JTextArea history = new JTextArea(), input = new JTextArea(2, 20);
+    private final JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+    private final JPanel history = new JPanel();
     private final JScrollPane scroll = new JScrollPane(history);
+    private final JTextArea input = new JTextArea(2, 20);
     private final JButton send = button("Отправить", true, this::send);
+    private final JButton picture = button("Картинка", false, this::sendPicture);
+    private final JPanel composer = panel(0);
     private final Map<String,String> drafts = new HashMap<>();
+    private final Map<String,ImageIcon> pictures = new HashMap<>(); // scaled, by file path
     private String[] ids = {};
     private String current;
     private boolean updating, sending;
-    private String shownText;
+    private List<Chat.Entry> shownEntries;
     private final Timer timer = new Timer(1000, e -> refresh(null));
 
     public static void main(String[] args) {
@@ -122,6 +139,19 @@ public final class Desktop {
         JOptionPane.showMessageDialog(frame, text, "Mesh", JOptionPane.WARNING_MESSAGE);
     }
 
+    /** Runs slow work on the chat's storage thread; shows `failure` if it throws. */
+    private void inBackground(Chat.Task task, String failure, Runnable after) {
+        chat.async(task, problem -> SwingUtilities.invokeLater(() -> {
+            if (problem != null) {
+                String detail = problem.getMessage();
+                error(failure + (detail == null || detail.isEmpty() ? "" : "\n" + detail));
+            } else if (after != null) {
+                after.run();
+            }
+            refresh(null);
+        }));
+    }
+
     private boolean setup() {
         JTextField name = new JTextField(22);
         JCheckBox online = new JCheckBox("Разрешить связь через интернет", false);
@@ -169,8 +199,10 @@ public final class Desktop {
         JPanel profile = panel(0);
         profile.add(label(chat.name(), 19, INK), BorderLayout.NORTH);
         profile.add(stack(button("Моя ссылка", false, this::copy),
-                button("Добавить из буфера", true, this::add)), BorderLayout.CENTER);
-        profile.add(label("Личные чаты", 15, INK), BorderLayout.SOUTH);
+                button("Добавить из буфера", true, this::add),
+                button("Новая группа", false, this::newGroup),
+                button("Новый канал", false, this::newChannel)), BorderLayout.CENTER);
+        profile.add(label("Чаты", 15, INK), BorderLayout.SOUTH);
         side.add(profile, BorderLayout.NORTH);
         contacts.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         contacts.setFixedCellHeight(64);
@@ -206,23 +238,28 @@ public final class Desktop {
 
         JPanel main = panel(18);
         main.setBackground(PALE);
-        main.add(stack(heading, status), BorderLayout.NORTH);
-        for (JTextArea area : new JTextArea[]{history, input}) {
-            area.setFont(label("", 14, INK).getFont().deriveFont(16f));
-            area.setForeground(INK);
-            area.setLineWrap(true);
-            area.setWrapStyleWord(true);
-            area.setMargin(new Insets(12, 14, 12, 14));
-        }
-        history.setEditable(false);
+        JPanel top = new JPanel(new BorderLayout(12, 0));
+        top.setOpaque(false);
+        top.add(stack(heading, status));
+        actions.setOpaque(false);
+        top.add(actions, BorderLayout.EAST);
+        main.add(top, BorderLayout.NORTH);
+        history.setLayout(new BoxLayout(history, BoxLayout.Y_AXIS));
+        history.setBackground(WHITE);
+        history.setBorder(new EmptyBorder(8, 8, 8, 8));
         scroll.setBorder(null);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
         main.add(scroll);
-        JPanel composer = panel(0);
+        input.setFont(label("", 14, INK).getFont().deriveFont(16f));
+        input.setForeground(INK);
+        input.setLineWrap(true);
+        input.setWrapStyleWord(true);
+        input.setMargin(new Insets(12, 14, 12, 14));
         composer.setOpaque(false);
         JScrollPane editor = new JScrollPane(input);
         editor.setBorder(null);
         composer.add(editor);
-        composer.add(send, BorderLayout.EAST);
+        composer.add(stack(send, picture), BorderLayout.EAST);
         composer.add(hint, BorderLayout.SOUTH);
         main.add(composer, BorderLayout.SOUTH);
         input.getAccessibleContext().setAccessibleName("Сообщение");
@@ -247,7 +284,7 @@ public final class Desktop {
     }
 
     private void refresh(String preferred) {
-        String[] next = chat.ids();
+        String[] next = chat.conversations();
         updating = true;
         try {
             if (!Arrays.equals(next, ids)) {
@@ -267,21 +304,24 @@ public final class Desktop {
         if (changed) {
             if (current != null) drafts.put(current, input.getText());
             current = id;
+            chat.viewing(id == null ? "" : id);
             input.setText(drafts.getOrDefault(id, ""));
             input.requestFocusInWindow();
+            showActions(id);
         }
-        input.setEnabled(id != null);
+        boolean writable = id != null && chat.canWrite(id);
+        input.setEnabled(writable);
+        input.setVisible(id == null || writable);
         validateInput();
-        heading.setText(id == null ? "Начните личный чат" : chat.title(id));
+        heading.setText(id == null ? "Начните чат" : chat.title(id));
         status.setText(id == null ? (chat.internet() ? "Интернет разрешён" : "Только локальная сеть") : chat.status(id));
-        String text = id == null ? "Нажмите «Моя ссылка» и отправьте ссылку собеседнику.\n\n"
-                + "Уже получили ссылку? Скопируйте её и нажмите «Добавить из буфера»." : chat.transcript(id);
+        List<Chat.Entry> entries = id == null ? null : chat.entries(id);
         JScrollBar bar = scroll.getVerticalScrollBar();
         int y = bar.getValue();
         boolean bottom = changed || y + bar.getVisibleAmount() >= bar.getMaximum() - 8;
-        if (changed || text != shownText) {
-            shownText = text;
-            history.setText(text);
+        if (changed || entries != shownEntries) {
+            shownEntries = entries;
+            showEntries(id, entries);
             SwingUtilities.invokeLater(() -> {
                 if (Objects.equals(current, id)) bar.setValue(bottom ? bar.getMaximum() : y);
             });
@@ -289,12 +329,197 @@ public final class Desktop {
         if (id != null && frame.isActive() && bottom && chat.unread(id) > 0) chat.read(id);
     }
 
+    // ---- History ---------------------------------------------------------------------------
+
+    private void showEntries(String id, List<Chat.Entry> entries) {
+        history.removeAll();
+        if (entries == null || entries.isEmpty()) {
+            String text = id == null ? "Нажмите «Моя ссылка» и отправьте ссылку собеседнику.\n\n"
+                    + "Уже получили ссылку? Скопируйте её и нажмите «Добавить из буфера»."
+                    : chat.canWrite(id) ? "Начните разговор — напишите первое сообщение." : "Постов пока нет.";
+            history.add(textBlock(text, MUTED));
+        } else {
+            for (Chat.Entry e : entries) history.add(entryPanel(id, e));
+        }
+        history.revalidate();
+        history.repaint();
+    }
+
+    private JPanel entryPanel(String id, Chat.Entry e) {
+        JPanel p = new JPanel();
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        p.setBackground(e.own ? PALE : WHITE);
+        p.setBorder(new EmptyBorder(8, 10, 8, 10));
+        p.setAlignmentX(Component.LEFT_ALIGNMENT);
+        String time = new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(e.time));
+        String header = time + "   " + e.author + (e.delivery.isEmpty() ? "" : "  ·  " + e.delivery);
+        p.add(leftAligned(label(header, 12, MUTED)));
+        if (e.picture != null) {
+            ImageIcon icon = pictureIcon(e.picture);
+            if (icon != null) p.add(leftAligned(new JLabel(icon)));
+        }
+        if (!e.note.isEmpty()) p.add(leftAligned(label(e.note, 13, MUTED)));
+        if (!e.text.isEmpty()) p.add(textBlock(e.text, INK));
+        if (!e.reactions.isEmpty()) p.add(leftAligned(label(e.reactions, 14, BLUE)));
+        if (e.ref != null) {
+            MouseAdapter menu = new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent m) { popup(m); }
+                @Override public void mouseReleased(MouseEvent m) { popup(m); }
+                private void popup(MouseEvent m) {
+                    if (m.isPopupTrigger()) reactionMenu(id, e).show(m.getComponent(), m.getX(), m.getY());
+                }
+            };
+            p.addMouseListener(menu);
+            for (Component c : p.getComponents()) c.addMouseListener(menu);
+        }
+        p.setMaximumSize(new Dimension(Integer.MAX_VALUE, p.getPreferredSize().height));
+        return p;
+    }
+
+    private JPopupMenu reactionMenu(String id, Chat.Entry e) {
+        JPopupMenu menu = new JPopupMenu();
+        for (String emoji : REACTIONS) {
+            JMenuItem item = new JMenuItem(emoji);
+            item.addActionListener(a -> react(id, e, emoji));
+            menu.add(item);
+        }
+        if (!e.myReaction.isEmpty()) {
+            JMenuItem remove = new JMenuItem("Убрать реакцию");
+            remove.addActionListener(a -> react(id, e, ""));
+            menu.add(remove);
+        }
+        return menu;
+    }
+
+    private void react(String id, Chat.Entry e, String emoji) {
+        inBackground(() -> chat.react(id, e.ref, emoji), "Не удалось поставить реакцию.", null);
+    }
+
+    private static JComponent leftAligned(JComponent c) {
+        c.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return c;
+    }
+
+    private JTextArea textBlock(String text, Color color) {
+        JTextArea area = new JTextArea(text);
+        area.setEditable(false);
+        area.setOpaque(false);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setForeground(color);
+        area.setFont(label("", 14, INK).getFont().deriveFont(16f));
+        area.setBorder(new EmptyBorder(2, 0, 2, 0));
+        area.setAlignmentX(Component.LEFT_ALIGNMENT);
+        // Wrap to the visible width of the history, not to one long line.
+        int width = Math.max(200, scroll.getViewport().getWidth() - 40);
+        area.setSize(width, Short.MAX_VALUE);
+        area.setMaximumSize(new Dimension(Integer.MAX_VALUE, area.getPreferredSize().height));
+        return area;
+    }
+
+    /** A picture scaled to at most PICTURE_WIDTH; cached, since the history is rebuilt on every change. */
+    private ImageIcon pictureIcon(File file) {
+        String key = file.getPath();
+        if (pictures.containsKey(key)) return pictures.get(key);
+        ImageIcon icon = null;
+        try {
+            BufferedImage image = ImageIO.read(file);
+            if (image != null) {
+                int w = Math.min(PICTURE_WIDTH, image.getWidth());
+                int h = Math.max(1, image.getHeight() * w / image.getWidth());
+                icon = new ImageIcon(image.getScaledInstance(w, h, Image.SCALE_SMOOTH));
+            }
+        } catch (Exception ignored) { /* An unreadable picture shows as nothing. */ }
+        pictures.put(key, icon);
+        return icon;
+    }
+
+    // ---- Header actions --------------------------------------------------------------------
+
+    private void showActions(String id) {
+        actions.removeAll();
+        if (id != null && chat.isChannel(id)) {
+            if (chat.canWrite(id)) actions.add(button("Ссылка на канал", false, () -> copyChannelLink(id)));
+            else actions.add(button("Отписаться", false, () -> unfollow(id)));
+        } else if (id != null && chat.isGroup(id)) {
+            actions.add(button("Покинуть группу", false, () -> leaveGroup(id)));
+        }
+        actions.revalidate();
+        actions.repaint();
+    }
+
+    private void copyChannelLink(String id) {
+        try {
+            String link = chat.channelLink(id);
+            if (link == null) {
+                error("Ссылка появится, когда у вас будут почтовые узлы: включите интернет и подождите.");
+                return;
+            }
+            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(link), null);
+            JOptionPane.showMessageDialog(frame, "Ссылка на канал скопирована.", "Канал", JOptionPane.INFORMATION_MESSAGE);
+        } catch (Exception ex) { error("Не удалось скопировать ссылку."); }
+    }
+
+    private void leaveGroup(String id) {
+        if (JOptionPane.showConfirmDialog(frame, "Покинуть группу «" + chat.title(id) + "»?", "Группа",
+                JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+        inBackground(() -> chat.leaveGroup(id), "Не удалось покинуть группу.", null);
+    }
+
+    private void unfollow(String id) {
+        if (JOptionPane.showConfirmDialog(frame, "Отписаться от канала «" + chat.title(id) + "»?", "Канал",
+                JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+        chat.unfollow(id);
+        refresh(null);
+    }
+
+    // ---- New group and channel -------------------------------------------------------------
+
+    private void newGroup() {
+        List<String> people = chat.contacts();
+        if (people.isEmpty()) { error("Сначала добавьте контакты."); return; }
+        JTextField title = new JTextField(24);
+        JPanel boxes = new JPanel(new GridLayout(0, 1));
+        List<JCheckBox> checks = new ArrayList<>();
+        for (String id : people) {
+            JCheckBox c = new JCheckBox(chat.title(id));
+            checks.add(c);
+            boxes.add(c);
+        }
+        JScrollPane list = new JScrollPane(boxes);
+        list.setPreferredSize(new Dimension(320, Math.min(240, 28 * people.size() + 8)));
+        Object[] form = {"Название группы:", title, "Участники:", list};
+        if (JOptionPane.showConfirmDialog(frame, form, "Новая группа", JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
+        List<String> chosen = new ArrayList<>();
+        for (int i = 0; i < people.size(); i++) if (checks.get(i).isSelected()) chosen.add(people.get(i));
+        String name = title.getText();
+        String[] created = new String[1];
+        inBackground(() -> created[0] = chat.createGroup(name, chosen), "Не удалось создать группу.",
+                () -> refresh(created[0]));
+    }
+
+    private void newChannel() {
+        String title = JOptionPane.showInputDialog(frame, "Название канала:", "Новый канал", JOptionPane.PLAIN_MESSAGE);
+        if (title == null) return;
+        String[] created = new String[1];
+        inBackground(() -> created[0] = chat.createChannel(title), "Не удалось создать канал.",
+                () -> refresh(created[0]));
+    }
+
+    // ---- Composer --------------------------------------------------------------------------
+
     private void validateInput() {
         int n = input.getDocument().getLength();
+        boolean writable = current != null && chat.canWrite(current);
         hint.setForeground(n > 500 ? new Color(0xB12A32) : MUTED);
-        hint.setText(current == null ? "Буфер обмена читается только по нажатию кнопки."
-                : "Enter — отправить    Shift+Enter — новая строка       " + n + " / 500");
-        send.setEnabled(!sending && current != null && n <= 500 && !input.getText().trim().isEmpty());
+        if (current == null) hint.setText("Буфер обмена читается только по нажатию кнопки.");
+        else if (!writable) hint.setText("Только автор пишет в канал. Правая кнопка мыши — реакция.");
+        else hint.setText("Enter — отправить    Shift+Enter — новая строка    Правая кнопка — реакция    " + n + " / 500");
+        send.setVisible(current == null || writable);
+        picture.setVisible(current == null || writable);
+        send.setEnabled(!sending && writable && n <= 500 && !input.getText().trim().isEmpty());
+        picture.setEnabled(!sending && writable && n <= 500);
     }
 
     private void send() {
@@ -306,14 +531,88 @@ public final class Desktop {
             sending = false;
             validateInput();
             if (failure != null) { error("Не удалось отправить сообщение. Текст сохранён в поле ввода."); return; }
-            if (Objects.equals(current, id)) {
-                if (original.equals(input.getText())) input.setText("");
-                select(id);
-                history.setCaretPosition(history.getDocument().getLength());
-                input.requestFocusInWindow();
-            } else if (original.equals(drafts.get(id))) drafts.remove(id);
+            afterSend(id, original);
         }));
     }
+
+    private void afterSend(String id, String original) {
+        if (Objects.equals(current, id)) {
+            if (original.equals(input.getText())) input.setText("");
+            select(id);
+            input.requestFocusInWindow();
+        } else if (original.equals(drafts.get(id))) drafts.remove(id);
+    }
+
+    /** Picks a picture, shrinks it to fit the limits, and sends it with the typed text as its caption. */
+    private void sendPicture() {
+        if (!picture.isEnabled()) return;
+        JFileChooser chooser = new JFileChooser();
+        chooser.setFileFilter(new FileNameExtensionFilter("Картинки", "jpg", "jpeg", "png", "gif", "bmp"));
+        if (chooser.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+        File file = chooser.getSelectedFile();
+        String id = current, caption = input.getText().trim();
+        sending = true;
+        validateInput();
+        chat.async(() -> {
+            BufferedImage image = ImageIO.read(file);
+            if (image == null) throw new java.io.IOException("Это не картинка");
+            byte[] bytes = compress(image, chat.settings.mediaMaxSide, chat.settings.mediaMaxBytes);
+            chat.sendPicture(id, bytes, "image/jpeg", caption);
+        }, failure -> SwingUtilities.invokeLater(() -> {
+            sending = false;
+            validateInput();
+            if (failure != null) {
+                error("Не удалось отправить картинку." + (failure.getMessage() == null ? "" : "\n" + failure.getMessage()));
+                return;
+            }
+            if (Objects.equals(current, id) && input.getText().trim().equals(caption)) input.setText(""); // the caption went with it
+            refresh(null);
+        }));
+    }
+
+    /** JPEG with the longer side at most maxSide; lower quality first, then smaller, until it fits maxBytes. */
+    static byte[] compress(BufferedImage source, int maxSide, int maxBytes) throws java.io.IOException {
+        double scale = Math.min(1.0, (double) maxSide / Math.max(source.getWidth(), source.getHeight()));
+        while (true) {
+            BufferedImage image = scaled(source, scale);
+            for (float quality = 0.85f; quality >= 0.39f; quality -= 0.1f) {
+                byte[] bytes = jpeg(image, quality);
+                if (bytes.length <= maxBytes) return bytes;
+            }
+            scale *= 0.75;
+            if (image.getWidth() < 32 || image.getHeight() < 32) throw new java.io.IOException("Картинка слишком большая");
+        }
+    }
+
+    private static BufferedImage scaled(BufferedImage source, double scale) {
+        int w = Math.max(1, (int) Math.round(source.getWidth() * scale));
+        int h = Math.max(1, (int) Math.round(source.getHeight() * scale));
+        BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB); // JPEG has no transparency
+        Graphics2D g = out.createGraphics();
+        g.setColor(Color.WHITE);
+        g.fillRect(0, 0, w, h);
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.drawImage(source, 0, 0, w, h, null);
+        g.dispose();
+        return out;
+    }
+
+    private static byte[] jpeg(BufferedImage image, float quality) throws java.io.IOException {
+        ImageWriter writer = ImageIO.getImageWritersByFormatName("jpeg").next();
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        try (ImageOutputStream out = ImageIO.createImageOutputStream(buf)) {
+            writer.setOutput(out);
+            ImageWriteParam param = writer.getDefaultWriteParam();
+            param.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+            param.setCompressionQuality(quality);
+            writer.write(null, new IIOImage(image, null, null), param);
+        } finally {
+            writer.dispose();
+        }
+        return buf.toByteArray();
+    }
+
+    // ---- Links and logs --------------------------------------------------------------------
 
     private void copy() {
         try {
@@ -326,9 +625,9 @@ public final class Desktop {
     private void add() {
         try {
             String link = (String) Toolkit.getDefaultToolkit().getSystemClipboard().getData(DataFlavor.stringFlavor);
-            refresh(chat.add(link.trim()));
+            refresh(chat.addLink(link.trim()));
             input.requestFocusInWindow();
-        } catch (Exception ex) { error("Не удалось добавить контакт. Скопируйте ссылку Mesh целиком и повторите."); }
+        } catch (Exception ex) { error("Не удалось добавить. Скопируйте ссылку Mesh на контакт или канал целиком и повторите."); }
     }
 
     private void share() {

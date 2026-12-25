@@ -18,7 +18,7 @@ code as the Android and Windows apps, with its own keys and files on disk.
     phone has recently sent to;
   - *symmetric*: a different external port for every destination.
 
-  A hole in the NAT closes after 30 s without outgoing packets. Two phones
+  A hole in the NAT closes after 60 s without outgoing packets. Two phones
   can open a direct path only if both are behind cone NATs, or if one of them
   has a public address.
 - **Permanent addresses.** 1% of devices have a fixed public IP and no NAT,
@@ -94,7 +94,7 @@ This is the baseline that a real address discovery protocol has to beat.
 | `--online` | 0.01 | Chance per tick that an offline device comes back |
 | `--switch` | 0.002 | Chance per tick that an online phone switches networks |
 | `--send` | 0.01 | Chance per tick that a device writes to a random friend |
-| `--hole-lifetime-ms` | 30000 | How long a NAT hole stays open without outgoing packets |
+| `--hole-lifetime-ms` | 60000 | How long a NAT hole stays open without outgoing packets |
 | `--loss` | 0.05 | Packet loss |
 | `--latency-min-ms`, `--latency-max-ms` | 20, 150 | One-way delay, uniform |
 | `--radio-tail-ms` | 10000 | How long the radio stays awake after a packet |

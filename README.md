@@ -2,7 +2,7 @@
 
 What if we stop paying the hosting bill? Friends should still be able to talk.
 
-Mesh is an open, non-profit experiment in messaging without mandatory central services. **Start with [Mesh Direct 0.4](mobile/direct/README.md)** for the Android and Windows one-to-one chat. Use disposable test data. LAN mode works without a broker; optional Internet mode uses Google STUN and public HiveMQ. The volunteer relay described below is a research goal, not a feature of this client.
+Mesh is an open, non-profit experiment in messaging without mandatory central services. **Start with [Mesh Direct 0.5](mobile/direct/README.md)** for the Android and Windows one-to-one chat. Use disposable test data. LAN mode works without a broker; optional Internet mode uses Google STUN and public HiveMQ. The volunteer relay described below is a research goal, not a feature of this client.
 
 - [Functional requirements and field protocol](mobile/direct/REQUIREMENTS.md)
 - [Architecture and proposed experiments](mobile/direct/DESIGN.md)

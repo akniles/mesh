@@ -60,6 +60,7 @@ final class Net extends Thread {
  }
  void open()throws Exception{
   cleanup();dirty=false;
+  chat.mailboxes.networkChanged();
   for(Chat.Peer p:chat.peers.values())p.state="Нет связи";
   if(chat.me==null||chat.type.equals("OFFLINE"))return;
   if(virtual!=null){if(chat.web)throw new IllegalStateException("Virtual transport is LAN-only");chat.log("UDP_OPEN");return;}
@@ -124,7 +125,7 @@ final class Net extends Thread {
   boolean direct=p.directFresh(t);
   boolean via=p.relayAt!=0&&t-p.relayAt<14000;
   boolean waiting=peer.sent.size()>peer.ack;
-  String state=direct?"Напрямую · UDP":via?"Через HiveMQ":chat.web?"Ищем связь…":"Поиск в локальной сети";
+  String state=direct?"Напрямую · UDP":via?"Через HiveMQ":chat.mailboxes.knowsMailboxOf(id)?"Через почтовые узлы":chat.web?"Ищем связь…":"Поиск в локальной сети";
   if(!peer.state.equals(state)){peer.state=state;chat.log("PATH p"+chat.index(id)+" "+state);}
   if(!waiting)p.attempt=0;else if(p.attempt==0)p.attempt=t;
   if(t>=p.discovery){
@@ -159,6 +160,7 @@ final class Net extends Thread {
   if(chat.web&&now()>=stunAt)stun();
   for(int i=0;i<8;i++){byte[] b=incoming.poll();if(b==null)break;try{chat.accept(b,"MQTT");}catch(Exception ignored){}}
   for(String id:chat.ids())tick(id);
+  chat.mailboxes.tick();
   if(chat.relay!=null)chat.relay.tick();
  }
  void pump()throws Exception{pump(null);}
@@ -182,6 +184,6 @@ final class Net extends Thread {
     receive(udp);receive(lan);
     synchronized(chat){tickAll();}
    }catch(InterruptedException e){break;}catch(Exception e){chat.log("RETRY "+e.getClass().getSimpleName());dirty=true;try{Thread.sleep(1500);}catch(InterruptedException x){break;}}
-  }}finally{cleanup();}
+  }}finally{cleanup();synchronized(chat){chat.mailboxes.stop();}}
  }
 }

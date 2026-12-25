@@ -1,8 +1,14 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="chat.mesh.direct" android:versionCode="4" android:versionName="0.4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="chat.mesh.direct" android:versionCode="5" android:versionName="0.5">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <application android:label="Личные чаты" android:icon="@drawable/icon"
         android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name="mesh.direct.Phone" android:exported="true"
@@ -12,6 +18,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name="mesh.direct.Background" android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
+        <receiver android:name="mesh.direct.Background$Boot" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name="mesh.direct.Background$Wake" android:exported="false" />
         <provider android:name="mesh.direct.Logs" android:authorities="chat.mesh.direct.logs"
             android:exported="false" android:grantUriPermissions="true" />
     </application>

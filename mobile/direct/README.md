@@ -1,8 +1,8 @@
-# Mesh Direct 0.4 — с чего начать
+# Mesh Direct 0.5 — с чего начать
 
-Личные текстовые чаты для Android 8+ и Windows x64. Прототип для тестовых данных. Интернет-режим зависит от внешних сервисов, а история и ключи лежат на устройстве без дополнительного шифрования.
+Чаты для Android 8+ и Windows x64: личные, группы до 100 человек, каналы до 10 000 читателей, картинки и реакции. Прототип для тестовых данных. Интернет-режим зависит от внешних сервисов, а история и ключи лежат на устройстве без дополнительного шифрования.
 
-[Требования и полевой тест](REQUIREMENTS.md) · [Устройство и идеи](DESIGN.md) · [Открытые проблемы](ISSUES.md)
+[Требования и полевой тест](REQUIREMENTS.md) · [Устройство и идеи](DESIGN.md) · [Почтовые узлы](MAILBOXES.md) · [Картинки, реакции, группы](CONTENT.md) · [Каналы](CHANNELS.md) · [Открытые проблемы](ISSUES.md)
 
 ## Запуск из исходников без Android SDK
 
@@ -11,7 +11,7 @@
 ```bash
 python3 budget.py
 out=$(mktemp -d)
-javac -encoding UTF-8 --release 8 -d "$out" mobile/direct/{Identity,Chat,Net,Broker,Desktop}.java mobile/direct/tests/*.java
+javac -encoding UTF-8 --release 8 -d "$out" mobile/direct/{Identity,Chat,Net,Broker,PeerRelay,Contacts,OverlayPacket,MailStore,TcpLinks,Settings,Mailboxes,Content,MediaFiles,Groups,Channels,ChannelStore,Desktop,DesktopField}.java mobile/direct/tests/*.java
 java -ea -cp "$out" mesh.direct.Pair
 java -ea -cp "$out" mesh.direct.Wire
 java -cp "$out" mesh.direct.Desktop
@@ -26,6 +26,8 @@ java -cp "$out" mesh.direct.Desktop
 - `jdk/bin/` (JDK 17), `android-35/android.jar` и `android-15/` (Android Build Tools: aapt2, d8, zipalign, apksigner с библиотеками);
 - `win.zip` — Windows x64 JRE 17 Azul Zulu, SHA-256 закреплён в скрипте; [метаданные пакета](https://api.azul.com/metadata/v1/zulu/packages/34d43d53-0815-42a8-ac90-042b9c8f1f9a);
 - `nsis/usr/` — распакованные deb-пакеты nsis, nsis-common и 7zip. Нужен `lib/7zip/7z` относительно этого каталога.
+
+Проверено 2026-12-24 с `platform-35_r02.zip` и `build-tools_r35_linux.zip` с dl.google.com, в контейнере `eclipse-temurin:17-jdk`. Build Tools собраны только под x86-64: на Mac с Apple Silicon запускайте контейнер с `--platform linux/amd64`.
 
 Для своей тестовой подписи создайте отдельный PKCS12, если его ещё нет. Пример для Bash:
 
