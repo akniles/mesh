@@ -1,6 +1,6 @@
 # Mesh simulation
 
-**[Problem statement](PROBLEM.md):** the network model and the success criteria every protocol is judged against.
+**[Problem statement](PROBLEM.md):** the network model and the success criteria every protocol is judged against. **[Plan](PLAN.md):** how we get from it to a working protocol. **[Model simulator](model/README.md):** what it simulates, results so far, and its known problems.
 
 **New: [internet simulation](runtime/WAN.md).** It covers no servers, changing addresses and NAT. The LAN runs below deliver broadcasts to every neighbor, so they can't show whether devices find each other on the internet.
 

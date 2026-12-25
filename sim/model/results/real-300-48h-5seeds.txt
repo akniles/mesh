@@ -1,0 +1,43 @@
+hour  online  open  open share   (first scenario, honest nodes, measured part)
+   0     190    38      19.9%
+   1     189    35      19.5%
+   2     190    38      20.2%
+   3     179    37      21.2%
+   4     178    35      21.4%
+   5     174    36      21.7%
+   6     172    34      21.0%
+   7     169    32      18.3%
+   8     169    24      14.5%
+   9     178    21      11.3%
+  10     172    19      10.7%
+  11     179    18       9.7%
+  12     188    18       8.8%
+  13     188    16       8.6%
+  14     178    14       8.9%
+  15     178    16       9.1%
+  16     172    15       9.9%
+  17     189    22      13.0%
+  18     188    24      15.2%
+  19     198    36      20.5%
+  20     202    43      20.4%
+  21     194    39      20.6%
+  22     207    42      20.5%
+  23     207    43      21.4%
+5 scenarios of 300 nodes, 34560 rounds of 5 s, 14955 messages in total
+
+algorithm      on time (95% interval)  eventually  packets/node/h   Android bg %/day  iPhone bg %/day
+ceiling         100.0% (100.0..100.0)      100.0%   reachable: 14516 on time, 14521 eventually
+direct-only      18.9% ( 18.3.. 19.6)       33.8%            4405               64.9              2.5
+             lost 11768 of 14516: recipient iPhone 3216, Android 5517, desktop 3035; an address changed since they became friends in 11170
+gossip            0.3% (  0.2..  0.4)       31.3%             381               25.6              0.8
+             lost 14479 of 14516: recipient iPhone 3809, Android 6928, desktop 3742; an address changed since they became friends in 11768
+mailbox          63.2% ( 62.4.. 64.0)       81.4%             108                4.4              0.9
+             lost 5337 of 14516: recipient iPhone 1320, Android 2334, desktop 1683; an address changed since they became friends in 4648
+friend-trust     26.8% ( 26.1.. 27.5)       41.0%              33                2.2              0.5
+             lost 10630 of 14516: recipient iPhone 2621, Android 5202, desktop 2807; an address changed since they became friends in 8889
+healing          86.1% ( 85.5.. 86.6)       90.3%             626                9.7              1.3
+             lost 2022 of 14516: recipient iPhone 423, Android 832, desktop 767; an address changed since they became friends in 1851
+kademlia         94.8% ( 94.4.. 95.1)      100.0%             284                3.3              1.2
+             lost 758 of 14516: recipient iPhone 71, Android 283, desktop 404; an address changed since they became friends in 683
+kademlia-trust   96.1% ( 95.7.. 96.4)      100.0%             277                2.6              1.1
+             lost 570 of 14516: recipient iPhone 45, Android 179, desktop 346; an address changed since they became friends in 514

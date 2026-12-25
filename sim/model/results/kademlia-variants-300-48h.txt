@@ -1,0 +1,57 @@
+hour  online  open  open share   (first scenario, honest nodes, measured part)
+   0     190    38      19.9%
+   1     189    35      19.5%
+   2     190    38      20.2%
+   3     179    37      21.2%
+   4     178    35      21.4%
+   5     174    36      21.7%
+   6     172    34      21.0%
+   7     169    32      18.3%
+   8     169    24      14.5%
+   9     178    21      11.3%
+  10     172    19      10.7%
+  11     179    18       9.7%
+  12     188    18       8.8%
+  13     188    16       8.6%
+  14     178    14       8.9%
+  15     178    16       9.1%
+  16     172    15       9.9%
+  17     189    22      13.0%
+  18     188    24      15.2%
+  19     198    36      20.5%
+  20     202    43      20.4%
+  21     194    39      20.6%
+  22     207    42      20.5%
+  23     207    43      21.4%
+5 scenarios of 300 nodes, 34560 rounds of 5 s, 14955 messages in total
+
+algorithm      on time (95% interval)  eventually  packets/node/h   Android bg %/day  iPhone bg %/day
+ceiling         100.0% (100.0..100.0)      100.0%   reachable: 14516 on time, 14521 eventually
+kademlia         94.8% ( 94.4.. 95.1)      100.0%             285                3.3              1.2
+             lost 759 of 14516: recipient iPhone 70, Android 284, desktop 405; an address changed since they became friends in 683
+             sent per online node per hour: HELLO 30.8 STORE 10.1 ACK 10.0 DELIVER 38.7 CONSUMED 30.5 FIND 104.7 FOUND 59.7
+             received per open node per hour: HELLO 188.7 STORE 68.8 ACK 62.5 DELIVER 24.9 CONSUMED 209.3 FIND 409.5 FOUND 101.4
+kademlia-trust   96.1% ( 95.7.. 96.4)      100.0%             277                2.6              1.1
+             lost 572 of 14516: recipient iPhone 45, Android 182, desktop 345; an address changed since they became friends in 516
+             sent per online node per hour: HELLO 30.5 STORE 10.3 ACK 10.3 DELIVER 38.9 CONSUMED 30.7 FIND 98.6 FOUND 57.7
+             received per open node per hour: HELLO 188.3 STORE 70.7 ACK 64.5 DELIVER 24.9 CONSUMED 210.3 FIND 396.2 FOUND 99.9
+ablation-records   97.3% ( 97.1.. 97.6)      100.0%             663                4.4              1.2
+             lost 385 of 14516: recipient iPhone 24, Android 50, desktop 311; an address changed since they became friends in 354
+             sent per online node per hour: HELLO 30.6 STORE 9.9 ACK 9.6 DELIVER 41.7 CONSUMED 83.8 RECORD_STORE 73.9 RECORD_ACK 67.5 RECORD 97.0 FIND 155.7 FOUND 93.7
+             received per open node per hour: HELLO 188.4 STORE 65.9 ACK 60.1 DELIVER 27.5 CONSUMED 574.7 RECORD_STORE 463.1 RECORD_ACK 327.4 RECORD 52.4 FIND 642.8 FOUND 289.4
+ablation-handoff   96.6% ( 96.3.. 96.9)      100.0%             323                2.6              1.1
+             lost 496 of 14516: recipient iPhone 35, Android 144, desktop 317; an address changed since they became friends in 445
+             sent per online node per hour: HELLO 30.5 STORE 19.8 ACK 19.7 DELIVER 45.2 CONSUMED 33.2 FIND 109.5 FOUND 64.7
+             received per open node per hour: HELLO 188.3 STORE 135.1 ACK 82.8 DELIVER 28.6 CONSUMED 227.6 FIND 443.9 FOUND 113.1
+ablation-refill   96.1% ( 95.8.. 96.4)      100.0%             291                2.8              1.1
+             lost 567 of 14516: recipient iPhone 45, Android 161, desktop 361; an address changed since they became friends in 507
+             sent per online node per hour: HELLO 30.7 STORE 10.2 ACK 10.1 DELIVER 39.0 CONSUMED 30.8 FIND 107.6 FOUND 62.7
+             received per open node per hour: HELLO 189.4 STORE 69.5 ACK 63.3 DELIVER 25.0 CONSUMED 211.1 FIND 430.4 FOUND 102.1
+kademlia-trust+   97.5% ( 97.3.. 97.8)      100.0%            1030                4.9              1.2
+             lost 357 of 14516: recipient iPhone 26, Android 49, desktop 282; an address changed since they became friends in 339
+             sent per online node per hour: HELLO 31.0 STORE 18.7 ACK 18.3 DELIVER 52.6 CONSUMED 125.7 RECORD_STORE 123.6 RECORD_ACK 116.2 RECORD 197.1 FIND 217.8 FOUND 129.1
+             received per open node per hour: HELLO 190.2 STORE 125.3 ACK 77.5 DELIVER 33.7 CONSUMED 862.8 RECORD_STORE 797.7 RECORD_ACK 430.3 RECORD 96.1 FIND 885.7 FOUND 340.1
+kademlia-samples   96.8% ( 96.5.. 97.1)      100.0%            1161                5.6              1.3
+             lost 462 of 14516: recipient iPhone 35, Android 55, desktop 372; an address changed since they became friends in 443
+             sent per online node per hour: HELLO 31.6 STORE 18.5 ACK 17.8 DELIVER 52.5 CONSUMED 140.0 RECORD_STORE 142.8 RECORD_ACK 132.2 RECORD 235.8 FIND 249.2 FOUND 140.7
+             received per open node per hour: HELLO 188.9 STORE 122.4 ACK 75.9 DELIVER 33.4 CONSUMED 960.8 RECORD_STORE 907.1 RECORD_ACK 471.6 RECORD 103.8 FIND 965.5 FOUND 375.8

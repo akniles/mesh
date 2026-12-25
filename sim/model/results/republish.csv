@@ -1,0 +1,7 @@
+republish_minutes,algorithm,reachable,on_time,low,high,eventually,packets_per_node_hour,android_bg_pct_day,iphone_bg_pct_day,open_in_kbps,open_out_kbps
+60,kademlia-trust,8722,98.2,97.9,98.5,100.0,370,3.0,1.1,0.71,1.36
+60,kademlia-local,8722,99.2,99.0,99.4,100.0,2444,7.3,1.2,6.46,13.37
+20,kademlia-trust,8722,99.0,98.8,99.2,100.0,442,3.1,1.1,1.10,1.89
+20,kademlia-local,8722,99.3,99.1,99.5,100.0,4146,8.2,1.2,13.08,24.24
+10,kademlia-trust,8722,99.3,99.1,99.4,100.0,543,3.1,1.1,1.60,2.56
+10,kademlia-local,8722,99.4,99.2,99.5,100.0,5983,8.8,1.2,21.14,34.90

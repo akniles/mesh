@@ -2,185 +2,324 @@
 
 This is the task every protocol in this repository is judged against. It
 describes a network with no servers, where addresses keep changing, and asks
-for an algorithm that still delivers messages between friends.
+for an algorithm that delivers messages between friends, stays cheap on a
+phone battery, and survives an adversary.
 
-The model keeps only the essence of the real internet. It is meant to be
-realistic enough that an algorithm that works here also works on real phones.
+The model keeps only the essence of the real internet and real phones: NAT,
+changing addresses, nodes going offline, apps that the OS freezes in the
+background, and the cost of waking the radio. It is simple enough to state as
+a math problem, and close enough to reality that a solution here should work
+on real phones.
+
+The plan of work is in [PLAN.md](PLAN.md).
+
+## What we simplified, and why
+
+| Real world | In the model | Why it is safe |
+|---|---|---|
+| Continuous time, varying latency, clock drift | Rounds of fixed length L | Latency only scales time |
+| Packet loss | No loss | Loss is handled by retries; checked in PLAN stage 6 |
+| Addresses get reused (carrier NAT) | Addresses never repeat | With end-to-end encryption a packet to the wrong node is just a lost packet |
+| Open nodes change their address, move or stop running the app | An open node leaves for good with probability λ per day | A new address is the same as a new node. Checked in PLAN stage 6: without it, mailboxes look far more reliable than they are |
+| UDP hole lifetime from 10 s to over 200 s | H = 60 s for every node | Most NATs close a UDP hole within a minute ([Richter et al., IMC 2016](https://www.icir.org/christian/publications/2016-imc-cgnat.pdf)); other values in PLAN stage 4 |
+| Network switches follow the day (home, work, cellular) | Switches happen at a constant random rate | Worst-case search covers the patterns |
+| Android Doze and per-vendor background limits | Android in background keeps the network | Optimistic; the energy cost is still counted |
+| Removing a contact | Not part of the model | It is a local filter on A's side and always works |
+
+Push notifications through Apple or Google are not used: they need one owner
+of the app's push key, which contradicts a network without owners.
 
 ## The network
 
-**Time and nodes.** There are N nodes. Time is continuous. Every packet takes
-exactly L seconds to arrive. Packets are not lost.
+**Time.** Rounds t = 0, 1, 2, …, each of length L. A packet sent in round t
+arrives in round t + 1. Derived constants:
 
-**Online and offline.** At every moment a node is either online or offline.
+- h = H / L, the UDP hole lifetime in rounds (H = 60 s);
+- h_tcp = H_tcp / L, the TCP mapping lifetime in rounds;
+- δ = 5 s / L, the grace period in rounds.
 
-**Node classes.** Each node belongs to one of three classes. The classes are
-an abstraction of NAT.
+**Nodes.** A set V of N nodes. Each node is a device of one kind: an iPhone,
+an Android phone, or a desktop. Each node has a class c(v):
 
-| Class | Real-world meaning | Who can send to it |
+| Class | Real-world meaning | Share |
 |---|---|---|
-| Open | Public IP, no NAT (a server, a home PC with a public address) | Anyone who knows its address |
-| Cone | NAT that uses one public address for all destinations | Only nodes it has sent a packet to in the last H seconds |
-| Symmetric | NAT that uses a new public address for every destination | Only nodes it has sent a packet to in the last H seconds, and only on the address it used for that node |
+| O, open | Public IP, no NAT | p_O > 0 |
+| C, cone | NAT that shows one address to everyone | p_C |
+| S, symmetric | NAT that shows a different address to every destination | p_S |
 
-**Addresses.** An online node has a public address.
+A node knows its own class: it can test it by asking an open node to reply
+from a different address.
 
-- An open node or a cone node has one address, a_v(t).
-- A symmetric node shows a different address to every destination it sends
-  to. Its address is useful only to the node it was shown to.
+**IPv6.** Some nodes also have IPv6 in their current network. Between two
+nodes that both have IPv6, the packet goes over IPv6, and the receiver
+behaves as class O if it is open, and as class C otherwise: an IPv6 firewall
+lets in packets from addresses it recently sent to, and there is no port
+translation, so there is no symmetric case.
 
-**Delivering a packet.** Node u sends a packet to address x at time t. The
-packet arrives at time t + L if all of the following hold:
+**Device states.** Each node is in one of three states: offline, foreground,
+background. Desktops are only offline or foreground. States change as an
+independent Markov chain per node, with rates that depend on the device kind.
 
-1. at time t + L, the address x belongs to some node v;
-2. v is online at time t + L;
-3. one of these is true:
-   - v is open;
-   - v is closed (cone or symmetric), and some time in [t + L − H, t + L] v
-     sent a packet to the address u is sending from, and x is the address v
-     used for that packet.
+What a node can do in each state:
 
-The receiver sees the address the packet came from.
+| State | iPhone | Android | Desktop |
+|---|---|---|---|
+| foreground | everything | everything | everything |
+| background | nothing, except wakeups | everything, energy counted | – |
+| offline | nothing | nothing | nothing |
 
-If the address now belongs to another node, the packet goes to that node.
-Addresses are reused, as with carrier NAT.
+An iPhone in background wakes up with probability ω per round and is then
+online for w seconds. In between it neither sends nor receives. The OS decides
+when, the app cannot.
 
-## Realistic limits on addresses
+A node is *online* in round t, on_v(t) = 1, when it can send and receive:
+foreground, Android background, or inside an iPhone wakeup.
 
-Without these limits the task is either trivial or impossible, and in both
-cases the answer tells us nothing about real phones.
+**Addresses.** An open node has a fixed address a_v = (v, 0).
 
-1. A closed node gets a new address every time it comes online or switches
-   networks (Wi-Fi ↔ cellular, roaming).
-2. Within one network, a closed node's address changes no more often than once
-   every τ_min, and τ_min ≫ L. Think minutes, not milliseconds.
-3. A person uses only a few networks: home, work, cellular. Back on the same
-   network, the node often gets the same IP, but the port may differ.
-4. An open node changes its address rarely, about once a day or less. After
-   going offline it comes back on the same address.
-5. The share of open nodes, p_open, is above zero. Open nodes also go offline,
-   sometimes many at once.
-6. H, the time a NAT hole stays open, is from tens of seconds to a few
-   minutes. RFC 4787 asks for at least 2 minutes, but mobile carriers often
-   use less.
+A closed node (C or S) has the address a_v(t) = (v, s_v(t)), where s_v counts
+its sessions. A new session starts:
 
-The numbers for items 2, 3, 5 and 6, and the share of cone vs. symmetric NAT,
-must come from field measurements. Until then they are parameters.
+- every time the node comes back from offline;
+- every time the node switches networks, with probability σ per round while
+  it is not offline.
+
+Moving between foreground and background does not change the address.
+Within a session the address does not change. Addresses never repeat.
+
+**Delivering a packet.** Node u sends a packet to address x in round t. The
+packet arrives at node v in round t + 1 if all of the following hold:
+
+1. x = a_v(t + 1);
+2. on_v(t + 1) = 1;
+3. one of these is true, where c is v's class for this packet (IPv4 or IPv6
+   as above):
+   - c = O;
+   - c = C, and v sent a packet to a_u(t) in some round of
+     [t + 1 − h, t];
+   - c = S, c(u) = O, and v sent a packet to u in some round of
+     [t + 1 − h, t];
+   - c ∈ {C, S}, c(u) = O, and v holds a TCP connection to u (below).
+
+The receiver sees the sender's address.
+
+The rule for S is a simplification of symmetric NAT. A symmetric node shows
+each destination a new address, which exists only after it has sent there.
+So it can talk only to open nodes, and only after it speaks first.
+
+**TCP to open nodes.** A closed node v may open a TCP connection to an open
+node u. The connection lives while v stays in the same session and sends
+something to u at least once every h_tcp rounds. NATs keep TCP mappings much
+longer than UDP ones ([RFC 5382](https://www.rfc-editor.org/rfc/rfc5382)
+asks for at least 2 hours 4 minutes; carriers often keep less). This is what
+lets a phone stay reachable with rare keepalives. TCP between two closed nodes
+is not modeled.
 
 ## What a node knows
 
-- Each node has a disk that survives going offline.
-- A node knows only what it has received in packets, what it learned when
-  adding contacts, and its own clock.
-- A packet may carry anything, including other nodes' addresses.
-- There are no shared services: no server, no directory, no broadcast. The
-  only way into the network is through addresses learned this way.
-- Nodes do not know N.
-- Clocks are local and may drift by a bounded amount.
+Each node has a disk D_v that survives going offline. The algorithm 𝒜 is the
+same randomized function on every node:
 
-## Contacts and messages
+    (D_v, own class and device state, packets received this round, t)
+        ↦  (new D_v, packets to send)
 
-**Friends.** The friendship graph F(t) changes over time.
+So the algorithm may act differently on open nodes, phones and desktops, but
+only through what the node knows about itself. That includes two events the OS
+reports: the network has changed (the address is new), and the app has just
+come online (started, woken up, or back from offline). The node does not know
+its own address. It learns it from the packets it receives.
 
-- **Add A–B at time t.** A and B get each other's keys and current addresses,
-  as when two people meet and scan each other's code.
-- **Remove A–B at time t.** This is a local action by A: from then on, A does
-  not accept messages from B. B does not have to learn about it.
+Nothing is built into the app: no list of open nodes, no address of anything.
+Open nodes are ordinary clients that happen to have a public address, and a
+node finds them only through its friends and what they know.
 
-**Messages.** "A writes to friend B at time t₀" happens while A is online.
+A packet is an address and any content, including other nodes' addresses.
+Nodes do not know N. There are no shared services: no server, no directory,
+no broadcast.
 
-**Relaying.** Any node may forward and store messages for others. Messages are
-encrypted end to end.
+## Friends and messages
 
-## The algorithm
+**Friends.** The friendship graph F(t) changes over time. When A and B become
+friends, they meet in person or exchange a link: each writes the other's key
+and current address to its disk, and may pass along any other data from its
+disk. This is the only way knowledge enters the network from outside. In
+random scenarios, F is a random graph with average degree d, and new
+friendships appear at a constant rate.
 
-The algorithm is the same set of rules on every node: what to store, whom to
-send what, and when. A node decides using only its own disk, the packets it
-receives and its clock. Randomness is allowed.
+**Messages.** A message m = (A, B, t₀) is written by A in round t₀, where
+AB ∈ F(t₀) and A is online. Any node may forward and store it. Messages are
+encrypted and signed end to end.
+
+## The adversary
+
+The adversary controls a set M of nodes, a share q of all nodes. It chooses
+their keys, classes and places in the friend graph: a rented server is an
+open node, so the adversary's nodes are usually open. Its nodes may do
+anything: drop, delay, store, repeat or invent packets, announce false
+addresses, flood other nodes, and record everything they receive.
+
+Honest open nodes are ordinary users' desktops and servers: they have
+friends. Adversary nodes
+have none. An adversary that befriends honest users is left for later.
+
+The adversary cannot:
+
+- break encryption or forge signatures;
+- receive packets sent to other nodes' addresses;
+- get replies to packets with a forged source address;
+- make friends with an honest node unless the scenario says so.
+
+## Energy
+
+Energy is counted for phones; desktops are on power. It is mostly the radio:
+the screen and CPU in foreground cost the same for every algorithm.
+
+The radio model, per phone and per network kind:
+
+- the radio is idle;
+- a packet sent or received wakes it: t_promo seconds at P_promo watts;
+- it stays in a high-power state while packets flow, and for t_tail seconds
+  after the last one, at P_tail watts;
+- then it is idle again.
+
+| Network | t_promo | P_promo | t_tail | P_tail |
+|---|---|---|---|---|
+| LTE | 0.26 s | 1.2 W | 11.6 s | 1.06 W |
+| Wi-Fi | 0.08 s | 0.12 W | 0.24 s | 0.12 W |
+
+The numbers are from [Huang et al., MobiSys 2012](https://dl.acm.org/doi/10.1145/2307636.2307658).
+Newer networks have shorter tails; the energy model is calibrated on real
+phones in PLAN stage 9. A battery holds about 55 kJ (4000 mAh at 3.85 V).
 
 ## Success criteria
 
-### 1. Delivery (the main metric)
+**Deadline.** For a message m = (A, B, t₀):
 
-For a message m = (A, B, t₀):
+- t_w = the first round ≥ t₀ in which B is online;
+- T* = max(t₀ + k, t_w + 1) + 1, where k ≤ 10 is a constant of the model;
+- the deadline is T* + δ.
 
-- t_w is the first moment at or after t₀ when B is online;
-- the ideal arrival time is T* = max(t₀ + k·L, t_w + L) + L, where k ≤ 10 is a
-  simulation constant;
-- the message is a success if B receives it no later than T* + 5 s.
+T* means: the message reaches some node next to B within k hops, and B, once
+online, asks that node for it and gets the reply. For an iPhone in background,
+t_w is its next wakeup.
 
-Meaning of T*: the message reaches some node next to B within k hops, and B,
-once online, asks that node for it and gets the reply.
+**Ceiling.** The ceiling is flooding: every round, every online honest node
+sends everything it knows (addresses and messages) to every address it knows,
+keeps a TCP connection to every open node it knows, and has no limit on cost.
 
-A message is not counted if B is never online after t₀.
+A message is *reachable* if flooding delivers it by the deadline, and
+*eventually reachable* if flooding delivers it before the end of the scenario.
+No algorithm can deliver a message that flooding cannot. Proof by induction
+over rounds: whatever 𝒜 knows and sends, flooding knows and sends too, and
+the delivery rule only gets easier when more packets are sent, because extra
+packets only open more NAT holes and keep more connections alive.
 
-**Ceiling.** Some messages cannot be delivered by any algorithm in a given
-scenario. We count only messages that are *reachable*: messages for which
-there is a sequence of packets, allowed by the delivery rules above, that
-gets the message to B by T* + 5 s. This check ignores what nodes know. It is
-the best an all-knowing algorithm could do.
+So the score does not punish an algorithm for what is impossible. A group of
+friends with no open node among them, or a recipient who never comes online,
+just drops out of the count.
 
-**Delivery score** = delivered successes / reachable messages.
+## Scorecard
 
-### 2. Adding a contact
+Every algorithm gets all of these numbers, on the same scenarios. The targets
+are a starting point; we change them deliberately, not quietly.
 
-The first message in each direction after adding is judged by metric 1.
+**Delivery (UX)**
 
-### 3. Removing a contact
+| | Metric | Target |
+|---|---|---|
+| U1 | P(delivered by the deadline \| reachable) | ≥ 99.9% |
+| U2 | P(delivered by the end \| eventually reachable) | 100% |
+| U3 | After a new session, time until the node receives a packet from an online friend, 99th percentile, among cases where flooding manages it | ≤ 10 s |
 
-After A removes B, A never accepts a message from B. This must hold 100% of
-the time; it is a constraint, not a score.
+U1 is also reported separately for messages sent right after a friendship
+started, for each class pair, for IPv4 and IPv6, and for each device kind.
 
-### 4. Cost
+**Cost**
 
-Per node:
+| | Metric | Target |
+|---|---|---|
+| E1 | Phone energy in background, per day | ≤ 2% of battery (1.1 kJ) |
+| E2 | Phone mobile data in background, per day | ≤ 5 MB |
+| E3 | Other people's data on a phone's disk | ≤ 50 MB |
+| E4 | Load on an open node: average traffic and disk | ≤ 1 Mbit/s, ≤ 10 GB |
+| E5 | Growth of E1–E4 from N = 10³ to the largest N simulated | at most polylog N |
 
-- packets sent and received per hour online;
-- radio wakeups per hour;
-- bytes stored, including other people's messages.
+Foreground cost is reported but has no target: the screen dominates there.
 
-Each must grow no faster than polylog N. In the simulation we check this by
-measuring the curve at several N. Absolute limits per phone (battery, traffic)
-will be set separately.
+**Security**
 
-**The goal:** the highest delivery score with removal at 100% and cost within
-limits.
+| | Metric | Target |
+|---|---|---|
+| S1 | U1 with a share q = 10% of the nodes adversarial, all of them open | ≥ 99% |
+| S2 | B accepts exactly the messages A sent, each once | 100% |
+| S3 | Messages stored in a mailbox that did not come from the owner's friends | 0 |
+| S4 | Metadata leaked to the adversary: share of friend pairs it can link, and share of honest nodes whose address it learns without being their friend | reported; target set after the first numbers |
+
+S1 is also reported as a curve over q.
+
+## A consequence worth knowing: a fresh address reaches only open nodes
+
+A node with a fresh address can reach only open nodes.
+
+To get into a closed node w, the sender's address must be one w recently sent
+to. But a fresh address is known only from packets its owner sends after
+getting it, and none of those got into a closed node yet. So the first
+accepted packet after every address change goes to an open node. After that,
+the algorithm can introduce closed nodes to each other and create direct links
+between them.
+
+So each node must always know at least one open node that is online, despite
+open nodes going offline too.
+
+## A consequence worth knowing: keepalives are the battery budget
+
+On LTE one wakeup costs about 0.3 + 12.3 ≈ 12.6 J. A UDP keepalive every
+60 s is 1440 wakeups a day, about 18 kJ, a third of the battery. The E1 budget
+of 1.1 kJ allows about 90 LTE wakeups a day, one every 16 minutes, and that
+includes incoming messages.
+
+So a phone in background cannot keep UDP holes open. It can keep one TCP
+connection to an open node, if the carrier's NAT keeps it for 16 minutes or
+more, and it cannot keep a link to each friend.
 
 ## Scenarios
 
-A scenario fixes everything the algorithm does not control:
+A scenario fixes everything the algorithm does not control: device kinds,
+classes, IPv6, device states, sessions, friendships, messages and the
+adversary. All algorithms, and the flooding ceiling, run on the same
+scenarios.
 
-- the class of each node;
-- when each node is online;
-- when addresses change and what they change to;
-- changes to the friendship graph;
-- which messages are sent and when.
-
-There are two modes:
-
-- **Random scenarios** from realistic distributions. They give the delivery
-  score with a confidence interval. Millions of runs are fine.
-- **Worst-case search.** Look for scenarios, within the limits above, where a
-  given algorithm fails. These are counterexamples to study. They are not part
-  of the score.
-
-All algorithms are compared on the same scenarios.
+- **Random scenarios** come from the processes above. They give the scorecard
+  with confidence intervals. Millions of runs are fine.
+- **Worst-case search** lets an adversary pick scenarios within limits: the
+  share of open nodes is at least p_O, at most a share f of open nodes is
+  offline at once, and at most a share q of nodes is adversarial. These
+  scenarios are counterexamples to study, not part of the score.
 
 ## Parameters
 
-| Parameter | Meaning |
-|---|---|
-| N | number of nodes |
-| L | time for one packet |
-| H | how long a NAT hole stays open |
-| k | hops allowed in the ideal time T* |
-| τ_min | minimum time between address changes within one network |
-| p_open, cone/symmetric share | node classes |
-| distributions | online time, network switches, friendships, messages |
+| Parameter | Meaning | Value |
+|---|---|---|
+| N | number of nodes | 10³ and up, to see how cost grows |
+| L | round length, one packet's travel time | – |
+| H | UDP hole lifetime | 60 s |
+| H_tcp | TCP mapping lifetime | 2 min to 2 h |
+| k | hops allowed in the ideal time T* | ≤ 10 |
+| p_O, p_C, p_S | shares of node classes | p_O from 0.01% to 5% |
+| p_6 | share of nodes with IPv6 | 0% to 60% |
+| device kinds | shares of iPhones, Android phones, desktops | – |
+| state rates | moving between offline, foreground, background | per device kind |
+| ω, w | iPhone background wakeup rate and length | – |
+| σ | network switches per round | 0 to 20 per day |
+| λ | chance per day that an open node leaves for good | – |
+| d | average number of friends | – |
+| q | share of adversarial nodes | 0% to 30% |
+| f | worst-case share of open nodes offline at once | – |
+
+Ranges are swept in PLAN stage 4 instead of being measured in the field.
 
 ## Out of scope for now
 
-- Attackers other than a removed contact: forged addresses, Sybil nodes,
-  eclipse attacks, censorship of open nodes.
-- Metadata privacy: who learns whose address and friends.
 - Groups, media, multiple devices per person.
+- Push notifications through Apple or Google.
+- Incentives for running open nodes, beyond keeping their load under E4.
