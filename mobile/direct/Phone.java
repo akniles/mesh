@@ -31,8 +31,9 @@ public final class Phone extends Activity {
     private static final int PICK_PICTURE = 1;
     private static final String[] REACTIONS = {"👍", "❤", "😂", "😮", "😢", "🔥"};
     private static final String NOTICE = "Без интернета чат работает только в локальной сети. "
-            + "При включении используется Google STUN. Публичный сервер HiveMQ (MQTT) видит IP-адрес и время обмена. "
-            + "Через него проходят зашифрованные данные поиска и, если прямой связи нет, сообщения.";
+            + "С интернетом сообщения идут напрямую или ждут на устройствах других пользователей: те видят IP-адреса, "
+            + "время и кто кому пишет, но не текст. Если собеседника не найти, приложение ищет его через публичные "
+            + "MQTT-серверы: они видят IP-адрес и время. Сообщения через них не идут.";
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Chat chat;
     private FieldLogs fieldLogs;
@@ -314,7 +315,7 @@ public final class Phone extends Activity {
         }
     }
     private void myLink() {
-        showLink("Моя ссылка", "Отправьте ссылку лично собеседнику. Не публикуйте её.", chat.link());
+        showLink("Моя ссылка", chat.linkAdvice(), chat.link());
     }
     private void showLink(String title, String advice, String link) {
         new AlertDialog.Builder(this).setTitle(title).setMessage(advice + "\n\n" + link)

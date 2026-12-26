@@ -41,7 +41,7 @@ import java.util.function.Function;
  *
  * A private chat is two numbered streams of items, one each way. A packet
  * carries our back link, the last item we received in order (the
- * acknowledgement), at most one item, and our address candidate. After that
+ * acknowledgement), at most one item, and our outside UDP addresses. After that
  * come optional blocks that older clients skip: the item's content if it is
  * not plain text ('C'), our mailbox record ('M'), relay grants.
  *
@@ -282,8 +282,20 @@ final class Chat {
         return me == null ? "" : me.display;
     }
 
+    /** The link to give to a new contact, with our mailbox nodes if we have them. */
     synchronized String link() {
-        return me == null ? "" : me.link();
+        return me == null ? "" : ContactLink.write(me, mailboxes.announcedNodes());
+    }
+
+    /** What to tell the user about the link from link(). */
+    synchronized String linkAdvice() {
+        String advice = "Отправьте ссылку лично собеседнику. Не публикуйте её.";
+        if (!web) {
+            return advice;
+        }
+        return advice + (mailboxes.announcedNodes().isEmpty()
+                ? " Почтовых узлов в ссылке пока нет: первое сообщение дойдёт, только когда вы оба в сети."
+                : " В ней IP-адреса ваших почтовых узлов. Через несколько дней они могут устареть, тогда отправьте новую ссылку.");
     }
 
     synchronized void setup(String name, boolean internet) throws Exception {
@@ -338,13 +350,16 @@ final class Chat {
 
     // ---- Contacts ---------------------------------------------------------------------------
 
-    synchronized String add(String link) throws Exception {
-        return add(link, true);
+    /** A link the user pasted. */
+    synchronized String add(String text) throws Exception {
+        ContactLink link = ContactLink.parse(text.trim());
+        String id = add(link.who, true);
+        mailboxes.learnFromLink(id, link.nodes);
+        return id;
     }
 
     /** Adds a peer; a hidden one (contact false) becomes a contact when the user adds it. */
-    synchronized String add(String link, boolean contact) throws Exception {
-        Identity i = Identity.parse(link.trim(), null);
+    synchronized String add(Identity i, boolean contact) throws Exception {
         if (me.id.equals(i.id)) {
             throw new IOException("Это твоя ссылка");
         }
@@ -661,15 +676,15 @@ final class Chat {
 
     synchronized byte[] packet(String id, boolean include, boolean announce) throws Exception {
         Peer p = peers.get(id);
-        return build(p, include && p.ack < p.sent.size() ? p.ack + 1 : 0, announce, net == null || !announce ? "" : net.candidates);
+        return build(p, include && p.ack < p.sent.size() ? p.ack + 1 : 0, announce, net == null || !announce ? "" : net.addressesToTell());
     }
 
-    // A packet to leave in a friend's mailbox: message seq, or none if 0. No address: it will be old when read.
+    /** A packet to leave in a friend's mailbox: item seq, or none if 0. */
     synchronized byte[] packetFor(String id, int seq) throws Exception {
-        return build(peers.get(id), seq, true, "");
+        return build(peers.get(id), seq, true, net == null ? "" : net.addressesToTell());
     }
 
-    private byte[] build(Peer p, int seq, boolean announce, String candidate) throws Exception {
+    private byte[] build(Peer p, int seq, boolean announce, String addresses) throws Exception {
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         DataOutputStream d = new DataOutputStream(buf);
         d.writeUTF(me.link());
@@ -686,7 +701,7 @@ final class Chat {
         } else {
             d.writeInt(0);
         }
-        d.writeUTF(candidate);
+        d.writeUTF(addresses);
         if (content != null) {
             byte[] bytes = content.toBytes(true);
             d.writeByte(CONTENT_BLOCK);
@@ -702,7 +717,7 @@ final class Chat {
         }
         byte[] sealed = me.seal(p.who, buf.toByteArray());
         if (sealed.length > MAX_PACKET && announce) {
-            return build(p, seq, false, candidate); // the item matters more than the hints
+            return build(p, seq, false, addresses); // the item matters more than the hints
         }
         return sealed;
     }
@@ -777,8 +792,8 @@ final class Chat {
                 return null;
             }
         }
-        String ep = d.readUTF();
-        if (ep.length() > 512) {
+        String addresses = d.readUTF();
+        if (addresses.length() > 512) {
             return null;
         }
         Content content = readContent(d);
@@ -788,7 +803,7 @@ final class Chat {
         Peer known = peers.get(from.id);
         // A stranger who writes to us becomes a contact. So does a group member who writes privately.
         boolean writesPrivately = seq > 0 && known != null && seq == known.received + 1 && content.standsAlone();
-        String id = add(from.link(), known == null || writesPrivately);
+        String id = add(from, known == null || writesPrivately);
         Peer p = peers.get(id);
         int old = p.ack;
         boolean incoming = seq == p.received + 1;
@@ -817,11 +832,19 @@ final class Chat {
                 throw e;
             }
             changed(id);
+            for (int i = old; i < p.ack; i++) {
+                if (p.sent.get(i).content.kind == Content.GROUP_POST) {
+                    changed(p.sent.get(i).content.group); // it shows how many members have the post
+                }
+            }
             if (incoming) {
                 log("RX p" + index(id) + " #" + seq + " " + route);
             }
             if (p.ack != old) {
                 log("ACK p" + index(id) + " #" + p.ack + " " + route);
+            }
+            if (net != null) {
+                net.talked(id);
             }
         }
         if (d.available() > 0) {
@@ -839,7 +862,7 @@ final class Chat {
             }
         }
         if (net != null) {
-            net.seen(id, ep, route, seq > 0);
+            net.seen(id, addresses, route, seq > 0);
         }
         return id;
     }
@@ -1097,7 +1120,7 @@ final class Chat {
     }
 
     synchronized String logs() {
-        return "Mesh Direct / 05 · UTC epoch ms · " + type + "\n" + trace;
+        return "Mesh Direct / 06 · UTC epoch ms · " + type + "\n" + trace;
     }
 
     // What the mailbox layer sees of this chat. Called under the Chat lock, from the Net thread.
@@ -1170,6 +1193,14 @@ final class Chat {
             }
             Net.Path p = net.paths.get(friend);
             return p != null && p.directFresh(net.now()) ? p.direct : null;
+        }
+
+        public String addresses() {
+            return net == null ? "" : net.addressKey();
+        }
+
+        public boolean talking(String friend) {
+            return net != null && net.talking(friend);
         }
     }
 

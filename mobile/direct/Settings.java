@@ -6,18 +6,37 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Properties;
 
 /**
  * Every number the app can be tuned by without a new build. The defaults are
- * explained in MAILBOXES.md and CONTENT.md. A field test changes any of them
- * by putting `name=value` lines into `mesh.properties` in the profile
- * directory. Unknown names are an error, so a typo does not go unnoticed.
+ * explained in MAILBOXES.md, RENDEZVOUS.md and CONTENT.md. A field test
+ * changes any of them by putting `name=value` lines into `mesh.properties` in
+ * the profile directory. Unknown names are an error, so a typo does not go
+ * unnoticed.
  *
  * Limits that two clients must agree on are not here: they are protocol
- * constants in Content and Channels.
+ * constants in Content, Channels and Rendezvous.
  */
 final class Settings {
+    // Direct paths over the Internet.
+    public long addressEveryMs = 25_000; // ask an open node for our address; also keeps the NAT mapping open
+    public long addressFreshMs = 10 * 60_000; // an address told longer ago than this is not tried
+    public long punchMs = 2 * 60_000; // how long to try the addresses a friend told us
+    public long talkingMs = 10 * 60_000; // tell a friend our new address only this long after the last message
+
+    // The spare way in, see RENDEZVOUS.md. Friends meet only if their lists share a broker. Empty: never use one.
+    // These two are for tests: their owners ask not to rely on them. A release needs other brokers.
+    public String brokers = "test.mosquitto.org:8886,broker.emqx.io:8883";
+    public long brokerAfterMs = 10_000; // give the other ways this long
+    public long brokerAfterStoredMs = 24 * 3600_000L; // the same, when a mailbox node of the friend has the message
+    public long brokerFirstMs = 15_000; // the pause after the first hello; then twice as long each time
+    public long brokerLongestMs = 60 * 60_000;
+    public long brokerCheckMs = 6 * 3600_000L; // how often to look whether someone with an old link needs us
+    public long brokerListenMs = 2 * 60_000; // for how long
+
     // Our mailbox.
     public int replicas = 5; // mailbox nodes per user; see MAILBOXES.md, "Сколько почтовых узлов"
     public long greetMs = 9 * 60_000; // keepalive on the connection to each; a NAT keeps TCP 15 minutes or more
@@ -114,9 +133,40 @@ final class Settings {
                 f.setLong(this, Long.parseLong(value));
             } else if (type == boolean.class) {
                 f.setBoolean(this, Boolean.parseBoolean(value));
+            } else if (type == String.class) {
+                f.set(this, value);
+                brokerList(); // the only text setting; throws if it is malformed
             }
-        } catch (NoSuchFieldException | IllegalAccessException | NumberFormatException e) {
+        } catch (NoSuchFieldException | IllegalAccessException | IllegalArgumentException e) {
             throw new IOException("mesh.properties: bad setting " + name + "=" + value);
         }
+    }
+
+    static final class HostPort {
+        final String host;
+        final int port;
+
+        HostPort(String host, int port) {
+            this.host = host;
+            this.port = port;
+        }
+    }
+
+    /** `brokers` as a list. */
+    List<HostPort> brokerList() {
+        List<HostPort> out = new ArrayList<>();
+        for (String item : brokers.split(",")) {
+            item = item.trim();
+            if (item.isEmpty()) {
+                continue;
+            }
+            int colon = item.lastIndexOf(':');
+            int port = Integer.parseInt(item.substring(colon + 1));
+            if (colon < 1 || port < 1 || port > 65535) {
+                throw new IllegalArgumentException(item);
+            }
+            out.add(new HostPort(item.substring(0, colon), port));
+        }
+        return out;
     }
 }

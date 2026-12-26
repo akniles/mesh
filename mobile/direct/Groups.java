@@ -349,7 +349,7 @@ final class Groups {
             return null;
         }
         if (!chat.peers.containsKey(id)) {
-            chat.add(link, false);
+            chat.add(Identity.parse(link, null), false);
         }
         return chat.peers.get(id);
     }

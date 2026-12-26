@@ -27,10 +27,11 @@ public final class Desktop {
     private static final Color INK = new Color(0x192F45), BLUE = new Color(0x1261AC),
             PALE = new Color(0xEDF4FB), MUTED = new Color(0x50687F), WHITE = Color.WHITE;
     private static final String NOTICE = "Без интернета чат работает только в локальной сети.\n\n"
-            + "При включении используется Google STUN. Публичный сервер\n"
-            + "HiveMQ (MQTT) видит IP-адрес и время подключений. Через него\n"
-            + "идут зашифрованные данные поиска и, если прямое соединение\n"
-            + "недоступно, зашифрованные сообщения.";
+            + "С интернетом сообщения идут напрямую или ждут на устройствах\n"
+            + "других пользователей: те видят IP-адреса, время и кто кому\n"
+            + "пишет, но не текст. Если собеседника не найти, приложение ищет\n"
+            + "его через публичные MQTT-серверы: они видят IP-адрес и время.\n"
+            + "Сообщения через них не идут.";
     private static final String[] REACTIONS = {"👍", "❤", "😂", "😮", "😢", "🔥"};
     private static final int PICTURE_WIDTH = 360;
     private final Chat chat;
@@ -617,7 +618,7 @@ public final class Desktop {
     private void copy() {
         try {
             Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(chat.link()), null);
-            JOptionPane.showMessageDialog(frame, "Ссылка скопирована. Отправьте её собеседнику лично.",
+            JOptionPane.showMessageDialog(frame, "<html><p style='width:320px'>Ссылка скопирована. " + chat.linkAdvice() + "</p></html>",
                     "Моя ссылка", JOptionPane.INFORMATION_MESSAGE);
         } catch (Exception ex) { error("Не удалось скопировать ссылку."); }
     }

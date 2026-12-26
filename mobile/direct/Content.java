@@ -11,7 +11,7 @@ import java.util.List;
 
 /**
  * What one numbered item in a conversation carries. The transport (direct
- * UDP, MQTT, mailboxes, channel nodes) moves items without looking inside;
+ * UDP, mailboxes, channel nodes) moves items without looking inside;
  * this class is the only place that knows the kinds.
  *
  * A new kind is a new constant, a factory, and a case in write and read.

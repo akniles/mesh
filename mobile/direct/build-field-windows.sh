@@ -11,7 +11,7 @@ s=mobile/direct
 if command -v javac >/dev/null; then compiler=(javac --release 8)
 else compiler=(java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -Xlint:-options)
 fi
-"${compiler[@]}" -encoding UTF-8 -d "$w/classes" "$s"/{Chat,Identity,Net,Broker,PeerRelay,Contacts,OverlayPacket,MailStore,TcpLinks,Settings,Mailboxes,Content,MediaFiles,Groups,Channels,ChannelStore,Desktop,DesktopField}.java
+"${compiler[@]}" -encoding UTF-8 -d "$w/classes" "$s"/{Chat,Identity,Net,UdpAddress,Broker,Rendezvous,ContactLink,PeerRelay,Contacts,OverlayPacket,MailStore,TcpLinks,Settings,Mailboxes,Content,MediaFiles,Groups,Channels,ChannelStore,Desktop,DesktopField}.java
 cp "$MESH_FIELD_CA" "$w/classes/mesh-field-ca.pem"
 printf '%s\n' "$MESH_FIELD_URL" > "$w/classes/mesh-field-url.txt"
 python3 - "$w" "$MESH_WINDOWS_JRE" <<'PY'

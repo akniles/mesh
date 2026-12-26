@@ -39,10 +39,13 @@ final class Identity {
    if(!link.equals(out.link()))throw new IOException();return out;
   }catch(Exception e){throw new IOException("Скопируй ссылку mesh://contact/ целиком");}
  }
- String topic()throws Exception{return "md04/"+b64(hash(token,pub));}
- SecretKey derive(PublicKey other,byte[] from,byte[] to,byte[] cap)throws Exception{
+ /** The ECDH secret we share with the owner of a public key. */
+ byte[] agree(PublicKey other)throws Exception{
   KeyAgreement agreement=KeyAgreement.getInstance("ECDH");agreement.init(secret);agreement.doPhase(other,true);
-  return new SecretKeySpec(hash(utf("MeshDirect04"),agreement.generateSecret(),from,to,cap),"AES");
+  return agreement.generateSecret();
+ }
+ SecretKey derive(PublicKey other,byte[] from,byte[] to,byte[] cap)throws Exception{
+  return new SecretKeySpec(hash(utf("MeshDirect04"),agree(other),from,to,cap),"AES");
  }
  byte[] seal(Identity dest,byte[] plain)throws Exception{
   byte[] nonce=random(12);Cipher c=Cipher.getInstance("AES/GCM/NoPadding");

@@ -6,10 +6,12 @@ import java.io.File;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -74,6 +76,12 @@ final class Mailboxes {
 
         /** The friend's address if a direct path works right now, or null. */
         InetSocketAddress liveDirectPath(String friend);
+
+        /** Changes when our outside UDP addresses do. Every sealed item carries them. */
+        String addresses();
+
+        /** Messages went either way lately, so a direct path to the friend is worth having. */
+        boolean talking(String friend);
     }
 
     static final class Unacknowledged {
@@ -159,7 +167,7 @@ final class Mailboxes {
     private Contacts contacts;
     final MailStore store;
 
-    /** Tests turn this on without the app's Internet mode, which also starts STUN and MQTT. */
+    /** Tests turn this on without the app's Internet mode, which also uses brokers. */
     volatile boolean forceOn;
 
     /** Set by Chat; channel frames go there. */
@@ -190,11 +198,14 @@ final class Mailboxes {
     private final Map<String, List<Box>> friendBoxes = new HashMap<>();
     private final Map<String, Deposit> deposits = new LinkedHashMap<>(); // friend + ":" + number
     private final Map<String, String> stateDeposited = new HashMap<>(); // what item 0 last carried, per friend
+    private final Map<String, String> addressesDeposited = new HashMap<>(); // our UDP addresses the friend has, per friend
+    private final Map<String, Long> addressesDepositedAt = new HashMap<>();
     private final Map<String, TcpLinks.Link> requestLinks = new HashMap<>();
 
     // As a mailbox.
     private final Map<String, Client> clients = new HashMap<>();
     private final Map<String, Long> dialed = new HashMap<>(); // ip or friend -> when we last sent a PROBE
+    private final UdpAddress.Server addressServer = new UdpAddress.Server(); // works while we are open
 
     private boolean dirty;
     private boolean loaded;
@@ -224,6 +235,40 @@ final class Mailboxes {
 
     boolean isOpen() {
         return open;
+    }
+
+    /** At least one node keeps our mail right now, so friends who have our record can reach us. */
+    boolean reachable() {
+        for (Box box : mine.values()) {
+            if (box.answeredAt > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** At least one of the friend's mailbox nodes confirmed that it keeps this item. */
+    boolean isStored(String friend, int number) {
+        Deposit d = deposits.get(friend + ":" + number);
+        return d != null && !d.confirmed.isEmpty();
+    }
+
+    /** Open nodes to ask for our outside address, the most likely to answer first. */
+    List<InetSocketAddress> addressNodes() {
+        Set<InetSocketAddress> out = new LinkedHashSet<>();
+        for (Box box : mine.values()) {
+            if (box.address != null && box.answeredAt > 0) {
+                out.add(box.address);
+            }
+        }
+        if (contacts != null) {
+            List<Contacts.Contact> known = new ArrayList<>(contacts.all());
+            known.sort(Comparator.comparingInt(c -> c.fails));
+            for (Contacts.Contact c : known) {
+                out.add(c.address);
+            }
+        }
+        return new ArrayList<>(out);
     }
 
     boolean knowsMailboxOf(String friend) {
@@ -294,10 +339,7 @@ final class Mailboxes {
             return;
         }
         if (!running) {
-            if (!loaded) {
-                load();
-                loaded = true;
-            }
+            loadOnce();
             running = true;
             lastProbe = Long.MIN_VALUE / 2;
         }
@@ -319,6 +361,7 @@ final class Mailboxes {
         probe(now);
         chooseMailboxes(now);
         greet(now);
+        addressServer.serve(open ? links.listenPort() : 0);
         if (now - lastLocal > settings.greetMs) {
             localMail = true; // items that came too early may be in order now
         }
@@ -354,6 +397,7 @@ final class Mailboxes {
         myAddress = null;
         probeDeadline = 0;
         links.closeAll();
+        addressServer.serve(0);
         requestLinks.clear();
         for (Box box : mine.values()) {
             box.link = null;
@@ -372,6 +416,7 @@ final class Mailboxes {
 
     void stop() {
         links.closeAll();
+        addressServer.serve(0);
         requestLinks.clear();
         for (Box box : mine.values()) {
             box.link = null;
@@ -591,6 +636,11 @@ final class Mailboxes {
      * direct path did not deliver within settings.directFirstMs go to each of
      * its mailbox nodes, and so does our latest acknowledgement and record
      * (item 0) when the friend cannot hear them directly.
+     *
+     * Every item also carries our UDP addresses. In a conversation both sides
+     * leave items, so both learn where to try a direct path. If our address
+     * changes meanwhile, or the friend got it too long ago to try it, item 0
+     * brings it again.
      */
     private void deposit(long now) throws Exception {
         long wall = host.wall();
@@ -617,13 +667,15 @@ final class Mailboxes {
                     }
                     d = new Deposit(friend, u.number, host.seal(friend, u.number));
                     deposits.put(key, d);
+                    addressesGoTo(friend, now);
                 }
                 ahead += d.packet.length;
             }
             String state = host.acknowledgement(friend) + "/" + announcedVersion;
-            if (!direct && !state.equals(stateDeposited.get(friend))) {
+            if (!direct && (!state.equals(stateDeposited.get(friend)) || needsAddresses(friend, now))) {
                 stateDeposited.put(friend, state);
                 deposits.put(friend + ":0", new Deposit(friend, 0, host.seal(friend, 0)));
+                addressesGoTo(friend, now);
             }
         }
         for (Deposit d : deposits.values()) {
@@ -660,6 +712,21 @@ final class Mailboxes {
                 request(box.address, storePacket(d.friend, d.number, d.packet));
             }
         }
+    }
+
+    private void addressesGoTo(String friend, long now) {
+        addressesDeposited.put(friend, host.addresses());
+        addressesDepositedAt.put(friend, now);
+    }
+
+    /** Only in a conversation: otherwise each new address would cost a deposit for every friend. */
+    private boolean needsAddresses(String friend, long now) {
+        String addresses = host.addresses();
+        if (addresses.isEmpty() || !host.talking(friend)) {
+            return false;
+        }
+        Long at = addressesDepositedAt.get(friend);
+        return !addresses.equals(addressesDeposited.get(friend)) || now - at > settings.addressFreshMs / 2;
     }
 
     private static boolean allConfirmed(Deposit d, List<Box> boxes) {
@@ -889,6 +956,9 @@ final class Mailboxes {
         if (probeDeadline == 0 || nonce != probeNonce || !link.inbound) {
             return;
         }
+        if (!UdpAddress.isPublic(dialedAddress.getAddress()) && !forceOn) {
+            return; // a friend in our own local network reached us; that does not mean others can
+        }
         probeDeadline = 0;
         if (!open || !dialedAddress.equals(myAddress)) {
             open = true;
@@ -1053,6 +1123,41 @@ final class Mailboxes {
         writeBoxes(out, known);
     }
 
+    /**
+     * The user added a friend by a link with its mailbox nodes. We cannot tell
+     * whether the link is newer than what we know, so we use both until the
+     * friend itself sends its record.
+     */
+    void learnFromLink(String friend, List<Box> nodes) {
+        if (nodes.isEmpty()) {
+            return;
+        }
+        loadOnce(); // also in local mode: the user may turn the Internet mode on later
+        Map<String, Box> all = new LinkedHashMap<>();
+        for (Box b : nodes) {
+            all.put(b.name, b);
+            contacts.addFromFriend(b.id, b.address, friend, host.wall());
+        }
+        for (Box b : friendBoxes.getOrDefault(friend, new ArrayList<>())) {
+            if (all.size() < MAX_BOXES) {
+                all.putIfAbsent(b.name, b);
+            }
+        }
+        useBoxes(friend, new ArrayList<>(all.values()));
+        save();
+    }
+
+    private void useBoxes(String friend, List<Box> boxes) {
+        friendBoxes.put(friend, boxes);
+        for (Deposit d : deposits.values()) {
+            if (d.friend.equals(friend)) {
+                d.nextTry = 0; // try the new mailbox at once
+                d.attempts = 0;
+            }
+        }
+        host.log("MAILBOX_FRIEND " + host.label(friend) + " " + boxes.size());
+    }
+
     /** Reads what append wrote, if it is there; leaves the stream untouched otherwise. */
     void learn(DataInputStream in, Identity from, boolean cameDirectly) throws Exception {
         in.mark(2);
@@ -1082,14 +1187,7 @@ final class Mailboxes {
             contacts.addFromFriend(b.id, b.address, from.id, wall);
         }
         if (!boxes.isEmpty() && !sameBoxes(boxes, friendBoxes.get(from.id))) {
-            friendBoxes.put(from.id, boxes);
-            for (Deposit d : deposits.values()) {
-                if (d.friend.equals(from.id)) {
-                    d.nextTry = 0; // try the new mailbox at once
-                    d.attempts = 0;
-                }
-            }
-            host.log("MAILBOX_FRIEND " + host.label(from.id) + " " + boxes.size());
+            useBoxes(from.id, boxes);
         }
         dirty = true;
     }
@@ -1178,6 +1276,13 @@ final class Mailboxes {
     }
 
     // ---- On disk ------------------------------------------------------------------
+
+    private void loadOnce() {
+        if (!loaded) {
+            load();
+            loaded = true;
+        }
+    }
 
     private void load() {
         contacts = new Contacts(myId(), settings);

@@ -250,7 +250,7 @@ final class PeerRelay {
             if(target==null)continue;
             String key=m.key();
             Net.Path route=chat.net.paths.get(m.to);
-            long proof=route==null?0:Math.max(route.directAt,route.relayAt);
+            long proof=route==null?0:route.directAt;
             if(paced&&clock<forwardAt.getOrDefault(key,0L)
                     &&proof<=lastRouteProof.getOrDefault(key,0L))continue;
             if(paced){
@@ -268,7 +268,7 @@ final class PeerRelay {
             if(p==null||p.ack>=p.sent.size())continue;
             int seq=p.ack+1;String key=to+":"+seq;pending.add(key);
             Net.Path route=chat.net.paths.get(to);
-            long proof=route==null?0:Math.max(route.directAt,route.relayAt);
+            long proof=route==null?0:route.directAt;
             if(directGraceMs>0&&proof>0&&clock-proof<=directGraceMs&&now-p.sent.get(p.ack).time<directGraceMs)continue;
             Map<String,Long> copies=held.getOrDefault(key,Collections.emptyMap());
             byte[] packet=null;

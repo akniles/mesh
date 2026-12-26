@@ -1,8 +1,8 @@
-# Mesh Direct 0.5 — с чего начать
+# Mesh Direct 0.6 — с чего начать
 
-Чаты для Android 8+ и Windows x64: личные, группы до 100 человек, каналы до 10 000 читателей, картинки и реакции. Прототип для тестовых данных. Интернет-режим зависит от внешних сервисов, а история и ключи лежат на устройстве без дополнительного шифрования.
+Чаты для Android 8+ и Windows x64: личные, группы до 100 человек, каналы до 10 000 читателей, картинки и реакции. Прототип для тестовых данных. Серверов у приложения нет: через интернет сообщения идут напрямую или через устройства других пользователей, а публичный брокер помогает только найти собеседника. История и ключи лежат на устройстве без дополнительного шифрования.
 
-[Требования и полевой тест](REQUIREMENTS.md) · [Устройство и идеи](DESIGN.md) · [Почтовые узлы](MAILBOXES.md) · [Картинки, реакции, группы](CONTENT.md) · [Каналы](CHANNELS.md) · [Открытые проблемы](ISSUES.md)
+[Требования и полевой тест](REQUIREMENTS.md) · [Устройство и идеи](DESIGN.md) · [Как находят друг друга](RENDEZVOUS.md) · [Почтовые узлы](MAILBOXES.md) · [Картинки, реакции, группы](CONTENT.md) · [Каналы](CHANNELS.md) · [Открытые проблемы](ISSUES.md)
 
 ## Запуск из исходников без Android SDK
 
@@ -11,7 +11,7 @@
 ```bash
 python3 budget.py
 out=$(mktemp -d)
-javac -encoding UTF-8 --release 8 -d "$out" mobile/direct/{Identity,Chat,Net,Broker,PeerRelay,Contacts,OverlayPacket,MailStore,TcpLinks,Settings,Mailboxes,Content,MediaFiles,Groups,Channels,ChannelStore,Desktop,DesktopField}.java mobile/direct/tests/*.java
+javac -encoding UTF-8 --release 8 -d "$out" mobile/direct/{Identity,Chat,Net,UdpAddress,Broker,Rendezvous,ContactLink,PeerRelay,Contacts,OverlayPacket,MailStore,TcpLinks,Settings,Mailboxes,Content,MediaFiles,Groups,Channels,ChannelStore,Desktop,DesktopField}.java mobile/direct/tests/*.java
 java -ea -cp "$out" mesh.direct.Pair
 java -ea -cp "$out" mesh.direct.Wire
 java -cp "$out" mesh.direct.Desktop

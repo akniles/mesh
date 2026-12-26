@@ -20,11 +20,14 @@ UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 EVENT = re.compile(
     r"DIAGNOSTICS_ENABLED|FOREGROUND|BACKGROUND|STOP|UDP_OPEN|LAN_BIND_ERROR"
     r"|RELAY_INTRO|RELAY_HINT_ERROR|RELAY_STORED|RELAY_RELEASED|RELAY_COPY [12]"
-    r"|PROFILE_WRITE_ERROR|READ_MARK_ERROR|STUN_CHANGED v[46]"
+    r"|PROFILE_WRITE_ERROR|READ_MARK_ERROR|ADDRESS_CHANGED v[46]"
     r"|START contacts=[0-9]+ unreadable=[0-9]+|INTERNET=(?:true|false)"
-    r"|NETWORK (?:OFFLINE|WIFI|CELL|OTHER)|MQTT [a-zA-Z0-9_]{1,60}|RETRY [a-zA-Z0-9_]{1,60}"
-    r"|ADD p[0-9]+|QUEUE p[0-9]+ #[0-9]+|(?:RX|ACK) p[0-9]+ #[0-9]+ (?:LAN|UDP|MQTT|RELAY)"
-    r"|PATH p[0-9]+ (?:Напрямую · UDP|Через HiveMQ|Ищем связь…|Поиск в локальной сети)"
+    r"|NETWORK (?:OFFLINE|WIFI|CELL|OTHER)|BROKER (?:unneeded|[0-9]+ [a-zA-Z0-9_]{1,60})|RETRY [a-zA-Z0-9_]{1,60}"
+    r"|BROKER_HELLO p[0-9]+(?: invite)?"
+    r"|ADD p[0-9]+(?: hidden)?|QUEUE p[0-9]+ #[0-9]+|(?:RX|ACK) p[0-9]+ #[0-9]+ (?:LAN|UDP|MAILBOX|RELAY)"
+    r"|PATH p[0-9]+ (?:Напрямую · UDP|Через почтовые узлы|Ищем связь…|Поиск в локальной сети)"
+    r"|(?:MAILBOX|GROUP|CHANNEL|MEDIA)_[A-Z_]{1,30}(?: [pv#]?[0-9]+){0,3}(?: [a-zA-Z0-9]{1,60}Exception)?"
+    r"|SETTINGS_ERROR [ -~]{1,200}"
 )
 
 
