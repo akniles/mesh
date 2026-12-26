@@ -1,6 +1,6 @@
 # Mesh Android reconnect field test
 
-Use the signed **Mesh Field Test** APK (Android 8+). It installs alongside regular Mesh and starts with a fresh profile.
+Use the signed **Mesh Field Test** APK (Android 9+). It installs alongside regular Mesh and starts with a fresh profile.
 
 1. On each phone, enable **Интернет и локальная сеть**, exchange Mesh links, and add each other. Use A↔B and B↔C if testing three phones.
 2. On the chat list open **Диагностика теста**. Enter the test code privately supplied by the organizer and tap **Включить**. The rollout build has the collector URL prefilled. The dialog shows the anonymous phone ID.

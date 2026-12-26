@@ -160,6 +160,14 @@ final class Groups {
 
     /** An item from a peer's private stream that belongs to a group. Throws if it could not be saved. */
     void receive(String from, Content c, long time) throws Exception {
+        if (chat.unreadableFiles.contains(FILE_PREFIX + c.group)) {
+            // The item stays in the private stream, so a version that can read the group file can add it later.
+            if (c.kind == Content.GROUP_POST) {
+                keepMediaPart(from, c.inner);
+            }
+            chat.log("GROUP_UNREADABLE");
+            return;
+        }
         switch (c.kind) {
             case Content.GROUP_STATE:
                 receiveState(from, c);
@@ -266,10 +274,7 @@ final class Groups {
         if (g.left || (g.known() && !isMember(g, from))) {
             return;
         }
-        if (c.inner.kind == Content.MEDIA && !c.inner.isMediaHeader()) {
-            chat.media.write(from, c.inner);
-            c.inner.data = null;
-        }
+        keepMediaPart(from, c.inner);
         Post post = new Post(from, c.number, time, c.inner);
         g.posts.add(post);
         try {
@@ -279,6 +284,13 @@ final class Groups {
             throw e;
         }
         all.put(g.id, g);
+    }
+
+    private void keepMediaPart(String from, Content c) throws IOException {
+        if (c.kind == Content.MEDIA && !c.isMediaHeader()) {
+            chat.media.write(from, c);
+            c.data = null;
+        }
     }
 
     private boolean validNewId(String id) {
