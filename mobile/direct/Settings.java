@@ -12,7 +12,7 @@ import java.util.Properties;
 
 /**
  * Every number the app can be tuned by without a new build. The defaults are
- * explained in MAILBOXES.md, RENDEZVOUS.md and CONTENT.md. A field test
+ * explained in MAILBOXES.md, RENDEZVOUS.md, SECURITY.md and CONTENT.md. A field test
  * changes any of them by putting `name=value` lines into `mesh.properties` in
  * the profile directory. Unknown names are an error, so a typo does not go
  * unnoticed.
@@ -36,6 +36,13 @@ final class Settings {
     public long brokerLongestMs = 60 * 60_000;
     public long brokerCheckMs = 6 * 3600_000L; // how often to look whether someone with an old link needs us
     public long brokerListenMs = 2 * 60_000; // for how long
+
+    // Keys and strangers, see SECURITY.md.
+    public long startKeyMs = 7 * 24 * 3600_000L; // how often the start key in our links and packets changes
+    public int requestsMax = 32; // strangers waiting for the user's answer at once; others are not let in
+    public int requestItems = 100; // items from one stranger before the user accepts them; the rest wait on their side
+    public int sealAhead = 32; // items encrypted at once, so that the session is saved once for all of them
+    public long sessionRestartGapMs = 5_000; // between two new sessions with one peer
 
     // Our mailbox.
     public int replicas = 5; // mailbox nodes per user; see MAILBOXES.md, "Сколько почтовых узлов"

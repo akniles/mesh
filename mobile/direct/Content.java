@@ -38,7 +38,7 @@ final class Content {
     static final int MAX_MEMBERS = 256;
     static final int MAX_MEDIA_BYTES = 1 << 20;
     static final int MEDIA_PART = 1024; // data bytes per item; keeps every Chat packet under 4096 bytes
-    static final int MEMBERS_PER_PART = 5; // a contact link is up to 400 bytes; five keep the packet under 4096
+    static final int MEMBERS_PER_PART = 5; // a card is up to 350 bytes; five keep the packet under 4096
 
     /** Points at an item: a group post, a channel post, or a message in a private chat. */
     static final class Ref {
@@ -72,7 +72,7 @@ final class Content {
     byte[] salt; // GROUP_STATE: the group id is a hash of the creator's id and this, so only the creator can send a state
     int memberCount; // GROUP_STATE: members in this version; the list comes in parts of MEMBERS_PER_PART
     int first; // GROUP_STATE: index of the first member in this part
-    List<String> members = Collections.emptyList(); // GROUP_STATE: contact links, this part only
+    List<String> members = Collections.emptyList(); // GROUP_STATE: cards (see Identity), this part only
     int number; // GROUP_POST: the author's post number in the group
     Content inner; // GROUP_POST
     byte[] unknown; // UNKNOWN: the item as received, kept as is
@@ -154,7 +154,7 @@ final class Content {
         return c;
     }
 
-    /** What a client without this kind shows instead. Also the plain-text field of the Chat packet. */
+    /** What a client without this kind shows instead. */
     String fallback() {
         return kind == TEXT ? text : "Это сообщение видно в новой версии Mesh.";
     }

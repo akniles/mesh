@@ -6,20 +6,23 @@ sdk=$HOME/.cache/mesh-sdk
 export JAVA_HOME=$sdk/jdk PATH=$sdk/jdk/bin:$PATH
 bt=$sdk/android-15
 api=$sdk/android-35/android.jar
-s=mobile/direct
+. mobile/direct/build-env.sh
+s=$direct
+check_libs
 w=$(mktemp -d)
 trap 'rm -rf "$w"' EXIT
 mkdir -p $w/{dex,classes,pc} dist
-core=($s/{Chat,Identity,Net,UdpAddress,Broker,Rendezvous,ContactLink,PeerRelay,Contacts,OverlayPacket,MailStore,TcpLinks,Settings,Mailboxes,Content,MediaFiles,Groups,Channels,ChannelStore}.java)
-javac --release 8 -d $w/test "${core[@]}" $s/tests/*.java
-java -ea -cp $w/test mesh.direct.Pair
-java -ea -cp $w/test mesh.direct.Wire
-javac --release 8 -cp "$api" -d $w/classes "${core[@]}" $s/{Phone,Background,Logs,FieldLogs}.java
+unpack_android_libs $w
+javac --release $java_release -cp "$(class_path jvm)" -d $w/test "${core[@]}" $s/tests/*.java
+java -ea -cp "$w/test:$(class_path jvm)" mesh.direct.Pair
+java -ea -cp "$w/test:$(class_path jvm)" mesh.direct.Wire
+javac --release $java_release -cp "$api:$w/android-libs/*" -d $w/classes "${core[@]}" "${android_only[@]}"
 jar cf $w/src.jar -C $w/classes .
 $bt/aapt2 compile --dir mobile/android/res -o $w/res.zip
 $bt/aapt2 link -I "$api" --manifest $s/AndroidManifest.xml -o $w/base.apk $w/res.zip
-$bt/d8 --lib "$api" --min-api 26 --output $w/dex $w/src.jar
-jar uf $w/base.apk -C $w/dex classes.dex
+$bt/d8 --lib "$api" --min-api $min_android_api --output $w/dex $w/src.jar $w/android-libs/*.jar
+(cd $w/dex && jar uf $w/base.apk *.dex)
+jar uf $w/base.apk -C $w/apk lib
 $bt/zipalign -f 4 $w/base.apk $w/aligned.apk
 k=$HOME/.config/mesh-signing
 apk=dist/Mesh-Direct.apk
@@ -27,7 +30,8 @@ $bt/apksigner sign --ks $k/android.p12 --ks-pass file:$k/pass --out $apk $w/alig
 $bt/apksigner verify --verbose $apk
 $bt/zipalign -c 4 $apk
 $bt/aapt2 dump badging $apk | head -15
-javac --release 8 -d $w/pc "${core[@]}" $s/{Desktop,DesktopField}.java
+javac --release $java_release -cp "$(class_path jvm windows)" -d $w/pc "${core[@]}" "${desktop_only[@]}"
+unpack_windows_libs $w/pc
 jar cfe $w/mesh.jar mesh.direct.Desktop -C $w/pc .
 python3 - "$sdk/win.zip" $w <<'PY'
 import sys,hashlib,zipfile,pathlib

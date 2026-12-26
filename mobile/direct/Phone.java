@@ -66,6 +66,7 @@ public final class Phone extends Activity {
         getWindow().setNavigationBarColor(INK);
         fieldLogs = Background.fieldLogs(this);
         try { chat = Background.chat(this); }
+        catch (Vault.OldProfile e) { startAgain(); return; }
         catch (Exception e) {
             LinearLayout box = page();
             label(box, "Не удалось открыть чаты", 24, INK, true);
@@ -82,9 +83,21 @@ public final class Phone extends Activity {
             open(saved);
         } else home();
     }
+    /** Files of version 0.6 and older cannot be continued: encryption is different. */
+    private void startAgain() {
+        LinearLayout box = page();
+        label(box, "Новая версия шифрует иначе", 24, INK, true);
+        label(box, Texts.OLD_PROFILE, 16, MUTED, false);
+        action(box, "Удалить и начать заново", true, v -> {
+            try { Vault.deleteOldProfile(getFilesDir()); }
+            catch (IOException e) { toast("Не удалось удалить старые файлы"); return; }
+            recreate();
+        });
+        action(box, "Закрыть", false, v -> finish());
+    }
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        if (peer != null) {
+        if (peer != null && input != null) {
             out.putString("peer", peer);
             out.putString("draft", input.getText().toString());
         }
@@ -279,6 +292,7 @@ public final class Phone extends Activity {
         block(body, contacts, 0);
         previous = null;
         refreshContacts();
+        if (!chat.blocked().isEmpty()) action(body, "Заблокированные", false, v -> showBlocked());
         if (fieldLogs != null) action(body, "Диагностика теста", false, v -> fieldSettings());
         action(body, "Поделиться логами", false, v -> shareLogs());
     }
@@ -315,14 +329,24 @@ public final class Phone extends Activity {
         }
     }
     private void myLink() {
-        showLink("Моя ссылка", chat.linkAdvice(), chat.link());
+        linkDialog("Моя ссылка", chat.linkAdvice(), chat.link()).setNegativeButton("Заменить", (d, w) -> replaceLink()).show();
+    }
+    private void replaceLink() {
+        new AlertDialog.Builder(this).setTitle("Заменить ссылку?")
+                .setMessage(Texts.REPLACE_LINK)
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Заменить", (d, w) -> background(() -> chat.replaceLink(), "Не удалось заменить ссылку", this::myLink))
+                .show();
     }
     private void showLink(String title, String advice, String link) {
-        new AlertDialog.Builder(this).setTitle(title).setMessage(advice + "\n\n" + link)
+        linkDialog(title, advice, link).show();
+    }
+    private AlertDialog.Builder linkDialog(String title, String advice, String link) {
+        return new AlertDialog.Builder(this).setTitle(title).setMessage(advice + "\n\n" + link)
                 .setNeutralButton("Копировать", (d, w) -> {
                     getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(title, link));
                     if (Build.VERSION.SDK_INT < 33) toast("Ссылка скопирована");
-                }).setPositiveButton("Поделиться", (d, w) -> share(new Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, link), title)).show();
+                }).setPositiveButton("Поделиться", (d, w) -> share(new Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, link), title));
     }
 
     /** Runs slow work on Chat's storage thread; `done` runs on the screen's thread if it succeeded. */
@@ -415,6 +439,61 @@ public final class Phone extends Activity {
                 .setPositiveButton("Отписаться", (d, w) -> { chat.unfollow(id); home(); })
                 .show();
     }
+
+    // ---- Strangers and keys -----------------------------------------------------------------
+
+    private void acceptRequest(String id) {
+        new AlertDialog.Builder(this).setTitle("Принять контакт?").setMessage(chat.requestNotice(id))
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Принять", (d, w) -> background(() -> chat.acceptRequest(id), "Не удалось принять контакт", () -> open(id)))
+                .show();
+    }
+
+    private void block(String id) {
+        new AlertDialog.Builder(this).setTitle("Заблокировать?")
+                .setMessage(Texts.block(chat.title(id)))
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Заблокировать", (d, w) -> background(() -> chat.block(id), "Не удалось заблокировать", this::home))
+                .show();
+    }
+
+    private void showBlocked() {
+        List<String> ids = chat.blocked();
+        String[] names = new String[ids.size()];
+        for (int i = 0; i < names.length; i++) names[i] = chat.title(ids.get(i));
+        new AlertDialog.Builder(this).setTitle("Кого разблокировать?").setNegativeButton("Закрыть", null)
+                .setItems(names, (d, which) -> background(() -> chat.unblock(ids.get(which)), "Не удалось разблокировать", this::home))
+                .show();
+    }
+
+    private void contactMenu(String id) {
+        new AlertDialog.Builder(this).setTitle(chat.title(id)).setItems(new String[]{"Сверить ключи", "Заблокировать"},
+                (d, which) -> { if (which == 0) compareKeys(id); else block(id); }).show();
+    }
+
+    private void compareKeys(String id) {
+        String number;
+        try { number = chat.safetyNumber(id); }
+        catch (Exception e) { toast("Не удалось показать число"); return; }
+        if (number == null) { toast(Texts.NO_NUMBER_YET); return; }
+        LinearLayout box = layout(false, 20);
+        label(box, Texts.COMPARE_KEYS, 15, MUTED, false);
+        TextView digits = label(box, number, 20, INK, false);
+        digits.setTypeface(Typeface.MONOSPACE);
+        digits.setTextIsSelectable(true);
+        new AlertDialog.Builder(this).setTitle(chat.isVerified(id) ? "Ключи уже сверены" : "Сверка ключей").setView(box)
+                .setNeutralButton("Закрыть", null)
+                .setNegativeButton("Не совпадает", (d, w) -> background(() -> chat.setVerified(id, false), "Не удалось сохранить", this::keysDiffer))
+                .setPositiveButton("Совпадает", (d, w) -> background(() -> chat.setVerified(id, true), "Не удалось сохранить", () -> open(id)))
+                .show();
+    }
+
+    private void keysDiffer() {
+        new AlertDialog.Builder(this).setTitle("Ключи разные")
+                .setMessage(Texts.KEYS_DIFFER)
+                .setPositiveButton("Понятно", null).show();
+    }
+
     private void addPeer() {
         try {
             ClipData clip = getSystemService(ClipboardManager.class).getPrimaryClip();
@@ -422,6 +501,9 @@ public final class Phone extends Activity {
             if (value == null || value.length() == 0) { toast("Сначала скопируйте ссылку собеседника"); return; }
             String id = chat.addLink(value.toString().trim());
             if (id != null && !id.isEmpty()) { open(id); return; }
+        } catch (IOException e) {
+            toast(e.getMessage() == null ? "Не удалось добавить. Проверьте ссылку." : e.getMessage()); // our own texts, without clipboard data
+            return;
         } catch (Exception ignored) { /* Do not expose clipboard data in errors. */ }
         toast("Не удалось добавить. Проверьте ссылку.");
     }
@@ -487,6 +569,11 @@ public final class Phone extends Activity {
         if (chat.isChannel(id) && chat.canWrite(id)) bar.addView(button("Ссылка", false, v -> channelLink()));
         else if (chat.isChannel(id)) bar.addView(button("Отписаться", false, v -> unfollow()));
         else if (chat.isGroup(id)) bar.addView(button("Покинуть", false, v -> leaveGroup()));
+        else if (!chat.isRequest(id)) {
+            TextView menu = button("⋯", false, v -> contactMenu(id));
+            menu.setContentDescription("Сверить ключи или заблокировать");
+            bar.addView(menu);
+        }
         block(body, bar, 0);
         history = new ScrollView(this);
         entriesView = layout(false, 12);
@@ -513,6 +600,12 @@ public final class Phone extends Activity {
         compose.addView(send);
         if (chat.canWrite(id)) {
             block(body, compose, 0);
+        } else if (chat.isRequest(id)) {
+            LinearLayout answer = layout(false, 12);
+            label(answer, chat.requestNotice(id), 14, MUTED, false);
+            action(answer, "Принять", true, v -> acceptRequest(id));
+            action(answer, "Заблокировать", false, v -> block(id));
+            block(body, answer, 0);
         } else {
             LinearLayout note = layout(false, 12);
             label(note, "Только автор пишет в канал", 14, MUTED, false);
@@ -546,7 +639,7 @@ public final class Phone extends Activity {
         shownEntries = list;
         entriesView.removeAllViews();
         if (list.isEmpty()) {
-            label(entriesView, chat.canWrite(peer) ? "Начните разговор — напишите первое сообщение." : "В канале пока нет постов.", 16, MUTED, false);
+            label(entriesView, chat.canWrite(peer) ? "Начните разговор — напишите первое сообщение." : chat.isRequest(peer) ? "Сообщений пока нет." : "В канале пока нет постов.", 16, MUTED, false);
         }
         for (Chat.Entry e : list) block(entriesView, entryView(e), 8);
         ScrollView scroll = history;
@@ -599,13 +692,16 @@ public final class Phone extends Activity {
     private Bitmap picture(File file) {
         Bitmap cached = pictures.get(file.getPath());
         if (cached != null) return cached;
+        byte[] bytes;
+        try { bytes = chat.picture(file); }
+        catch (IOException e) { return null; }
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
-        BitmapFactory.decodeFile(file.getPath(), bounds);
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
         if (bounds.outWidth <= 0) return null;
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inSampleSize = sampleSize(bounds.outWidth, getResources().getDisplayMetrics().widthPixels);
-        Bitmap bitmap = BitmapFactory.decodeFile(file.getPath(), options);
+        Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
         if (bitmap != null) pictures.put(file.getPath(), bitmap);
         return bitmap;
     }

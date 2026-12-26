@@ -1,20 +1,16 @@
 package mesh.direct;
 
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.security.KeyFactory;
+import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.text.SimpleDateFormat;
@@ -40,10 +36,14 @@ import java.util.function.Function;
  * the screens show of them.
  *
  * A private chat is two numbered streams of items, one each way. A packet
- * carries our back link, the last item we received in order (the
+ * carries who we are, the last item we received in order (the
  * acknowledgement), at most one item, and our outside UDP addresses. After that
- * come optional blocks that older clients skip: the item's content if it is
- * not plain text ('C'), our mailbox record ('M'), relay grants.
+ * come optional blocks: our mailbox record ('M'), relay grants.
+ *
+ * There are two layers of encryption. The outer one (Identity.seal) covers the
+ * whole packet. The item inside is encrypted once more with keys that change
+ * all the time (Ratchet), so an old item cannot be read even by someone who
+ * steals our keys later. SECURITY.md explains both.
  *
  * Groups (Groups.java) travel as items in private streams. Channels
  * (Channels.java) do not use private streams at all.
@@ -54,9 +54,16 @@ import java.util.function.Function;
 final class Chat {
     static final int MAIL_TAKE = 0, MAIL_KEEP = 1;
     static final int MAX_PACKET = 4096;
-    private static final String FILE_VERSION = "mesh-chat-2"; // version 1 files start with the contact link
-    private static final int CONTENT_BLOCK = 'C';
-    private static final int CONTENT_BLOCK_VERSION = 1;
+    private static final String LOG_FILE = "events.log";
+    /**
+     * The format of our files, the first number in each of them. A version that changes the format of any file
+     * raises it and keeps reading every earlier one: ACCEPTANCE.md, "История после обновления".
+     */
+    private static final int FILE_VERSION = 1;
+    private static final int HAS_INVITE = 1, HAS_START_KEY = 2, HAS_UNREAD = 4; // what follows in a packet
+    private static final int MAX_ADDRESSES = 512; // characters
+    static final String PROFILE_FILE = "profile";
+    private static final String CHAT_SUFFIX = ".chat", SESSION_SUFFIX = ".session";
 
     static final class Msg {
         final boolean own;
@@ -73,21 +80,39 @@ final class Chat {
             this.text = content.fallback();
         }
 
+        boolean isPrivate() {
+            return content.kind != Content.GROUP_STATE && content.kind != Content.GROUP_POST && content.kind != Content.GROUP_LEAVE;
+        }
+
         boolean visible() {
             return content.standsAlone();
         }
     }
 
+    /** How far we let a peer in. */
+    enum Status {
+        CONTACT, // the user added or accepted them
+        REQUEST, // they wrote to us, and the user has not answered yet
+        HIDDEN, // only a member of a group we share
+        BLOCKED
+    }
+
     static final class Peer {
-        Identity who;
-        boolean contact; // false: we know them only from a group
+        final Identity who;
+        Status status;
+        boolean verified; // the user compared the safety number
+        byte[] invite; // the code from their link; we show it until they know us. Null if we met in another way
+        Ratchet ratchet;
         final ArrayList<Msg> messages = new ArrayList<>(), sent = new ArrayList<>();
         int received, ack, read, readScheduled;
         String state = "Ищем связь…";
+        long restartedAt = Long.MIN_VALUE / 2;
+        boolean keysRefused;
 
-        Peer(Identity id, boolean contact) {
+        Peer(Identity id, Status status, Ratchet ratchet) {
             who = id;
-            this.contact = contact;
+            this.status = status;
+            this.ratchet = ratchet;
         }
     }
 
@@ -98,7 +123,7 @@ final class Chat {
         String author = "";
         long time;
         String text = "";
-        File picture; // a complete picture, or null
+        File picture; // a complete picture, encrypted: read it with picture(). Or null
         String note = ""; // e.g. "картинка загружается, 40%"
         String delivery = "";
         String reactions = ""; // "👍 2  ❤ 1"
@@ -106,6 +131,8 @@ final class Chat {
     }
 
     final File root;
+    private final Vault vault;
+    private final Outbox outbox;
     final Map<String, Peer> peers = new LinkedHashMap<>();
     final Net net;
     PeerRelay relay;
@@ -122,6 +149,9 @@ final class Chat {
         return t;
     });
     Identity me;
+    private OwnKeys keys;
+    private byte[] invite; // the code in our links
+    private long keysRenewed; // wall clock
     boolean web;
     String type = "OTHER";
     private Object networkIdentity;
@@ -139,31 +169,41 @@ final class Chat {
 
     // Keep the application state machine and persistence intact under an injected transport.
     Chat(File dir, Function<Chat, Net> transport, boolean threaded) throws Exception {
-        this(dir, transport, threaded, null);
+        this(dir, transport, threaded, null, Vault.UNPROTECTED);
     }
 
-    Chat(File dir, Function<Chat, Net> transport, boolean threaded, Consumer<String> diagnostics) throws Exception {
+    Chat(File dir, Function<Chat, Net> transport, boolean threaded, Consumer<String> diagnostics,
+            Vault.KeyProtector protector) throws Exception {
         this.diagnostics = diagnostics;
         root = dir;
         Files.createDirectories(dir.toPath());
-        File history = new File(root, "events.txt");
+        vault = Vault.open(dir, protector);
+        outbox = new Outbox(root);
+        File history = new File(root, LOG_FILE);
         if (history.isFile()) {
-            trace.append(new String(Files.readAllBytes(history.toPath()), StandardCharsets.UTF_8));
+            try {
+                trace.append(new String(vault.read(history), StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                // The app stopped in the middle of writing it. The log starts again.
+            }
         }
         settings = loadSettings();
-        media = new MediaFiles(root);
+        media = new MediaFiles(root, vault);
         mailboxes = new Mailboxes(new MailboxHost(), settings);
         groups = new Groups(this);
         channels = new Channels(this, mailboxes, settings);
-        File own = new File(root, "profile");
+        File own = new File(root, PROFILE_FILE);
         if (own.exists()) {
             try (DataInputStream d = input(own)) {
-                String link = d.readUTF();
+                String card = d.readUTF();
                 PrivateKey sk = KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(Identity.decode(d.readUTF())));
-                me = Identity.parse(link, sk);
+                me = Identity.fromCard(card, sk);
                 web = d.readBoolean();
+                invite = Identity.decode(d.readUTF());
+                keys = OwnKeys.load(d.readUTF());
+                keysRenewed = d.readLong();
             }
-            File[] files = dir.listFiles((a, b) -> b.endsWith(".chat"));
+            File[] files = dir.listFiles((a, b) -> b.endsWith(CHAT_SUFFIX));
             if (files == null) {
                 throw new IOException();
             }
@@ -187,8 +227,14 @@ final class Chat {
 
     // ---- Files --------------------------------------------------------------------------
 
-    static DataInputStream input(File f) throws IOException {
-        return new DataInputStream(new BufferedInputStream(new FileInputStream(f)));
+    /** A file written by write(). */
+    DataInputStream input(File f) throws IOException {
+        DataInputStream d = new DataInputStream(new ByteArrayInputStream(vault.read(f)));
+        int version = d.readUnsignedShort();
+        if (version != FILE_VERSION) {
+            throw new IOException(f.getName() + " has format " + version);
+        }
+        return d;
     }
 
     interface Writer {
@@ -196,20 +242,42 @@ final class Chat {
     }
 
     void write(String file, Writer w) throws IOException {
-        File tmp = new File(root, file + ".tmp");
-        try (FileOutputStream s = new FileOutputStream(tmp); DataOutputStream d = new DataOutputStream(new BufferedOutputStream(s))) {
-            w.save(d);
-            d.flush();
-            s.getFD().sync();
+        if (unreadableFiles.contains(file)) {
+            throw new IOException("Not overwriting " + file + ": a later version may be able to read it");
         }
-        Files.move(tmp.toPath(), new File(root, file).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream d = new DataOutputStream(bytes);
+        d.writeShort(FILE_VERSION);
+        w.save(d);
+        vault.write(new File(root, file), bytes.toByteArray());
+    }
+
+    /** Saves the keys of a chat first: an item must not leave us, or be shown, with keys that a crash would bring back. */
+    private void saveRatchet(Peer p, Ratchet next) throws IOException {
+        write(p.who.id + SESSION_SUFFIX, d -> {
+            d.writeByte(p.invite == null ? 0 : p.invite.length);
+            if (p.invite != null) {
+                d.write(p.invite);
+            }
+            next.save(d);
+        });
+        p.ratchet = next;
+    }
+
+    private void loadRatchet(Peer p) throws IOException {
+        try (DataInputStream d = input(new File(root, p.who.id + SESSION_SUFFIX))) {
+            byte[] code = new byte[d.readUnsignedByte()];
+            d.readFully(code);
+            p.invite = code.length == 0 ? null : code;
+            p.ratchet.load(d);
+        }
     }
 
     void save(Peer p) throws IOException {
-        write(p.who.id + ".chat", d -> {
-            d.writeUTF(FILE_VERSION);
-            d.writeUTF(p.who.link());
-            d.writeBoolean(p.contact);
+        write(p.who.id + CHAT_SUFFIX, d -> {
+            d.writeUTF(p.who.card());
+            d.writeByte(p.status.ordinal());
+            d.writeBoolean(p.verified);
             d.writeInt(p.ack);
             d.writeInt(p.read);
             d.writeInt(p.messages.size());
@@ -226,32 +294,26 @@ final class Chat {
 
     private Peer loadPeer(File f) throws Exception {
         try (DataInputStream d = input(f)) {
-            String first = d.readUTF();
-            boolean v2 = first.equals(FILE_VERSION);
-            Peer p = new Peer(Identity.parse(v2 ? d.readUTF() : first, null), !v2 || d.readBoolean());
+            Identity who = Identity.fromCard(d.readUTF());
+            Peer p = new Peer(who, Status.values()[d.readUnsignedByte()], new Ratchet(me.id, who.id));
+            p.verified = d.readBoolean();
             p.ack = d.readInt();
             p.read = d.readInt();
             p.readScheduled = p.read;
-            if (!f.getName().equals(p.who.id + ".chat")) {
+            if (!f.getName().equals(p.who.id + CHAT_SUFFIX)) {
                 throw new IOException("Wrong conversation file");
             }
             int n = d.readInt();
-            if (n < 0 || n > f.length() / 15) {
+            if (n < 0 || n > d.available() / 15) {
                 throw new IOException("Invalid message count");
             }
             for (int i = 0; i < n; i++) {
                 boolean own = d.readBoolean();
                 int seq = d.readInt();
                 long time = d.readLong();
-                Content content;
-                if (v2) {
-                    byte[] bytes = new byte[d.readUnsignedShort()];
-                    d.readFully(bytes);
-                    content = Content.fromBytes(bytes);
-                } else {
-                    content = Content.text(d.readUTF());
-                }
-                Msg m = new Msg(own, seq, time, content);
+                byte[] bytes = new byte[d.readUnsignedShort()];
+                d.readFully(bytes);
+                Msg m = new Msg(own, seq, time, Content.fromBytes(bytes));
                 p.messages.add(m);
                 if (own) {
                     p.sent.add(m);
@@ -262,6 +324,8 @@ final class Chat {
             if (p.ack < 0 || p.ack > p.sent.size() || p.read < 0 || p.read > p.received || d.read() != -1) {
                 throw new IOException("Invalid conversation");
             }
+            loadRatchet(p);
+            outbox.drop(p.who.id, p.ack);
             return p;
         }
     }
@@ -284,7 +348,36 @@ final class Chat {
 
     /** The link to give to a new contact, with our mailbox nodes if we have them. */
     synchronized String link() {
-        return me == null ? "" : ContactLink.write(me, mailboxes.announcedNodes());
+        return me == null ? "" : ContactLink.write(me, invite, keys, mailboxes.announcedNodes());
+    }
+
+    /** Whoever has an old link and is not in our chats yet cannot write to us any more. */
+    synchronized void replaceLink() throws IOException {
+        byte[] old = invite;
+        invite = Identity.random(ContactLink.INVITE);
+        keys.renewAndForget();
+        keysRenewed = timestamp();
+        try {
+            saveProfile();
+        } catch (IOException e) {
+            invite = old;
+            throw e;
+        }
+        log("LINK_REPLACED");
+    }
+
+    byte[] invite() {
+        return invite;
+    }
+
+    /** Called often by the Net thread. New start keys, see OwnKeys. */
+    void renewKeys() throws IOException {
+        if (me != null && timestamp() - keysRenewed >= settings.startKeyMs) {
+            keys.renew();
+            keysRenewed = timestamp();
+            saveProfile();
+            log("START_KEY_RENEWED");
+        }
     }
 
     /** What to tell the user about the link from link(). */
@@ -302,17 +395,33 @@ final class Chat {
         if (me != null) {
             throw new IOException("Профиль уже создан");
         }
-        profile(Identity.make(name.trim()), internet);
+        Identity made = Identity.make(name.trim());
+        keys = OwnKeys.make();
+        keysRenewed = timestamp();
+        invite = Identity.random(ContactLink.INVITE);
+        me = made;
+        web = internet;
+        try {
+            saveProfile();
+        } catch (IOException e) {
+            me = null;
+            throw e;
+        }
+        profileChanged();
     }
 
-    void profile(Identity i, boolean enabled) throws IOException {
-        write("profile", d -> {
-            d.writeUTF(i.link());
-            d.writeUTF(Identity.b64(i.secret.getEncoded()));
-            d.writeBoolean(enabled);
+    private void saveProfile() throws IOException {
+        write(PROFILE_FILE, d -> {
+            d.writeUTF(me.card());
+            d.writeUTF(Identity.b64(me.secret.getEncoded()));
+            d.writeBoolean(web);
+            d.writeUTF(Identity.b64(invite));
+            d.writeUTF(keys.save());
+            d.writeLong(keysRenewed);
         });
-        me = i;
-        web = enabled;
+    }
+
+    private void profileChanged() {
         log("INTERNET=" + web);
         if (net != null) {
             net.reset();
@@ -324,11 +433,15 @@ final class Chat {
     }
 
     synchronized void internet(boolean enabled) {
+        if (me == null || web == enabled) {
+            return;
+        }
+        web = enabled;
         try {
-            if (me != null && web != enabled) {
-                profile(me, enabled);
-            }
+            saveProfile();
+            profileChanged();
         } catch (IOException e) {
+            web = !enabled;
             log("PROFILE_WRITE_ERROR");
         }
     }
@@ -352,31 +465,146 @@ final class Chat {
 
     /** A link the user pasted. */
     synchronized String add(String text) throws Exception {
-        ContactLink link = ContactLink.parse(text.trim());
-        String id = add(link.who, true);
-        mailboxes.learnFromLink(id, link.nodes);
-        return id;
+        ContactLink link = ContactLink.parse(text.trim(), me);
+        Peer p = peer(link.who, Status.CONTACT);
+        if (p.status == Status.BLOCKED) {
+            throw new IOException("Этот контакт заблокирован. Сначала разблокируйте его.");
+        }
+        acceptRequest(p.who.id);
+        if (!p.ratchet.ready) {
+            Ratchet next = p.ratchet.copy();
+            p.invite = link.invite;
+            boolean startOver = next.learn(link.sessionIdentity, link.startKey) == Ratchet.Learned.NEW_IDENTITY;
+            saveRatchet(p, next);
+            if (startOver) {
+                encryptAgain(p);
+            }
+        }
+        mailboxes.learnFromLink(p.who.id, link.nodes);
+        return p.who.id;
     }
 
-    /** Adds a peer; a hidden one (contact false) becomes a contact when the user adds it. */
-    synchronized String add(Identity i, boolean contact) throws Exception {
-        if (me.id.equals(i.id)) {
+    /** The peer with this identity; a new one gets this status. */
+    synchronized Peer peer(Identity who, Status status) throws Exception {
+        if (me.id.equals(who.id)) {
             throw new IOException("Это твоя ссылка");
         }
-        if (unreadableFiles.contains(i.id + ".chat")) {
+        if (unreadableFiles.contains(who.id + CHAT_SUFFIX)) {
             throw new IOException("Conversation needs recovery");
         }
-        Peer p = peers.get(i.id);
+        Peer p = peers.get(who.id);
         if (p == null) {
-            p = new Peer(i, contact);
+            p = new Peer(who, status, new Ratchet(me.id, who.id));
+            saveRatchet(p, p.ratchet);
             save(p);
-            peers.put(i.id, p);
-            log("ADD p" + index(i.id) + (contact ? "" : " hidden"));
-        } else if (contact && !p.contact) {
-            p.contact = true;
-            save(p);
+            peers.put(who.id, p);
+            log("ADD p" + index(who.id) + (status == Status.CONTACT ? "" : " " + status.name().toLowerCase(Locale.ROOT)));
         }
-        return i.id;
+        return p;
+    }
+
+    synchronized boolean isRequest(String id) {
+        Peer p = peers.get(id);
+        return p != null && p.status == Status.REQUEST;
+    }
+
+    synchronized boolean isContact(String id) {
+        Peer p = peers.get(id);
+        return p != null && p.status == Status.CONTACT;
+    }
+
+    private int requests() {
+        int n = 0;
+        for (Peer p : peers.values()) {
+            if (p.status == Status.REQUEST) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** The user lets a stranger or a group member in. Groups they invited us to appear now. */
+    synchronized void acceptRequest(String id) throws Exception {
+        Peer p = peers.get(id);
+        if (p.status == Status.CONTACT || p.status == Status.BLOCKED) {
+            return;
+        }
+        setStatus(p, Status.CONTACT);
+        log("ACCEPT p" + index(id));
+        for (Msg m : new ArrayList<>(p.messages)) {
+            if (!m.own && m.content.kind == Content.GROUP_STATE) {
+                groups.receive(id, m.content, m.time);
+            }
+        }
+    }
+
+    /**
+     * Nothing from this peer is taken, and nothing is sent to it, in shared
+     * groups too. It has our link, so the link is replaced: otherwise the same
+     * person could come back under another name.
+     */
+    synchronized void block(String id) throws Exception {
+        Peer p = peers.get(id);
+        setStatus(p, Status.BLOCKED);
+        mailboxes.forgetDeposits(id);
+        replaceLink();
+        log("BLOCK p" + index(id));
+    }
+
+    synchronized void unblock(String id) throws Exception {
+        setStatus(peers.get(id), Status.CONTACT);
+        log("UNBLOCK p" + index(id));
+    }
+
+    private void setStatus(Peer p, Status status) throws IOException {
+        Status old = p.status;
+        p.status = status;
+        try {
+            save(p);
+        } catch (IOException e) {
+            p.status = old;
+            throw e;
+        }
+        changed(p.who.id);
+    }
+
+    synchronized List<String> blocked() {
+        List<String> out = new ArrayList<>();
+        for (Peer p : peers.values()) {
+            if (p.status == Status.BLOCKED) {
+                out.add(p.who.id);
+            }
+        }
+        return out;
+    }
+
+    /** What to tell the user before they accept a stranger. */
+    synchronized String requestNotice(String id) {
+        String name = peers.get(id).who.display;
+        boolean haveSameName = false;
+        for (Peer p : peers.values()) {
+            haveSameName |= p.status == Status.CONTACT && p.who.display.trim().equalsIgnoreCase(name.trim());
+        }
+        return Texts.stranger(name, haveSameName);
+    }
+
+    /** See SafetyNumber. Null until the peer has proved that it owns its keys. */
+    synchronized String safetyNumber(String id) throws Exception {
+        Peer p = peers.get(id);
+        return p == null || !p.ratchet.confirmed ? null
+                : SafetyNumber.of(me, keys.identity(), p.who, p.ratchet.peerIdentity);
+    }
+
+    synchronized boolean isVerified(String id) {
+        Peer p = peers.get(id);
+        return p != null && p.verified;
+    }
+
+    synchronized void setVerified(String id, boolean verified) throws IOException {
+        Peer p = peers.get(id);
+        p.verified = verified;
+        save(p);
+        changed(id);
     }
 
     /** A contact link or a channel link, as the user pasted it. */
@@ -394,7 +622,7 @@ final class Chat {
     synchronized List<String> contacts() {
         List<String> out = new ArrayList<>();
         for (Peer p : peers.values()) {
-            if (p.contact) {
+            if (p.status == Status.CONTACT) {
                 out.add(p.who.id);
             }
         }
@@ -431,17 +659,25 @@ final class Chat {
         return new ArrayList<>(peers.keySet()).indexOf(id) + 1;
     }
 
-    /** Every peer the network talks to, hidden ones included. */
+    /** Every peer the network talks to, hidden ones included, blocked ones not. */
     synchronized String[] ids() {
-        return peers.keySet().toArray(new String[0]);
-    }
-
-    /** What the list of chats shows: contacts, groups, channels. */
-    synchronized String[] conversations() {
         List<String> out = new ArrayList<>();
         for (Peer p : peers.values()) {
-            if (p.contact) {
+            if (p.status != Status.BLOCKED) {
                 out.add(p.who.id);
+            }
+        }
+        return out.toArray(new String[0]);
+    }
+
+    /** What the list of chats shows: requests, contacts, groups, channels. */
+    synchronized String[] conversations() {
+        List<String> out = new ArrayList<>();
+        for (Status shown : new Status[]{Status.REQUEST, Status.CONTACT}) {
+            for (Peer p : peers.values()) {
+                if (p.status == shown) {
+                    out.add(p.who.id);
+                }
             }
         }
         for (Groups.Group g : groups.all.values()) {
@@ -461,15 +697,15 @@ final class Chat {
         return channels.has(id);
     }
 
-    /** False for a channel we only follow. */
+    /** False for a channel we only follow and for someone we have not accepted. */
     synchronized boolean canWrite(String id) {
-        return !channels.has(id) || channels.owns(id);
+        return channels.has(id) ? channels.owns(id) : !peers.containsKey(id) || isContact(id);
     }
 
     synchronized String title(String id) {
         Peer p = peers.get(id);
         if (p != null) {
-            return p.who.display + " · " + id.substring(0, 6);
+            return p.who.display + (p.verified ? " ✓" : "") + " · " + id.substring(0, 6);
         }
         Groups.Group g = groups.all.get(id);
         if (g != null) {
@@ -481,7 +717,7 @@ final class Chat {
     synchronized String status(String id) {
         Peer p = peers.get(id);
         if (p != null) {
-            return p.state;
+            return p.status == Status.REQUEST ? Texts.WANTS_TO_WRITE : p.state;
         }
         Groups.Group g = groups.all.get(id);
         if (g != null) {
@@ -581,6 +817,9 @@ final class Chat {
     synchronized void send(String id, Content content) throws Exception {
         Peer p = peers.get(id);
         if (p != null) {
+            if (p.status != Status.CONTACT) {
+                throw new IOException("Сначала примите контакт");
+            }
             enqueue(p, content);
         } else if (groups.all.containsKey(id)) {
             groups.post(id, content);
@@ -685,30 +924,30 @@ final class Chat {
     }
 
     private byte[] build(Peer p, int seq, boolean announce, String addresses) throws Exception {
+        byte[] item = seq > 0 ? sealedItem(p, seq) : null; // null too while we do not know the peer's keys
+        byte[] code = p.ratchet.ready ? null : p.invite;
+        boolean startKey = !p.ratchet.ready || p.ratchet.unread != null;
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         DataOutputStream d = new DataOutputStream(buf);
-        d.writeUTF(me.link());
+        d.writeUTF(me.card());
+        d.writeByte((code == null ? 0 : HAS_INVITE) | (startKey ? HAS_START_KEY : 0) | (p.ratchet.unread == null ? 0 : HAS_UNREAD));
+        if (code != null) {
+            d.write(code);
+        }
+        if (startKey) {
+            d.write(keys.identity());
+            d.write(keys.startKey());
+        }
+        if (p.ratchet.unread != null) {
+            d.write(p.ratchet.unread);
+        }
         d.writeInt(p.received);
-        Content content = null;
-        if (seq > 0) {
-            Msg m = p.sent.get(seq - 1);
-            d.writeInt(m.seq);
-            d.writeLong(m.time);
-            d.writeUTF(m.text);
-            if (m.content.kind != Content.TEXT) {
-                content = withData(m.content);
-            }
-        } else {
-            d.writeInt(0);
+        d.writeInt(item == null ? 0 : seq);
+        if (item != null) {
+            d.writeShort(item.length);
+            d.write(item);
         }
         d.writeUTF(addresses);
-        if (content != null) {
-            byte[] bytes = content.toBytes(true);
-            d.writeByte(CONTENT_BLOCK);
-            d.writeByte(CONTENT_BLOCK_VERSION);
-            d.writeShort(bytes.length);
-            d.write(bytes);
-        }
         if (announce) {
             mailboxes.append(d, p.who.id);
         }
@@ -720,6 +959,45 @@ final class Chat {
             return build(p, seq, false, addresses); // the item matters more than the hints
         }
         return sealed;
+    }
+
+    /** False while we wait for the peer's keys: then we can only say hello. */
+    boolean canSeal(String id) {
+        return peers.get(id).ratchet.canEncrypt();
+    }
+
+    /** Our item, encrypted for the peer; always the same bytes for the same item, see Outbox. */
+    private byte[] sealedItem(Peer p, int seq) throws Exception {
+        byte[] item = outbox.get(p.who.id, seq);
+        if (item != null || !p.ratchet.canEncrypt()) {
+            return item;
+        }
+        Ratchet next = p.ratchet.copy();
+        Map<Integer, byte[]> fresh = new LinkedHashMap<>();
+        for (int i = seq; i < seq + settings.sealAhead && i <= p.sent.size(); i++) {
+            if (outbox.get(p.who.id, i) == null) {
+                Msg m = p.sent.get(i - 1);
+                ByteArrayOutputStream plain = new ByteArrayOutputStream();
+                DataOutputStream d = new DataOutputStream(plain);
+                d.writeInt(i);
+                d.writeLong(m.time);
+                d.write(withData(m.content).toBytes(true));
+                fresh.put(i, next.encrypt(keys, plain.toByteArray()));
+            }
+        }
+        saveRatchet(p, next); // first: a crash after this costs unused keys, a crash before it would use a key twice
+        for (Map.Entry<Integer, byte[]> e : fresh.entrySet()) {
+            outbox.put(p.who.id, e.getKey(), e.getValue());
+        }
+        return fresh.get(seq);
+    }
+
+    /** The peer cannot read our items as they are encrypted now. The ratchet has already been told to start again. */
+    private void encryptAgain(Peer p) {
+        outbox.clear(p.who.id);
+        mailboxes.forgetDeposits(p.who.id);
+        p.restartedAt = timestamp();
+        log("SESSION_RESTART p" + index(p.who.id));
     }
 
     /** Our media part with its bytes read from disk. If the file is gone, zeros: the stream must go on. */
@@ -741,112 +1019,78 @@ final class Chat {
         return c;
     }
 
-    // MAIL_TAKE if the mailbox may forget the packet: taken now or before, or not for us. MAIL_KEEP if it comes too early.
-    synchronized int acceptFromMailbox(byte[] bytes) {
-        int seq;
-        try {
-            if (bytes.length < 140 || !Identity.dest(bytes).equals(me.id)) {
-                return MAIL_TAKE;
-            }
-            DataInputStream d = new DataInputStream(new ByteArrayInputStream(me.open(bytes)));
-            d.readUTF();
-            d.readInt();
-            seq = d.readInt();
-        } catch (Exception e) {
-            return MAIL_TAKE;
-        }
-        try {
-            String id = accept(bytes, "MAILBOX");
-            if (id == null) {
-                return MAIL_TAKE;
-            }
-            return seq <= peers.get(id).received ? MAIL_TAKE : MAIL_KEEP;
-        } catch (Exception e) {
-            return MAIL_KEEP;
+    /** What became of a packet. */
+    private static final class Outcome {
+        static final Outcome NOT_FOR_US = new Outcome(null, true);
+        final String from; // who sent it, or null if we ignored it
+        final boolean done; // false if its item should come again later
+
+        Outcome(String from, boolean done) {
+            this.from = from;
+            this.done = done;
         }
     }
 
+    // MAIL_TAKE if the mailbox may forget the packet: taken now or before, not for us, or unreadable. MAIL_KEEP if it comes too early.
+    synchronized int acceptFromMailbox(byte[] bytes) {
+        try {
+            return take(bytes, "MAILBOX").done ? MAIL_TAKE : MAIL_KEEP;
+        } catch (IOException e) {
+            return MAIL_KEEP; // we could not save it
+        } catch (Exception e) {
+            return MAIL_TAKE; // damaged or forged
+        }
+    }
+
+    /** Returns who sent the packet, or null if we ignored it. */
     synchronized String accept(byte[] bytes, String route) throws Exception {
-        if (bytes.length < 140 || bytes.length > MAX_PACKET || !Identity.dest(bytes).equals(me.id)) {
-            return null;
+        return take(bytes, route).from;
+    }
+
+    private Outcome take(byte[] bytes, String route) throws Exception {
+        if (bytes.length < Identity.MIN_PACKET || bytes.length > MAX_PACKET || !Identity.dest(bytes).equals(me.id)) {
+            return Outcome.NOT_FOR_US;
         }
         DataInputStream d = new DataInputStream(new ByteArrayInputStream(me.open(bytes)));
-        String link = d.readUTF();
-        if (link.isEmpty()) {
-            return relay == null || route.equals("RELAY") ? null : relay.control(d, Identity.source(bytes), Arrays.copyOfRange(bytes, 16, 107));
+        String card = d.readUTF();
+        if (card.isEmpty()) {
+            return new Outcome(relay == null || route.equals("RELAY") ? null
+                    : relay.control(d, Identity.source(bytes), Identity.senderKey(bytes)), true);
         }
-        Identity from = Identity.parse(link, null);
-        if (!Arrays.equals(from.pub, Arrays.copyOfRange(bytes, 16, 107))) {
-            return null;
+        Identity from = Identity.fromCard(card);
+        if (!Arrays.equals(from.pub, Identity.senderKey(bytes)) || route.equals("RELAY") && !peers.containsKey(from.id)) {
+            return Outcome.NOT_FOR_US;
         }
-        if (route.equals("RELAY") && !peers.containsKey(from.id)) {
-            return null;
-        }
+        int flags = d.readUnsignedByte();
+        byte[] code = readIf(d, flags, HAS_INVITE, ContactLink.INVITE);
+        byte[] sessionIdentity = readIf(d, flags, HAS_START_KEY, OwnKeys.KEY);
+        byte[] startKey = readIf(d, flags, HAS_START_KEY, OwnKeys.KEY);
+        byte[] unread = readIf(d, flags, HAS_UNREAD, Ratchet.DIGEST);
         int ack = d.readInt(), seq = d.readInt();
-        long t = 0;
-        String text = "";
-        if (seq > 0) {
-            t = d.readLong();
-            text = d.readUTF();
-            if (text.isEmpty() || text.length() > Content.MAX_TEXT) {
-                return null;
-            }
-        }
+        byte[] item = new byte[seq > 0 ? d.readUnsignedShort() : 0];
+        d.readFully(item);
         String addresses = d.readUTF();
-        if (addresses.length() > 512) {
-            return null;
+        if (addresses.length() > MAX_ADDRESSES) {
+            return Outcome.NOT_FOR_US;
         }
-        Content content = readContent(d);
-        if (seq > 0 && content == null) {
-            content = Content.text(text);
+
+        Peer p = peers.get(from.id);
+        if (p == null) {
+            // A stranger needs the code from our current link.
+            if (code == null || !MessageDigest.isEqual(code, invite) || requests() >= settings.requestsMax) {
+                return Outcome.NOT_FOR_US;
+            }
+            p = peer(from, Status.REQUEST);
         }
-        Peer known = peers.get(from.id);
-        // A stranger who writes to us becomes a contact. So does a group member who writes privately.
-        boolean writesPrivately = seq > 0 && known != null && seq == known.received + 1 && content.standsAlone();
-        String id = add(from, known == null || writesPrivately);
-        Peer p = peers.get(id);
-        int old = p.ack;
-        boolean incoming = seq == p.received + 1;
-        if (incoming) {
-            receive(p, content, t); // throws if it could not be kept; then we do not acknowledge it
-            if (content.kind == Content.MEDIA && !content.isMediaHeader()) {
-                content.data = null; // the bytes are in MediaFiles now
-            }
+        if (p.status == Status.BLOCKED) {
+            return Outcome.NOT_FOR_US;
         }
-        if (ack > old && ack <= p.sent.size()) {
-            p.ack = ack;
-        }
-        if (incoming) {
-            p.messages.add(new Msg(false, seq, t, content));
-            p.received++;
-        }
-        if (incoming || p.ack != old) {
-            try {
-                save(p);
-            } catch (IOException e) {
-                p.ack = old;
-                if (incoming) {
-                    p.messages.remove(p.messages.size() - 1);
-                    p.received--;
-                }
-                throw e;
-            }
-            changed(id);
-            for (int i = old; i < p.ack; i++) {
-                if (p.sent.get(i).content.kind == Content.GROUP_POST) {
-                    changed(p.sent.get(i).content.group); // it shows how many members have the post
-                }
-            }
-            if (incoming) {
-                log("RX p" + index(id) + " #" + seq + " " + route);
-            }
-            if (p.ack != old) {
-                log("ACK p" + index(id) + " #" + p.ack + " " + route);
-            }
-            if (net != null) {
-                net.talked(id);
-            }
-        }
+        String id = p.who.id;
+        learnKeys(p, sessionIdentity, startKey);
+        acknowledged(p, ack, route);
+        peerCannotRead(p, unread);
+        boolean done = seq <= p.received || seq == p.received + 1 && !receive(p, seq, item, route);
+
         if (d.available() > 0) {
             try {
                 mailboxes.learn(d, from, !route.equals("MAILBOX"));
@@ -864,33 +1108,187 @@ final class Chat {
         if (net != null) {
             net.seen(id, addresses, route, seq > 0);
         }
-        return id;
+        return new Outcome(id, done);
     }
 
-    /** The 'C' block, if the packet has one. Content we cannot read is kept as UNKNOWN, so the stream goes on. */
-    private static Content readContent(DataInputStream d) throws IOException {
-        d.mark(2);
-        if (d.read() != CONTENT_BLOCK) {
-            d.reset();
+    private static byte[] readIf(DataInputStream d, int flags, int flag, int length) throws IOException {
+        if ((flags & flag) == 0) {
             return null;
         }
-        int version = d.readUnsignedByte();
-        byte[] bytes = new byte[d.readUnsignedShort()];
+        byte[] bytes = new byte[length];
         d.readFully(bytes);
-        if (version != CONTENT_BLOCK_VERSION) {
-            return Content.unreadable(bytes);
+        return bytes;
+    }
+
+    private void learnKeys(Peer p, byte[] sessionIdentity, byte[] startKey) throws IOException {
+        if (sessionIdentity == null) {
+            return;
+        }
+        Ratchet next = p.ratchet.copy();
+        Ratchet.Learned learned = next.learn(sessionIdentity, startKey);
+        if (learned == Ratchet.Learned.REFUSED) {
+            if (!p.keysRefused) {
+                p.keysRefused = true; // once is enough for the log
+                log("KEYS_REFUSED p" + index(p.who.id));
+            }
+        } else if (learned != Ratchet.Learned.NOTHING) {
+            boolean startOver = learned == Ratchet.Learned.NEW_IDENTITY && p.ratchet.peerIdentity != null;
+            saveRatchet(p, next);
+            if (startOver) {
+                encryptAgain(p);
+            }
+        }
+    }
+
+    private void acknowledged(Peer p, int ack, String route) throws IOException {
+        int old = p.ack;
+        if (ack <= old || ack > p.sent.size()) {
+            return;
+        }
+        p.ack = ack;
+        try {
+            save(p);
+        } catch (IOException e) {
+            p.ack = old;
+            throw e;
+        }
+        if (!p.ratchet.ready) {
+            Ratchet next = p.ratchet.copy();
+            next.works();
+            saveRatchet(p, next);
+        }
+        outbox.drop(p.who.id, p.ack);
+        changed(p.who.id);
+        for (int i = old; i < p.ack; i++) {
+            if (p.sent.get(i).content.kind == Content.GROUP_POST) {
+                changed(p.sent.get(i).content.group); // it shows how many members have the post
+            }
+        }
+        log("ACK p" + index(p.who.id) + " #" + p.ack + " " + route);
+        if (net != null) {
+            net.talked(p.who.id);
+        }
+    }
+
+    /** The peer names an item it has no key for. If that is what we would send now, we start a new session. */
+    private void peerCannotRead(Peer p, byte[] unread) throws Exception {
+        byte[] item = unread == null ? null : outbox.get(p.who.id, p.ack + 1);
+        if (item == null || !Arrays.equals(Ratchet.digest(item), unread) || timestamp() - p.restartedAt < settings.sessionRestartGapMs) {
+            return;
+        }
+        Ratchet next = p.ratchet.copy();
+        next.restart();
+        saveRatchet(p, next);
+        encryptAgain(p);
+    }
+
+    /** The next item of a peer. True if it has to wait: a stranger sent too much before the user accepted it. */
+    private boolean receive(Peer p, int seq, byte[] item, String route) throws Exception {
+        String id = p.who.id;
+        Ratchet next = p.ratchet.copy();
+        DataInputStream plain;
+        try {
+            plain = new DataInputStream(new ByteArrayInputStream(next.decrypt(keys, item)));
+        } catch (Ratchet.Unreadable e) {
+            cannotRead(p, seq, item);
+            return false;
+        }
+        if (plain.readInt() != seq) {
+            return false; // the peer is broken: it put an item under another number
+        }
+        long time = plain.readLong();
+        byte[] bytes = new byte[plain.available()];
+        plain.readFully(bytes);
+        Content content;
+        try {
+            content = Content.fromBytes(bytes);
+        } catch (IOException e) {
+            content = Content.unreadable(bytes);
+        }
+        Msg m = new Msg(false, seq, time, content);
+
+        Status old = p.status;
+        if (old == Status.HIDDEN && (m.isPrivate() || isUnknownGroup(content))) {
+            p.status = Status.REQUEST; // a group member turns to us alone
+        }
+        if (p.status != Status.CONTACT && isUninvited(m) && uninvitedItems(p) >= settings.requestItems) {
+            p.status = old;
+            return true; // the ratchet stays as it was, so the same item can be read later
         }
         try {
-            return Content.fromBytes(bytes);
+            applyItem(p, content, time); // throws if it could not be kept; then we do not acknowledge it
+            if (content.kind == Content.MEDIA && !content.isMediaHeader()) {
+                content.data = null; // the bytes are in MediaFiles now
+            }
+            p.messages.add(m);
+            p.received++;
+            save(p);
         } catch (IOException e) {
-            return Content.unreadable(bytes);
+            p.status = old;
+            if (p.messages.remove(m)) {
+                p.received--;
+            }
+            throw e;
+        }
+        try {
+            saveRatchet(p, next);
+        } catch (IOException e) {
+            p.ratchet = next; // the item is saved; from older keys the next one can be read too
+            log("SESSION_WRITE_ERROR");
+        }
+        changed(id);
+        log("RX p" + index(id) + " #" + seq + " " + route);
+        if (net != null) {
+            net.talked(id);
+        }
+        return false;
+    }
+
+    /** Not a part of a group we are in with this peer. */
+    private boolean isUninvited(Msg m) {
+        Groups.Group g = m.isPrivate() ? null : groups.all.get(m.content.group);
+        return g == null || !g.known();
+    }
+
+    private int uninvitedItems(Peer p) {
+        int n = 0;
+        for (Msg m : p.messages) {
+            if (!m.own && isUninvited(m)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private boolean isUnknownGroup(Content c) {
+        return c.kind == Content.GROUP_STATE && !groups.all.containsKey(c.group);
+    }
+
+    private void cannotRead(Peer p, int seq, byte[] item) throws Exception {
+        byte[] digest = Ratchet.digest(item);
+        if (Arrays.equals(digest, p.ratchet.unread)) {
+            return;
+        }
+        Ratchet next = p.ratchet.copy();
+        next.unread = digest;
+        // An item in the middle of a session we do not have: our own items in it are likely unreadable as well.
+        boolean startOver = !Ratchet.startsSession(item);
+        if (startOver) {
+            next.restart();
+        }
+        saveRatchet(p, next);
+        log("UNREADABLE p" + index(p.who.id) + " #" + seq);
+        if (startOver) {
+            encryptAgain(p);
         }
     }
 
     /** What a new item from a peer changes besides the peer's own stream. */
-    private void receive(Peer p, Content c, long time) throws Exception {
+    private void applyItem(Peer p, Content c, long time) throws Exception {
         if (c.kind == Content.MEDIA && !c.isMediaHeader()) {
             media.write(p.who.id, c);
+        } else if (isUnknownGroup(c) && p.status != Status.CONTACT) {
+            log("GROUP_INVITE_WAITS"); // acceptRequest() comes back to it
         } else if (c.kind == Content.GROUP_STATE || c.kind == Content.GROUP_POST || c.kind == Content.GROUP_LEAVE) {
             groups.receive(p.who.id, c, time);
         }
@@ -951,6 +1349,10 @@ final class Chat {
             if (m.own) {
                 e.delivery = m.seq <= p.ack ? "доставлено" : "в очереди";
             }
+            if (p.status == Status.REQUEST && m.content.isMediaHeader()) {
+                e.picture = null; // a stranger decides what comes, but not what we see
+                e.note = Texts.HIDDEN_PICTURE;
+            }
             reactions.fill(e, me.id);
             out.add(e);
         }
@@ -991,7 +1393,7 @@ final class Chat {
         int members = 0, delivered = 0;
         for (String link : g.members) {
             Peer p = peers.get(Groups.idOf(link));
-            if (p == null) {
+            if (p == null || p.status == Status.BLOCKED) {
                 continue;
             }
             members++;
@@ -1025,6 +1427,11 @@ final class Chat {
             e.text = c.fallback();
         }
         return e;
+    }
+
+    /** The bytes of Entry.picture. */
+    byte[] picture(File file) throws IOException {
+        return media.read(file);
     }
 
     /** Latest reaction of each person to each item, folded into counts for the screen. */
@@ -1112,15 +1519,15 @@ final class Chat {
         if (trace.length() > 90000) {
             trace.delete(0, trace.indexOf("\n", 18000) + 1);
         }
-        try (FileOutputStream f = new FileOutputStream(new File(root, "events.txt"))) {
-            f.write(Identity.utf(trace.toString()));
+        try {
+            Files.write(new File(root, LOG_FILE).toPath(), vault.seal(LOG_FILE, Identity.utf(trace.toString())));
         } catch (IOException ignored) {
             // The log is best effort.
         }
     }
 
     synchronized String logs() {
-        return "Mesh Direct / 06 · UTC epoch ms · " + type + "\n" + trace;
+        return "Mesh Direct / 07 · UTC epoch ms · " + type + "\n" + trace;
     }
 
     // What the mailbox layer sees of this chat. Called under the Chat lock, from the Net thread.
@@ -1149,6 +1556,10 @@ final class Chat {
             return root;
         }
 
+        public DataInputStream read(File file) throws IOException {
+            return input(file);
+        }
+
         public void write(String file, Writer w) throws IOException {
             Chat.this.write(file, w);
         }
@@ -1162,21 +1573,22 @@ final class Chat {
         }
 
         public List<String> friends() {
-            return new ArrayList<>(peers.keySet());
+            return Arrays.asList(ids());
         }
 
         public List<Mailboxes.Unacknowledged> unacknowledged(String friend) {
             Peer p = peers.get(friend);
             List<Mailboxes.Unacknowledged> out = new ArrayList<>();
-            for (int i = p.ack; i < p.sent.size(); i++) {
+            for (int i = p.ratchet.canEncrypt() ? p.ack : p.sent.size(); i < p.sent.size(); i++) {
                 Msg m = p.sent.get(i);
                 out.add(new Mailboxes.Unacknowledged(m.seq, m.time));
             }
             return out;
         }
 
-        public int acknowledgement(String friend) {
-            return peers.get(friend).received;
+        public String acknowledgement(String friend) {
+            Peer p = peers.get(friend);
+            return p.received + (p.ratchet.unread == null ? "" : "!" + Identity.b64(p.ratchet.unread));
         }
 
         public byte[] seal(String friend, int number) throws Exception {

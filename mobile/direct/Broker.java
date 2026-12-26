@@ -50,7 +50,7 @@ final class Broker implements Closeable {
     private final Inbound inbound;
     private final Consumer<String> log;
     private final Thread reader;
-    private final BlockingQueue<byte[]> outgoing = new ArrayBlockingQueue<>(256); // whole MQTT packets
+    private final BlockingQueue<byte[]> outgoing = new ArrayBlockingQueue<>(1024); // whole MQTT packets; on connecting we send one per friend
     private final Set<String> topics; // guarded by this
     private boolean connected; // guarded by this; between CONNACK and the end of the session
     private int packetId; // guarded by this

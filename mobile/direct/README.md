@@ -1,8 +1,8 @@
-# Mesh Direct 0.6 — с чего начать
+# Mesh Direct 0.7 — с чего начать
 
-Чаты для Android 8+ и Windows x64: личные, группы до 100 человек, каналы до 10 000 читателей, картинки и реакции. Прототип для тестовых данных. Серверов у приложения нет: через интернет сообщения идут напрямую или через устройства других пользователей, а публичный брокер помогает только найти собеседника. История и ключи лежат на устройстве без дополнительного шифрования.
+Чаты для Android 9+ и Windows x64: личные, группы до 100 человек, каналы до 10 000 читателей, картинки и реакции. Прототип для тестовых данных. Серверов у приложения нет: через интернет сообщения идут напрямую или через устройства других пользователей, а публичный брокер помогает только найти собеседника. Сообщения шифруются ключами, которые всё время меняются, а файлы на устройстве — ключом, который хранит система. Внешнего аудита не было. С версиями 0.6 и старше не переписывается и их чаты не открывает.
 
-[Требования и полевой тест](REQUIREMENTS.md) · [Устройство и идеи](DESIGN.md) · [Как находят друг друга](RENDEZVOUS.md) · [Почтовые узлы](MAILBOXES.md) · [Картинки, реакции, группы](CONTENT.md) · [Каналы](CHANNELS.md) · [Открытые проблемы](ISSUES.md)
+[Требования и полевой тест](REQUIREMENTS.md) · [Устройство и идеи](DESIGN.md) · [Как защищена переписка](SECURITY.md) · [Приёмка и обновления](ACCEPTANCE.md) · [Как находят друг друга](RENDEZVOUS.md) · [Почтовые узлы](MAILBOXES.md) · [Картинки, реакции, группы](CONTENT.md) · [Каналы](CHANNELS.md) · [Открытые проблемы](ISSUES.md)
 
 ## Запуск из исходников без Android SDK
 
@@ -10,18 +10,20 @@
 
 ```bash
 python3 budget.py
+. mobile/direct/build-env.sh
+bash mobile/direct/libs.sh
 out=$(mktemp -d)
-javac -encoding UTF-8 --release 8 -d "$out" mobile/direct/{Identity,Chat,Net,UdpAddress,Broker,Rendezvous,ContactLink,PeerRelay,Contacts,OverlayPacket,MailStore,TcpLinks,Settings,Mailboxes,Content,MediaFiles,Groups,Channels,ChannelStore,Desktop,DesktopField}.java mobile/direct/tests/*.java
-java -ea -cp "$out" mesh.direct.Pair
-java -ea -cp "$out" mesh.direct.Wire
-java -cp "$out" mesh.direct.Desktop
+javac -encoding UTF-8 --release $java_release -cp "$(class_path jvm windows)" -d "$out" "${core[@]}" "${desktop_only[@]}" mobile/direct/tests/*.java
+java -ea -cp "$out:$(class_path jvm)" mesh.direct.Pair
+java -ea -cp "$out:$(class_path jvm)" mesh.direct.Wire
+java -cp "$out:$(class_path jvm windows)" mesh.direct.Desktop
 ```
 
 `Pair` проверяет изоляцию диалогов, восстановление с диска, дубликат и ACK без сети. `Wire` поднимает два клиента в одной JVM, переключает получателя OFFLINE → WIFI и проверяет очередь из пяти сообщений по UDP. Это не переключение физического интерфейса. `budget.py` ограничивает долю тестовых строк в mobile/ до 10%.
 
 ## Сборка APK и переносимого EXE
 
-`bash mobile/direct/build.sh` из корня на Linux. Скрипт рассчитан на подготовленное окружение, не скачивает зависимости. Сверяйте имена каталогов с [build.sh](build.sh). В `~/.cache/mesh-sdk/` нужны:
+`bash mobile/direct/build.sh` из корня на Linux. Сначала один раз `bash mobile/direct/libs.sh`: он скачает библиотеки из [libs.txt](libs.txt) и сверит хеши. Остальное окружение нужно подготовить самим. Сверяйте имена каталогов с [build.sh](build.sh). В `~/.cache/mesh-sdk/` нужны:
 
 - `jdk/bin/` (JDK 17), `android-35/android.jar` и `android-15/` (Android Build Tools: aapt2, d8, zipalign, apksigner с библиотеками);
 - `win.zip` — Windows x64 JRE 17 Azul Zulu, SHA-256 закреплён в скрипте; [метаданные пакета](https://api.azul.com/metadata/v1/zulu/packages/34d43d53-0815-42a8-ac90-042b9c8f1f9a);

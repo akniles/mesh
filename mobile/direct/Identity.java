@@ -1,65 +1,180 @@
 package mesh.direct;
-import java.security.*;
-import java.security.spec.*;
-import javax.crypto.*;
-import javax.crypto.spec.*;
-import java.util.*;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.io.*;
+import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.SecureRandom;
+import java.security.spec.ECGenParameterSpec;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.Arrays;
+import java.util.Base64;
+import javax.crypto.KeyAgreement;
+
+/**
+ * Who a user is: a P-256 key pair and a name. The id is a hash of the public
+ * key. For ourselves the private key is here too.
+ *
+ * This key signs what we say to mailbox nodes and closes the outer layer of
+ * every packet to a peer (seal and open): who wrote it, acknowledgements,
+ * addresses. It never changes, so it does not protect the items themselves:
+ * they are encrypted inside with keys that do change, see Ratchet.
+ */
 final class Identity {
- static final String PREFIX="mesh://contact/1/";
- static final SecureRandom rng=new SecureRandom();
- static byte[] random(int n){byte[] b=new byte[n];rng.nextBytes(b);return b;}
- static String b64(byte[] b){return Base64.getUrlEncoder().withoutPadding().encodeToString(b);}
- static byte[] decode(String s){return Base64.getUrlDecoder().decode(s);}
- static byte[] utf(String s){return s.getBytes(StandardCharsets.UTF_8);}
- static byte[] hash(byte[]... parts)throws Exception{
-  MessageDigest md=MessageDigest.getInstance("SHA-256");for(byte[] p:parts)md.update(p);return md.digest();
- }
- final byte[] pub,token;
- final String id,display;
- final PrivateKey secret;
- final PublicKey key;
- Identity(byte[] pk,byte[] t,String name,PrivateKey sk)throws Exception{
-  if(pk.length!=91||t.length!=16||name.isEmpty()||name.length()>32||name.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))throw new IOException("Проверь имя и ссылку");
-  key=KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(pk));
-  if(!Arrays.equals(pk,key.getEncoded()))throw new IOException();
-  pub=pk;token=t;display=name;secret=sk;id=b64(Arrays.copyOf(hash(pub),16));
- }
- static Identity make(String name)throws Exception{
-  KeyPairGenerator gen=KeyPairGenerator.getInstance("EC");gen.initialize(new ECGenParameterSpec("secp256r1"));KeyPair pair=gen.generateKeyPair();
-  return new Identity(pair.getPublic().getEncoded(),random(16),name,pair.getPrivate());
- }
- String link(){return PREFIX+b64(pub)+"."+b64(token)+"."+b64(utf(display));}
- static Identity parse(String link,PrivateKey sk)throws Exception{
-  try{
-   if(!link.startsWith(PREFIX)||link.length()>400)throw new IOException();
-   String[] fields=link.substring(PREFIX.length()).split("\\.",-1);if(fields.length!=3)throw new IOException();
-   Identity out=new Identity(decode(fields[0]),decode(fields[1]),new String(decode(fields[2]),StandardCharsets.UTF_8),sk);
-   if(!link.equals(out.link()))throw new IOException();return out;
-  }catch(Exception e){throw new IOException("Скопируй ссылку mesh://contact/ целиком");}
- }
- /** The ECDH secret we share with the owner of a public key. */
- byte[] agree(PublicKey other)throws Exception{
-  KeyAgreement agreement=KeyAgreement.getInstance("ECDH");agreement.init(secret);agreement.doPhase(other,true);
-  return agreement.generateSecret();
- }
- SecretKey derive(PublicKey other,byte[] from,byte[] to,byte[] cap)throws Exception{
-  return new SecretKeySpec(hash(utf("MeshDirect04"),agree(other),from,to,cap),"AES");
- }
- byte[] seal(Identity dest,byte[] plain)throws Exception{
-  byte[] nonce=random(12);Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
-  c.init(Cipher.ENCRYPT_MODE,derive(dest.key,pub,dest.pub,dest.token),new GCMParameterSpec(128,nonce));
-  ByteArrayOutputStream buf=new ByteArrayOutputStream();buf.write(decode(dest.id));buf.write(pub);buf.write(nonce);buf.write(c.doFinal(plain));return buf.toByteArray();
- }
- static String source(byte[] data)throws Exception{return b64(Arrays.copyOf(hash(Arrays.copyOfRange(data,16,107)),16));}
- String technicalLink(){return PREFIX+b64(pub)+"."+b64(token)+".LQ";}
- static String dest(byte[] data){return b64(Arrays.copyOf(data,16));}
- byte[] open(byte[] data)throws Exception{
-  byte[] from=Arrays.copyOfRange(data,16,107);
-  PublicKey k=KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(from));
-  Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
-  c.init(Cipher.DECRYPT_MODE,derive(k,from,pub,token),new GCMParameterSpec(128,Arrays.copyOfRange(data,107,119)));
-  return c.doFinal(data,119,data.length-119);
- }
+    static final int PUBLIC_KEY = 91; // bytes, X.509 encoding
+    static final int POINT = 64; // the part of it that differs between keys
+    static final int MAX_NAME = 32;
+    private static final String CARD_PREFIX = "mesh://person/1/";
+    static final int ID = 16; // bytes of the hash
+    static final int ENVELOPE = ID + PUBLIC_KEY; // the open part of a packet: recipient id and sender key
+    static final int MIN_PACKET = ENVELOPE + Aead.OVERHEAD;
+    private static final int MAX_CARD = 350; // characters
+    private static final String LAYER_LABEL = "mesh outer layer 7"; // a new number for each incompatible version
+    private static final SecureRandom random = new SecureRandom();
+
+    final byte[] pub;
+    final String id;
+    final String display;
+    final PrivateKey secret; // null for a peer
+    final PublicKey key;
+
+    Identity(byte[] pub, String name, PrivateKey secret) throws Exception {
+        if (pub.length != PUBLIC_KEY || !validName(name)) {
+            throw new IOException("Проверь имя и ссылку");
+        }
+        key = publicKey(pub);
+        if (!Arrays.equals(pub, key.getEncoded())) {
+            throw new IOException("Another encoding of the key would give another id");
+        }
+        this.pub = pub;
+        this.display = name;
+        this.secret = secret;
+        this.id = idOf(pub);
+    }
+
+    private static boolean validName(String name) {
+        return !name.isEmpty() && name.length() <= MAX_NAME && !name.matches("(?s).*[\\p{Cc}\\p{Cf}].*");
+    }
+
+    static Identity make(String name) throws Exception {
+        KeyPair pair = newKeyPair();
+        return new Identity(pair.getPublic().getEncoded(), name, pair.getPrivate());
+    }
+
+    static KeyPair newKeyPair() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        return generator.generateKeyPair();
+    }
+
+    static PublicKey publicKey(byte[] encoded) throws Exception {
+        return KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(encoded));
+    }
+
+    static String idOf(byte[] pub) throws Exception {
+        return b64(Arrays.copyOf(hash(pub), ID));
+    }
+
+    // ---- Card -----------------------------------------------------------------------------
+
+    /** The public part as text, for packets, files and group member lists. Not a link: it does not let anyone in. */
+    String card() {
+        return card(display);
+    }
+
+    /** The same without the name, for those who do not need it. */
+    String namelessCard() {
+        return card("-");
+    }
+
+    private String card(String name) {
+        return CARD_PREFIX + b64(pub) + "." + b64(utf(name));
+    }
+
+    static Identity fromCard(String card) throws Exception {
+        return fromCard(card, null);
+    }
+
+    static Identity fromCard(String card, PrivateKey secret) throws Exception {
+        int dot = card.lastIndexOf('.');
+        if (!card.startsWith(CARD_PREFIX) || card.length() > MAX_CARD || dot < CARD_PREFIX.length()) {
+            throw new IOException("Damaged card");
+        }
+        Identity who = new Identity(decode(card.substring(CARD_PREFIX.length(), dot)),
+                new String(decode(card.substring(dot + 1)), StandardCharsets.UTF_8), secret);
+        if (!card.equals(who.card())) {
+            throw new IOException("Damaged card");
+        }
+        return who;
+    }
+
+    // ---- The outer layer of a packet ----------------------------------------------------------
+
+    /** Layout: recipient id, sender key, the sealed rest (see Aead). Mailbox nodes read the first two. */
+    byte[] seal(Identity to, byte[] plain) throws Exception {
+        byte[] sealed = Aead.seal(layerKey(to.key, pub, to.pub), plain, Aead.NO_CONTEXT);
+        return ByteBuffer.allocate(ENVELOPE + sealed.length).put(decode(to.id)).put(pub).put(sealed).array();
+    }
+
+    byte[] open(byte[] packet) throws Exception {
+        byte[] from = senderKey(packet);
+        return Aead.open(layerKey(publicKey(from), from, pub), Arrays.copyOfRange(packet, ENVELOPE, packet.length), Aead.NO_CONTEXT);
+    }
+
+    private byte[] layerKey(PublicKey other, byte[] from, byte[] to) throws Exception {
+        return hash(utf(LAYER_LABEL), agree(other), from, to);
+    }
+
+    /** The ECDH secret we share with the owner of a public key. */
+    byte[] agree(PublicKey other) throws Exception {
+        KeyAgreement agreement = KeyAgreement.getInstance("ECDH");
+        agreement.init(secret);
+        agreement.doPhase(other, true);
+        return agreement.generateSecret();
+    }
+
+    static String dest(byte[] packet) {
+        return b64(Arrays.copyOf(packet, ID));
+    }
+
+    static String source(byte[] packet) throws Exception {
+        return idOf(senderKey(packet));
+    }
+
+    static byte[] senderKey(byte[] packet) {
+        return Arrays.copyOfRange(packet, ID, ENVELOPE);
+    }
+
+    // ---- Small things everyone needs --------------------------------------------------------------
+
+    static byte[] random(int n) {
+        byte[] bytes = new byte[n];
+        random.nextBytes(bytes);
+        return bytes;
+    }
+
+    static byte[] hash(byte[]... parts) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        for (byte[] part : parts) {
+            digest.update(part);
+        }
+        return digest.digest();
+    }
+
+    static String b64(byte[] bytes) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    static byte[] decode(String text) {
+        return Base64.getUrlDecoder().decode(text);
+    }
+
+    static byte[] utf(String text) {
+        return text.getBytes(StandardCharsets.UTF_8);
+    }
 }

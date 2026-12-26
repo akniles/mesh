@@ -1,12 +1,8 @@
 package mesh.direct;
 
 import java.nio.ByteBuffer;
-import java.security.KeyFactory;
 import java.security.KeyPair;
-import java.security.KeyPairGenerator;
 import java.security.PublicKey;
-import java.security.spec.ECGenParameterSpec;
-import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -16,10 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
-import javax.crypto.Cipher;
 import javax.crypto.KeyAgreement;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
 
 /**
  * The spare way in: public MQTT brokers, for two users who cannot find each
@@ -38,7 +31,8 @@ import javax.crypto.spec.SecretKeySpec;
  * What a broker sees: IP addresses, times, and random-looking topics and
  * payloads. Topics change every TOPIC_PERIOD_MS. A pair of friends has two
  * topics, one each way, that only they can compute. A stranger who has our
- * link writes to our invite topic, computed from the secret token in the link.
+ * link writes to our invite topic, computed from the invite code in the link.
+ * With a new link both the topic and the code change.
  *
  * Runs on the Net thread under Chat's lock. Broker threads only put messages
  * into a queue.
@@ -48,9 +42,9 @@ final class Rendezvous {
     static final long TOPIC_PERIOD_MS = 6 * 3600_000L;
     private static final long CLOCK_ERROR_MS = 15 * 60_000; // near a change of period we listen on both topics
     private static final int PAD = 1024; // payloads are padded to a multiple of this, so their size says little
-    private static final int NONCE = 12, TAG = 16;
-    private static final int POINT = 64; // a P-256 public key without its header, which is always the same
+    private static final int POINT = Identity.POINT; // a public key without its header, which is always the same
     private static final int ANSWER_PLEASE = 1, NO_ANSWER = 0;
+    private static final int HERE = 16; // bytes; a payload of this size on any topic only says that we are here
 
     private static final long LOOK_MS = 1_000;
     private static final long ANSWER_GAP_MS = 10_000; // one friend gets an answer no more often than this
@@ -61,11 +55,13 @@ final class Rendezvous {
     private static final class Topic {
         final Kind kind;
         final String friend; // null for INVITE
+        final byte[] code; // INVITE: the invite code of ours it belongs to
         final long period;
 
-        Topic(Kind kind, String friend, long period) {
+        Topic(Kind kind, String friend, byte[] code, long period) {
             this.kind = kind;
             this.friend = friend;
+            this.code = code;
             this.period = period;
         }
     }
@@ -188,7 +184,7 @@ final class Rendezvous {
         List<String> out = new ArrayList<>();
         for (Chat.Peer p : chat.peers.values()) {
             String id = p.who.id;
-            boolean waiting = p.ack < p.sent.size();
+            boolean waiting = p.ack < p.sent.size() && p.status != Chat.Status.BLOCKED;
             Net.Path path = chat.net.paths.get(id);
             if (waiting && (path == null || !path.directFresh(now))) {
                 Chat.Msg oldest = p.sent.get(p.ack);
@@ -212,9 +208,9 @@ final class Rendezvous {
         return attempts.computeIfAbsent(friend, id -> new Attempt());
     }
 
-    /** True if the friend certainly knows us; otherwise only our link to it is known. */
-    private boolean knowsUs(Chat.Peer p) {
-        return p.received > 0 || p.ack > 0 || attempt(p.who.id).heard;
+    /** True if the friend may not know us yet: we have only its link. Members of one group know each other. */
+    private boolean isStrangerTo(Chat.Peer p) {
+        return p.invite != null && !p.ratchet.confirmed && !attempt(p.who.id).heard;
     }
 
     // ---- Topics --------------------------------------------------------------------------
@@ -226,12 +222,15 @@ final class Rendezvous {
                 (wall - CLOCK_ERROR_MS) / TOPIC_PERIOD_MS, period, (wall + CLOCK_ERROR_MS) / TOPIC_PERIOD_MS));
         Map<String, Topic> wanted = new HashMap<>();
         for (long t : periods) {
-            wanted.put(inviteTopic(chat.me, t), new Topic(Kind.INVITE, null, t));
-            for (Chat.Peer p : chat.peers.values()) {
-                wanted.put(friendTopic(p.who, chat.me, t), new Topic(Kind.FRIEND, p.who.id, t));
+            wanted.put(inviteTopic(chat.me, chat.invite(), t), new Topic(Kind.INVITE, null, chat.invite(), t));
+            for (String friend : chat.ids()) {
+                wanted.put(friendTopic(chat.peers.get(friend).who, chat.me, t), new Topic(Kind.FRIEND, friend, null, t));
             }
             for (String friend : stuck) {
-                wanted.put(hereTopic(chat.peers.get(friend).who, t), new Topic(Kind.HERE, friend, t));
+                Chat.Peer p = chat.peers.get(friend);
+                if (isStrangerTo(p)) {
+                    wanted.put(hereTopic(p.who, p.invite, t), new Topic(Kind.HERE, friend, null, t));
+                }
             }
         }
         topics = wanted;
@@ -263,13 +262,13 @@ final class Rendezvous {
     }
 
     /** Where those who have only our link write to us. */
-    private static String inviteTopic(Identity to, long period) throws Exception {
-        return topicName(Identity.hash(Identity.utf("mesh invite topic 1"), to.token, to.pub, number(period)));
+    private static String inviteTopic(Identity to, byte[] code, long period) throws Exception {
+        return topicName(Identity.hash(Identity.utf("mesh invite topic 2"), code, to.pub, number(period)));
     }
 
-    /** Where we say that we are here; those who look for us listen. */
-    private static String hereTopic(Identity who, long period) throws Exception {
-        return topicName(Identity.hash(Identity.utf("mesh here topic 1"), who.token, who.pub, number(period)));
+    /** Where we say that we are here to those who have only our link. Friends hear it on their own topics. */
+    private static String hereTopic(Identity who, byte[] code, long period) throws Exception {
+        return topicName(Identity.hash(Identity.utf("mesh here topic 2"), code, who.pub, number(period)));
     }
 
     private String friendTopic(Identity from, Identity to, long period) throws Exception {
@@ -291,7 +290,11 @@ final class Rendezvous {
 
     /** Tells those who look for us that we are on this broker now. The payload means nothing. */
     private void announce(Broker b) throws Exception {
-        b.publish(hereTopic(chat.me, chat.timestamp() / TOPIC_PERIOD_MS), Identity.random(NONCE + PAD + TAG));
+        long period = chat.timestamp() / TOPIC_PERIOD_MS;
+        b.publish(hereTopic(chat.me, chat.invite(), period), Identity.random(HERE));
+        for (String friend : chat.ids()) {
+            b.publish(friendTopic(chat.me, chat.peers.get(friend).who, period), Identity.random(HERE));
+        }
     }
 
     private void sendHello(String friend, boolean answerPlease, long now) throws Exception {
@@ -300,9 +303,9 @@ final class Rendezvous {
         byte[] hello = chat.packet(friend, false); // never with a message
         byte[] padded = pad(answerPlease ? ANSWER_PLEASE : NO_ANSWER, hello);
         long period = chat.timestamp() / TOPIC_PERIOD_MS;
-        boolean known = knowsUs(p);
-        String topic = known ? friendTopic(chat.me, p.who, period) : inviteTopic(p.who, period);
-        byte[] sealed = known ? encrypt(friendKey(chat.me, p.who, period), padded) : sealInvite(p.who, period, padded);
+        boolean known = !isStrangerTo(p);
+        String topic = known ? friendTopic(chat.me, p.who, period) : inviteTopic(p.who, p.invite, period);
+        byte[] sealed = known ? encrypt(friendKey(chat.me, p.who, period), padded) : sealInvite(p.who, p.invite, period, padded);
         for (Broker b : brokers) {
             b.publish(topic, sealed);
         }
@@ -321,12 +324,12 @@ final class Rendezvous {
         if (topic == null) {
             return;
         }
-        if (topic.kind == Kind.HERE) {
+        if (m.payload.length == HERE && topic.kind != Kind.INVITE) {
             Attempt a = attempt(topic.friend);
             a.next = Math.min(a.next, a.sentAt + ANSWER_GAP_MS);
             return;
         }
-        byte[] padded = topic.kind == Kind.INVITE ? openInvite(topic.period, m.payload)
+        byte[] padded = topic.kind == Kind.INVITE ? openInvite(topic.code, topic.period, m.payload)
                 : decrypt(friendKey(chat.peers.get(topic.friend).who, chat.me, topic.period), m.payload);
         ByteBuffer b = ByteBuffer.wrap(padded);
         boolean answer = b.get() == ANSWER_PLEASE;
@@ -352,42 +355,34 @@ final class Rendezvous {
     }
 
     /** A new key pair for each invite: the owner of the link learns who we are only from the hello inside. */
-    private byte[] sealInvite(Identity to, long period, byte[] plain) throws Exception {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-        generator.initialize(new ECGenParameterSpec("secp256r1"));
-        KeyPair once = generator.generateKeyPair();
+    private byte[] sealInvite(Identity to, byte[] code, long period, byte[] plain) throws Exception {
+        KeyPair once = Identity.newKeyPair();
         byte[] encoded = once.getPublic().getEncoded();
         byte[] point = Arrays.copyOfRange(encoded, encoded.length - POINT, encoded.length);
         KeyAgreement agreement = KeyAgreement.getInstance("ECDH");
         agreement.init(once.getPrivate());
         agreement.doPhase(to.key, true);
-        byte[] sealed = encrypt(inviteKey(agreement.generateSecret(), point, to, period), plain);
+        byte[] sealed = encrypt(inviteKey(agreement.generateSecret(), point, to, code, period), plain);
         return ByteBuffer.allocate(POINT + sealed.length).put(point).put(sealed).array();
     }
 
-    private byte[] openInvite(long period, byte[] payload) throws Exception {
+    private byte[] openInvite(byte[] code, long period, byte[] payload) throws Exception {
         byte[] point = Arrays.copyOf(payload, POINT);
         byte[] encoded = Arrays.copyOf(chat.me.pub, chat.me.pub.length); // the header of our own key fits any P-256 key
         System.arraycopy(point, 0, encoded, encoded.length - POINT, POINT);
-        PublicKey once = KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(encoded));
-        return decrypt(inviteKey(chat.me.agree(once), point, chat.me, period), Arrays.copyOfRange(payload, POINT, payload.length));
+        PublicKey once = Identity.publicKey(encoded);
+        return decrypt(inviteKey(chat.me.agree(once), point, chat.me, code, period), Arrays.copyOfRange(payload, POINT, payload.length));
     }
 
-    private static byte[] inviteKey(byte[] secret, byte[] point, Identity to, long period) throws Exception {
-        return Identity.hash(Identity.utf("mesh invite key 1"), secret, point, to.pub, to.token, number(period));
+    private static byte[] inviteKey(byte[] secret, byte[] point, Identity to, byte[] code, long period) throws Exception {
+        return Identity.hash(Identity.utf("mesh invite key 2"), secret, point, to.pub, code, number(period));
     }
 
     private static byte[] encrypt(byte[] key, byte[] plain) throws Exception {
-        byte[] nonce = Identity.random(NONCE);
-        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-        c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(8 * TAG, nonce));
-        byte[] sealed = c.doFinal(plain);
-        return ByteBuffer.allocate(NONCE + sealed.length).put(nonce).put(sealed).array();
+        return Aead.seal(key, plain, Aead.NO_CONTEXT);
     }
 
     private static byte[] decrypt(byte[] key, byte[] sealed) throws Exception {
-        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-        c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(8 * TAG, sealed, 0, NONCE));
-        return c.doFinal(sealed, NONCE, sealed.length - NONCE);
+        return Aead.open(key, sealed, Aead.NO_CONTEXT);
     }
 }

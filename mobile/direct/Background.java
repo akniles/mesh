@@ -73,7 +73,7 @@ public final class Background extends Service {
             FieldLogs logs = fieldLogs(app);
             // elapsedRealtime counts deep sleep; System.nanoTime, the default, does not.
             chat = new Chat(app.getFilesDir(), c -> new Net(c, SystemClock::elapsedRealtime, null), true,
-                    logs == null ? null : logs::event);
+                    logs == null ? null : logs::event, new AndroidKeys());
             if (logs != null) {
                 chat.enableRelay();
             }

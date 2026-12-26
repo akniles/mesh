@@ -759,10 +759,10 @@ final class Channels {
                 out.writeUTF(c.id);
                 out.writeBoolean(c.owned());
                 if (c.owned()) {
-                    out.writeUTF(c.key.link());
+                    out.writeUTF(c.key.card());
                     out.writeUTF(Identity.b64(c.key.secret.getEncoded()));
                 }
-                out.writeUTF(c.pseudonym.link());
+                out.writeUTF(c.pseudonym.card());
                 out.writeUTF(Identity.b64(c.pseudonym.secret.getEncoded()));
                 out.writeUTF(c.title);
                 out.writeInt(c.nodesVersion);
@@ -800,7 +800,7 @@ final class Channels {
     void load() {
         File[] files = chat.root.listFiles((dir, name) -> name.startsWith(FILE_PREFIX) && !name.endsWith(".tmp"));
         for (File f : files == null ? new File[0] : files) {
-            try (DataInputStream in = Chat.input(f)) {
+            try (DataInputStream in = chat.input(f)) {
                 Channel c = new Channel(in.readUTF());
                 if (in.readBoolean()) {
                     c.key = identity(in.readUTF(), in.readUTF());
@@ -833,7 +833,7 @@ final class Channels {
         }
         File file = new File(chat.root, HOSTED_FILE);
         if (file.isFile()) {
-            try (DataInputStream in = Chat.input(file)) {
+            try (DataInputStream in = chat.input(file)) {
                 hosted.load(in);
             } catch (Exception e) {
                 chat.log("CHANNEL_LOAD_ERROR");
@@ -841,8 +841,8 @@ final class Channels {
         }
     }
 
-    private static Identity identity(String link, String secret) throws Exception {
+    private static Identity identity(String card, String secret) throws Exception {
         PrivateKey sk = KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(Identity.decode(secret)));
-        return Identity.parse(link, sk);
+        return Identity.fromCard(card, sk);
     }
 }

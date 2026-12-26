@@ -1,22 +1,33 @@
 package mesh.direct;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.Arrays;
 
 /**
  * Pictures on disk, one file per picture, named by its author and the
  * sender's random media id. Conversation files keep only the header and the
  * offsets; the bytes are here, written part by part as they arrive and read
  * part by part when we send them.
+ *
+ * Each part is encrypted by itself (see Vault), so a file is a row of blocks:
+ * every block but the last one holds Content.MEDIA_PART bytes of the picture.
  */
 final class MediaFiles {
-    private final File dir;
+    private static final int BLOCK = Content.MEDIA_PART + Aead.OVERHEAD;
 
-    MediaFiles(File root) {
-        this.dir = new File(root, "media");
+    static final String DIRECTORY = "media";
+
+    private final File dir;
+    private final Vault vault;
+
+    MediaFiles(File root, Vault vault) {
+        this.dir = new File(root, DIRECTORY);
+        this.vault = vault;
     }
 
     File file(String author, byte[] mediaId) {
@@ -25,16 +36,33 @@ final class MediaFiles {
 
     /** Bytes we have of a picture; equal to its total size once it is complete. */
     long have(String author, byte[] mediaId) {
-        return file(author, mediaId).length();
+        long length = file(author, mediaId).length();
+        return length / BLOCK * Content.MEDIA_PART + Math.max(0, length % BLOCK - Aead.OVERHEAD);
+    }
+
+    /** A whole picture, for the screen. */
+    byte[] read(File file) throws IOException {
+        byte[] sealed = Files.readAllBytes(file.toPath());
+        ByteArrayOutputStream picture = new ByteArrayOutputStream();
+        for (int at = 0; at < sealed.length; at += BLOCK) {
+            byte[] block = Arrays.copyOfRange(sealed, at, Math.min(sealed.length, at + BLOCK));
+            picture.write(vault.open(place(file, at / BLOCK), block));
+        }
+        return picture.toByteArray();
     }
 
     /** Our own picture, whole. */
     void save(String author, byte[] mediaId, byte[] bytes) throws IOException {
         Files.createDirectories(dir.toPath());
+        File file = file(author, mediaId);
+        ByteArrayOutputStream sealed = new ByteArrayOutputStream();
+        for (int at = 0; at < bytes.length; at += Content.MEDIA_PART) {
+            byte[] part = Arrays.copyOfRange(bytes, at, Math.min(bytes.length, at + Content.MEDIA_PART));
+            sealed.write(vault.seal(place(file, at / Content.MEDIA_PART), part));
+        }
         File tmp = new File(dir, "new.tmp");
-        Files.write(tmp.toPath(), bytes);
-        Files.move(tmp.toPath(), file(author, mediaId).toPath(), StandardCopyOption.REPLACE_EXISTING,
-                StandardCopyOption.ATOMIC_MOVE);
+        Files.write(tmp.toPath(), sealed.toByteArray());
+        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
     /**
@@ -47,25 +75,33 @@ final class MediaFiles {
             throw new IOException("Media part without data");
         }
         Files.createDirectories(dir.toPath());
-        try (RandomAccessFile f = new RandomAccessFile(file(author, part.mediaId), "rw")) {
-            if (part.offset > f.length()) {
+        File file = file(author, part.mediaId);
+        long number = part.offset / Content.MEDIA_PART;
+        try (RandomAccessFile f = new RandomAccessFile(file, "rw")) {
+            if (part.offset % Content.MEDIA_PART != 0 || number * BLOCK > f.length()) {
                 return;
             }
-            f.seek(part.offset);
-            f.write(part.data, 0, part.length);
+            f.seek(number * BLOCK);
+            f.write(vault.seal(place(file, number), Arrays.copyOf(part.data, part.length)));
             f.getFD().sync();
         }
     }
 
     /** Fills in the data of a part we are about to send. */
     Content withData(String author, Content part) throws IOException {
-        byte[] data = new byte[part.length];
-        try (RandomAccessFile f = new RandomAccessFile(file(author, part.mediaId), "r")) {
-            f.seek(part.offset);
-            f.readFully(data);
+        File file = file(author, part.mediaId);
+        long number = part.offset / Content.MEDIA_PART;
+        byte[] sealed = new byte[part.length + Aead.OVERHEAD];
+        try (RandomAccessFile f = new RandomAccessFile(file, "r")) {
+            f.seek(number * BLOCK);
+            f.readFully(sealed);
         }
         Content copy = Content.mediaData(part.mediaId, part.offset, part.length);
-        copy.data = data;
+        copy.data = vault.open(place(file, number), sealed);
         return copy;
+    }
+
+    private static String place(File file, long block) {
+        return DIRECTORY + "/" + file.getName() + "/" + block;
     }
 }

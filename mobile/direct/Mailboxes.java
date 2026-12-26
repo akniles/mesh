@@ -53,6 +53,8 @@ final class Mailboxes {
 
         File root();
 
+        DataInputStream read(File file) throws IOException;
+
         void write(String file, Chat.Writer writer) throws IOException;
 
         void log(String event);
@@ -65,8 +67,8 @@ final class Mailboxes {
         /** Items the friend has not acknowledged, oldest first. Numbers start at 1. */
         List<Unacknowledged> unacknowledged(String friend);
 
-        /** Changes whenever there is something new to acknowledge to the friend. */
-        int acknowledgement(String friend);
+        /** Changes whenever there is something new to acknowledge to the friend, or an item we cannot read. */
+        String acknowledgement(String friend);
 
         /** Item `number` sealed for the friend; item 0 carries only our acknowledgement and record. */
         byte[] seal(String friend, int number) throws Exception;
@@ -714,6 +716,12 @@ final class Mailboxes {
         }
     }
 
+    /** Our items for this friend are encrypted anew, or must not go out at all. */
+    void forgetDeposits(String friend) {
+        deposits.values().removeIf(d -> d.friend.equals(friend));
+        stateDeposited.remove(friend);
+    }
+
     private void addressesGoTo(String friend, long now) {
         addressesDeposited.put(friend, host.addresses());
         addressesDepositedAt.put(friend, now);
@@ -1290,7 +1298,7 @@ final class Mailboxes {
         if (!file.isFile()) {
             return;
         }
-        try (DataInputStream in = Chat.input(file)) {
+        try (DataInputStream in = host.read(file)) {
             contacts.load(in);
             announcedVersion = in.readInt();
             announced.addAll(readBoxes(in));

@@ -4,6 +4,7 @@ import java.awt.*;
 import java.awt.datatransfer.*;
 import java.awt.event.*;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.nio.channels.*;
@@ -33,7 +34,7 @@ public final class Desktop {
             + "его через публичные MQTT-серверы: они видят IP-адрес и время.\n"
             + "Сообщения через них не идут.";
     private static final String[] REACTIONS = {"👍", "❤", "😂", "😮", "😢", "🔥"};
-    private static final int PICTURE_WIDTH = 360;
+    private static final int PICTURE_WIDTH = 360, DIALOG_WIDTH = 320;
     private final Chat chat;
     private final DesktopField field;
     private final JFrame frame = new JFrame("Mesh — Чаты");
@@ -41,6 +42,7 @@ public final class Desktop {
     private final JLabel heading = label("Чаты", 19, INK);
     private final JLabel status = label("", 13, MUTED);
     private final JLabel hint = label("", 12, MUTED);
+    private final JButton blocked = button("Заблокированные", false, this::showBlocked);
     private final JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
     private final JPanel history = new JPanel();
     private final JScrollPane scroll = new JScrollPane(history);
@@ -52,6 +54,7 @@ public final class Desktop {
     private final Map<String,ImageIcon> pictures = new HashMap<>(); // scaled, by file path
     private String[] ids = {};
     private String current;
+    private String shownActions = "";
     private boolean updating, sending;
     private List<Chat.Entry> shownEntries;
     private final Timer timer = new Timer(1000, e -> refresh(null));
@@ -77,7 +80,8 @@ public final class Desktop {
                     return;
                 }
                 DesktopField field = DesktopField.included() ? new DesktopField(dir) : null;
-                Chat core = new Chat(dir, Net::new, true, field == null ? null : field::event);
+                Chat core = openChat(dir, field);
+                if (core == null) return;
                 if (field != null) { core.enableRelay(); field.monitor(core); }
                 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                     if (field != null) field.stopMonitoring();
@@ -92,6 +96,27 @@ public final class Desktop {
                 System.exit(1);
             }
         });
+    }
+
+    /** Null if the user does not want to start again after an old version. */
+    private static Chat openChat(File dir, DesktopField field) throws Exception {
+        deleteOldLibraries();
+        Vault.KeyProtector protector = WindowsKeys.available() ? new WindowsKeys() : Vault.UNPROTECTED;
+        while (true) {
+            try {
+                return new Chat(dir, Net::new, true, field == null ? null : field::event, protector);
+            } catch (Vault.OldProfile e) {
+                if (JOptionPane.showConfirmDialog(null, wrapped(Texts.OLD_PROFILE), "Mesh",
+                        JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return null;
+                Vault.deleteOldProfile(dir);
+            }
+        }
+    }
+
+    /** The encryption library unpacks itself into the temporary directory at each start, and Windows cannot delete it while we run. */
+    private static void deleteOldLibraries() {
+        File[] files = new File(System.getProperty("java.io.tmpdir")).listFiles((d, name) -> name.startsWith("vodozemac") && name.endsWith(".dll"));
+        for (File f : files == null ? new File[0] : files) f.delete();
     }
 
     private Desktop(Chat chat, DesktopField field) {
@@ -234,8 +259,8 @@ public final class Desktop {
             refresh(null);
         });
         JButton share = button("Поделиться логами", false, this::share);
-        side.add(field == null ? stack(internet, share)
-                : stack(internet, button("Диагностика теста", false, this::diagnostics), share), BorderLayout.SOUTH);
+        side.add(field == null ? stack(internet, share, blocked)
+                : stack(internet, button("Диагностика теста", false, this::diagnostics), share, blocked), BorderLayout.SOUTH);
 
         JPanel main = panel(18);
         main.setBackground(PALE);
@@ -297,6 +322,7 @@ public final class Desktop {
             if (id != null && !id.equals(contacts.getSelectedValue())) contacts.setSelectedValue(id, true);
             select(id);
             contacts.repaint();
+            blocked.setVisible(!chat.blocked().isEmpty());
         } finally { updating = false; }
     }
 
@@ -308,6 +334,10 @@ public final class Desktop {
             chat.viewing(id == null ? "" : id);
             input.setText(drafts.getOrDefault(id, ""));
             input.requestFocusInWindow();
+        }
+        String wanted = id + "/" + (id != null && chat.isRequest(id));
+        if (!wanted.equals(shownActions)) {
+            shownActions = wanted;
             showActions(id);
         }
         boolean writable = id != null && chat.canWrite(id);
@@ -424,7 +454,7 @@ public final class Desktop {
         if (pictures.containsKey(key)) return pictures.get(key);
         ImageIcon icon = null;
         try {
-            BufferedImage image = ImageIO.read(file);
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(chat.picture(file)));
             if (image != null) {
                 int w = Math.min(PICTURE_WIDTH, image.getWidth());
                 int h = Math.max(1, image.getHeight() * w / image.getWidth());
@@ -444,9 +474,72 @@ public final class Desktop {
             else actions.add(button("Отписаться", false, () -> unfollow(id)));
         } else if (id != null && chat.isGroup(id)) {
             actions.add(button("Покинуть группу", false, () -> leaveGroup(id)));
+        } else if (id != null && chat.isRequest(id)) {
+            actions.add(button("Принять", true, () -> acceptRequest(id)));
+            actions.add(button("Заблокировать", false, () -> block(id)));
+        } else if (id != null) {
+            actions.add(button("Сверить ключи", false, () -> compareKeys(id)));
+            actions.add(button("Заблокировать", false, () -> block(id)));
         }
         actions.revalidate();
         actions.repaint();
+    }
+
+    // ---- Strangers and keys -------------------------------------------------------------------
+
+    private void acceptRequest(String id) {
+        if (JOptionPane.showConfirmDialog(frame, wrapped(chat.requestNotice(id)), "Принять контакт?",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.OK_OPTION) return;
+        inBackground(() -> chat.acceptRequest(id), "Не удалось принять контакт.", null);
+    }
+
+    private void block(String id) {
+        if (JOptionPane.showConfirmDialog(frame, wrapped(Texts.block(chat.title(id))), "Заблокировать?",
+                JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
+        inBackground(() -> chat.block(id), "Не удалось заблокировать.", null);
+    }
+
+    private void showBlocked() {
+        List<String> people = chat.blocked();
+        String[] names = new String[people.size()];
+        for (int i = 0; i < names.length; i++) names[i] = chat.title(people.get(i));
+        JList<String> list = new JList<>(names);
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        int choice = JOptionPane.showOptionDialog(frame, new JScrollPane(list), "Заблокированные", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.PLAIN_MESSAGE, null, new String[]{"Разблокировать", "Закрыть"}, "Закрыть");
+        if (choice == 0 && list.getSelectedIndex() >= 0) {
+            String id = people.get(list.getSelectedIndex());
+            inBackground(() -> chat.unblock(id), "Не удалось разблокировать.", null);
+        }
+    }
+
+    private void compareKeys(String id) {
+        try {
+            String number = chat.safetyNumber(id);
+            if (number == null) {
+                error(Texts.NO_NUMBER_YET);
+                return;
+            }
+            JTextArea digits = new JTextArea(number);
+            digits.setEditable(false);
+            digits.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 22));
+            int choice = JOptionPane.showOptionDialog(frame, new Object[]{wrapped(Texts.COMPARE_KEYS), digits},
+                    "Сверка ключей" + (chat.isVerified(id) ? " · уже сверены" : ""), JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null,
+                    new String[]{"Совпадает", "Не совпадает", "Закрыть"}, "Закрыть");
+            if (choice == 0) chat.setVerified(id, true);
+            if (choice == 1) {
+                chat.setVerified(id, false);
+                JOptionPane.showMessageDialog(frame, wrapped(Texts.KEYS_DIFFER), "Ключи разные", JOptionPane.WARNING_MESSAGE);
+            }
+            refresh(null);
+        } catch (Exception ex) { error("Не удалось показать число."); }
+    }
+
+    private static JLabel wrapped(String text) {
+        JLabel l = new JLabel();
+        String safe = text.replace("&", "&amp;").replace("<", "&lt;");
+        l.setText("<html><p style='width:" + DIALOG_WIDTH + "px'>" + safe + "</p></html>");
+        return l;
     }
 
     private void copyChannelLink(String id) {
@@ -515,6 +608,7 @@ public final class Desktop {
         boolean writable = current != null && chat.canWrite(current);
         hint.setForeground(n > 500 ? new Color(0xB12A32) : MUTED);
         if (current == null) hint.setText("Буфер обмена читается только по нажатию кнопки.");
+        else if (chat.isRequest(current)) hint.setText("Чтобы ответить, примите контакт.");
         else if (!writable) hint.setText("Только автор пишет в канал. Правая кнопка мыши — реакция.");
         else hint.setText("Enter — отправить    Shift+Enter — новая строка    Правая кнопка — реакция    " + n + " / 500");
         send.setVisible(current == null || writable);
@@ -618,8 +712,12 @@ public final class Desktop {
     private void copy() {
         try {
             Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(chat.link()), null);
-            JOptionPane.showMessageDialog(frame, "<html><p style='width:320px'>Ссылка скопирована. " + chat.linkAdvice() + "</p></html>",
-                    "Моя ссылка", JOptionPane.INFORMATION_MESSAGE);
+            int choice = JOptionPane.showOptionDialog(frame, wrapped("Ссылка скопирована. " + chat.linkAdvice()), "Моя ссылка",
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, new String[]{"Понятно", "Заменить ссылку"}, "Понятно");
+            if (choice == 1 && JOptionPane.showConfirmDialog(frame, wrapped(Texts.REPLACE_LINK), "Заменить ссылку?", JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION) {
+                chat.replaceLink();
+                copy();
+            }
         } catch (Exception ex) { error("Не удалось скопировать ссылку."); }
     }
 

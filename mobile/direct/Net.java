@@ -451,6 +451,7 @@ final class Net extends Thread {
         for (String id : chat.ids()) {
             tick(id);
         }
+        chat.renewKeys();
         chat.mailboxes.tick();
         if (chat.web && rendezvous != null) {
             rendezvous.tick(now()); // after mailboxes: they say whether we need the brokers

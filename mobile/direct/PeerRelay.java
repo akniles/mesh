@@ -47,7 +47,7 @@ final class PeerRelay {
         File file=new File(chat.root,FILE);
         if(!file.isFile())return;
         if(file.length()>1024*1024)throw new IOException("Relay store too large");
-        try(DataInputStream d=Chat.input(file)){
+        try(DataInputStream d=chat.input(file)){
             int groups=count(d,MAX_HINTS);
             for(int i=0;i<groups;i++){
                 String contact=d.readUTF();int n=count(d,COPIES);
@@ -74,12 +74,12 @@ final class PeerRelay {
     private static void blob(DataOutputStream d,byte[] bytes)throws IOException{
         d.writeShort(bytes.length);d.write(bytes);
     }
-    private static Identity identity(String link)throws Exception{return Identity.parse(link,null);}
+    private static Identity identity(String link)throws Exception{return Identity.fromCard(link);}
     private static Grant readGrant(DataInputStream d)throws Exception{
         return new Grant(identity(d.readUTF()),d.readLong(),blob(d,96));
     }
     private static void writeGrant(DataOutputStream d,Grant g)throws IOException{
-        d.writeUTF(g.via.technicalLink());d.writeLong(g.expires);blob(d,g.signature);
+        d.writeUTF(g.via.namelessCard());d.writeLong(g.expires);blob(d,g.signature);
     }
     private void save()throws IOException{
         chat.write(FILE,d->{
@@ -90,7 +90,7 @@ final class PeerRelay {
             }
             d.writeShort(mail.size());
             for(Mail m:mail.values()){
-                d.writeUTF(m.from.technicalLink());d.writeUTF(m.to);d.writeInt(m.seq);d.writeLong(m.expires);blob(d,m.packet);
+                d.writeUTF(m.from.namelessCard());d.writeUTF(m.to);d.writeInt(m.seq);d.writeLong(m.expires);blob(d,m.packet);
             }
         });
     }
@@ -101,7 +101,7 @@ final class PeerRelay {
     private Grant issue(String recipient,Identity via,long now)throws Exception{
         String key=recipient+":"+via.id;
         Grant old=issued.get(key);
-        if(old!=null&&old.expires-now>MAIL_TTL&&Arrays.equals(via.token,old.via.token))return old;
+        if(old!=null&&old.expires-now>MAIL_TTL)return old;
         long expires=now+GRANT_TTL;
         Signature s=Signature.getInstance("SHA256withECDSA");
         s.initSign(chat.me.secret);s.update(claim(chat.me.id,recipient,via.id,expires));
@@ -134,7 +134,7 @@ final class PeerRelay {
         d.writeShort(selected.size());
         for(Grant g:selected){
             if(!packed)writeGrant(d,g);
-            else{d.write(g.via.pub);d.write(g.via.token);d.writeLong(g.expires);blob(d,g.signature);}
+            else{d.write(g.via.pub);d.writeLong(g.expires);blob(d,g.signature);}
         }
     }
 
@@ -149,13 +149,13 @@ final class PeerRelay {
             Grant g;
             if(version==1)g=readGrant(d);
             else{
-                byte[] key=new byte[91],token=new byte[16];d.readFully(key);d.readFully(token);
-                g=new Grant(new Identity(key,token,"-",null),d.readLong(),blob(d,96));
+                byte[] key=new byte[Identity.PUBLIC_KEY];d.readFully(key);
+                g=new Grant(new Identity(key,"-",null),d.readLong(),blob(d,96));
             }
             if(g.via.id.equals(chat.me.id)||g.via.id.equals(from.id)||!ids.add(g.via.id))continue;
             boolean remembered=false;
             for(Grant prev:old)if(prev.expires==g.expires&&prev.via.id.equals(g.via.id)
-                    &&Arrays.equals(prev.via.token,g.via.token)&&Arrays.equals(prev.signature,g.signature))remembered=true;
+                    &&Arrays.equals(prev.signature,g.signature))remembered=true;
             if(g.expires>now&&(remembered||valid(from,chat.me.id,g.via.id,g.expires,g.signature,now)))received.add(g);
         }
         if(d.read()!=-1)throw new IOException("Unexpected introduction data");
@@ -166,7 +166,7 @@ final class PeerRelay {
         if(old.size()==received.size()){
             boolean same=true;
             for(int i=0;i<old.size();i++)same&=old.get(i).expires==received.get(i).expires
-                    &&old.get(i).via.link().equals(received.get(i).via.link())
+                    &&old.get(i).via.id.equals(received.get(i).via.id)
                     &&Arrays.equals(old.get(i).signature,received.get(i).signature);
             if(same)return;
         }
@@ -187,12 +187,12 @@ final class PeerRelay {
         if(type==DEPOSIT||type==PACKED_DEPOSIT){
             Identity source;
             if(type==DEPOSIT)source=identity(d.readUTF());
-            else{byte[] token=new byte[16];d.readFully(token);source=new Identity(senderKey,token,"-",null);}
+            else source=new Identity(senderKey,"-",null);
             String target=d.readUTF();int seq=d.readInt();
             long expires=d.readLong();byte[] sign=blob(d,96),packet=blob(d,3500);
             Chat.Peer owner=chat.peers.get(target);
             if(d.read()!=-1||seq<=0||!outer.equals(source.id)||target.equals(source.id)||owner==null
-                    ||packet.length<140||!Identity.dest(packet).equals(target)||!Identity.source(packet).equals(source.id))return null;
+                    ||packet.length<Identity.MIN_PACKET||!Identity.dest(packet).equals(target)||!Identity.source(packet).equals(source.id))return null;
             String key=Mail.key(source.id,target,seq);
             Mail existing=mail.get(key);
             if(existing==null||existing.expires<=now){
@@ -209,7 +209,7 @@ final class PeerRelay {
             Chat.Peer via=chat.peers.get(outer);
             String source=d.readUTF();int seq=d.readInt();byte[] packet=blob(d,3500);
             if(d.read()!=-1||seq<=0||via==null||!chat.peers.containsKey(source)
-                    ||packet.length<140||!Identity.source(packet).equals(source))return null;
+                    ||packet.length<Identity.MIN_PACKET||!Identity.source(packet).equals(source))return null;
             String accepted=chat.accept(packet,"RELAY");
             if(source.equals(accepted)&&chat.peers.get(source).received>=seq){
                 send(via.who,RECEIVED,out->{out.writeUTF(source);out.writeInt(seq);});
@@ -265,7 +265,7 @@ final class PeerRelay {
         Set<String> pending=new HashSet<>();
         for(Map.Entry<String,List<Grant>> entry:hints.entrySet()){
             String to=entry.getKey();Chat.Peer p=chat.peers.get(to);
-            if(p==null||p.ack>=p.sent.size())continue;
+            if(p==null||p.ack>=p.sent.size()||p.status==Chat.Status.BLOCKED||!chat.canSeal(to))continue;
             int seq=p.ack+1;String key=to+":"+seq;pending.add(key);
             Net.Path route=chat.net.paths.get(to);
             long proof=route==null?0:route.directAt;
@@ -276,7 +276,7 @@ final class PeerRelay {
                 if(packet==null)packet=chat.packet(to,true,false);
                 byte[] encrypted=packet;
                 send(g.via,packed?PACKED_DEPOSIT:DEPOSIT,d->{
-                    if(packed)d.write(chat.me.token);else d.writeUTF(chat.me.technicalLink());
+                    if(!packed)d.writeUTF(chat.me.namelessCard());
                     d.writeUTF(to);d.writeInt(seq);
                     d.writeLong(g.expires);blob(d,g.signature);blob(d,encrypted);});
             }

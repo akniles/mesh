@@ -5,64 +5,81 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
- * The link a user gives to a new contact.
+ * The link a user gives to a new contact. It holds:
  *
- * Version 1 (Identity.link) says who the user is. Version 2 adds the user's
- * mailbox nodes, so the first message can be left there at once, without
- * asking any outside service where the user is. The list gets old: a node may
- * be gone in a few days. Then the brokers help, see Rendezvous.
- *
- * Only what the user copies or pastes has version 2. Inside packets, files and
- * groups we use version 1: there it is the user's name, and nodes change.
+ * - who the user is: the key and the name;
+ * - an invite code. A stranger is let in only with the current code, so
+ *   changing the code makes all links given out before useless;
+ * - the session identity and the start key, so the very first message is
+ *   already encrypted with keys that change (see Ratchet);
+ * - the user's mailbox nodes, so that message can be left there at once. The
+ *   list gets old: a node may be gone in a few days. Then the brokers help,
+ *   see Rendezvous.
  */
 final class ContactLink {
-    private static final String PREFIX = "mesh://contact/2/";
+    static final int INVITE = 16;
+    private static final String PREFIX = "mesh://contact/3/";
+    private static final String ANY_VERSION = "mesh://contact/";
     private static final int MAX_LENGTH = 1500;
 
     final Identity who;
+    final byte[] invite;
+    final byte[] sessionIdentity;
+    final byte[] startKey;
     final List<Mailboxes.Box> nodes;
 
-    private ContactLink(Identity who, List<Mailboxes.Box> nodes) {
+    private ContactLink(Identity who, byte[] invite, byte[] sessionIdentity, byte[] startKey, List<Mailboxes.Box> nodes) {
         this.who = who;
+        this.invite = invite;
+        this.sessionIdentity = sessionIdentity;
+        this.startKey = startKey;
         this.nodes = nodes;
     }
 
-    /** Version 1 if there are no nodes yet: older apps can read it too. */
-    static String write(Identity who, List<Mailboxes.Box> nodes) {
-        if (nodes.isEmpty()) {
-            return who.link();
-        }
+    static String write(Identity who, byte[] invite, OwnKeys keys, List<Mailboxes.Box> nodes) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try {
-            Mailboxes.writeBoxes(new DataOutputStream(bytes), nodes);
+            DataOutputStream out = new DataOutputStream(bytes);
+            out.write(who.pub, Identity.PUBLIC_KEY - Identity.POINT, Identity.POINT);
+            out.write(invite);
+            out.write(keys.identity());
+            out.write(keys.startKey());
+            Mailboxes.writeBoxes(out, nodes);
+            out.writeUTF(who.display);
         } catch (IOException e) {
             throw new AssertionError(e); // writes to memory
         }
-        return PREFIX + who.link().substring(Identity.PREFIX.length()) + "." + Identity.b64(bytes.toByteArray());
+        return PREFIX + Identity.b64(bytes.toByteArray());
     }
 
-    static ContactLink parse(String link) throws Exception {
-        if (!link.startsWith(PREFIX)) {
-            return new ContactLink(Identity.parse(link, null), new ArrayList<>());
+    /** `me` is any identity: only the constant header of its public key is used. */
+    static ContactLink parse(String link, Identity me) throws Exception {
+        if (link.startsWith(ANY_VERSION) && !link.startsWith(PREFIX)) {
+            throw new IOException("Эта ссылка от другой версии Mesh. Обновите приложение у обоих и попросите новую.");
         }
-        int lastField = link.lastIndexOf('.');
-        if (link.length() > MAX_LENGTH || lastField < PREFIX.length()) {
-            throw new IOException("Скопируй ссылку mesh://contact/ целиком");
-        }
-        Identity who = Identity.parse(Identity.PREFIX + link.substring(PREFIX.length(), lastField), null);
         try {
-            DataInputStream in = new DataInputStream(new ByteArrayInputStream(Identity.decode(link.substring(lastField + 1))));
+            if (!link.startsWith(PREFIX) || link.length() > MAX_LENGTH) {
+                throw new IOException();
+            }
+            DataInputStream in = new DataInputStream(new ByteArrayInputStream(Identity.decode(link.substring(PREFIX.length()))));
+            byte[] pub = Arrays.copyOf(me.pub, Identity.PUBLIC_KEY);
+            in.readFully(pub, Identity.PUBLIC_KEY - Identity.POINT, Identity.POINT);
+            byte[] invite = new byte[INVITE], sessionIdentity = new byte[OwnKeys.KEY], startKey = new byte[OwnKeys.KEY];
+            in.readFully(invite);
+            in.readFully(sessionIdentity);
+            in.readFully(startKey);
             List<Mailboxes.Box> nodes = Mailboxes.readBoxes(in);
-            if (in.read() != -1) {
+            Identity who = new Identity(pub, in.readUTF(), null);
+            if (in.read() != -1 || !OwnKeys.isSafe(sessionIdentity) || !OwnKeys.isSafe(startKey)) {
                 throw new IOException();
             }
             nodes.removeIf(node -> !UdpAddress.isPublic(node.address.getAddress())); // a link must not aim us at our own network
-            return new ContactLink(who, nodes);
-        } catch (IOException | IllegalArgumentException e) {
+            return new ContactLink(who, invite, sessionIdentity, startKey, nodes);
+        } catch (Exception e) {
             throw new IOException("Скопируй ссылку mesh://contact/ целиком");
         }
     }

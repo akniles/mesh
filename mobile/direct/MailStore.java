@@ -29,7 +29,6 @@ import java.util.Set;
  * the depositor with the most bytes there loses its oldest one.
  */
 final class MailStore {
-    static final int ENVELOPE = 107; // recipient id and sender key, see Identity.seal
     private final Settings settings;
 
     MailStore(Settings settings) {
@@ -76,7 +75,7 @@ final class MailStore {
 
     /** Keeps a deposit. Returns false if it was refused; a repeated deposit counts as kept. */
     boolean keep(String recipient, String depositor, int number, byte[] packet, long now) throws Exception {
-        if (number < 0 || packet.length <= ENVELOPE || packet.length > Math.min(settings.storeItemBytes, Math.min(settings.storeDepositorBytes, settings.storeRecipientBytes)) || !Identity.dest(packet).equals(recipient)) {
+        if (number < 0 || packet.length < Identity.MIN_PACKET || packet.length > Math.min(settings.storeItemBytes, Math.min(settings.storeDepositorBytes, settings.storeRecipientBytes)) || !Identity.dest(packet).equals(recipient)) {
             return false;
         }
         String source = Identity.source(packet);
@@ -227,7 +226,7 @@ final class MailStore {
         for (int i = 0; i < recipients; i++) {
             String recipient = in.readUTF();
             int n = in.readInt();
-            if (n < 0 || n > settings.storeRecipientBytes / (ENVELOPE + 1)) {
+            if (n < 0 || n > settings.storeRecipientBytes / Identity.MIN_PACKET) {
                 throw new IOException("Too many items");
             }
             List<Item> items = new ArrayList<>();

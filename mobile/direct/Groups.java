@@ -17,7 +17,7 @@ import java.util.Map;
  *
  * The creator decides who is in the group. The group id is a hash of the
  * creator's id and a random salt, so a member list is accepted only from
- * the creator. The list goes out in parts (a contact link is up to 400
+ * the creator. The list goes out in parts (a card is up to 350
  * bytes and a packet only 4096) with a version number; a member who leaves
  * tells the creator, who sends a new list. Members who are not our contacts
  * become hidden peers: we talk to them only for the group.
@@ -46,7 +46,7 @@ final class Groups {
         String creator = ""; // unknown until its member list arrives
         int version;
         String title = "Группа";
-        List<String> members = new ArrayList<>(); // contact links, creator and us included
+        List<String> members = new ArrayList<>(); // cards (see Identity), creator and us included
         final List<Post> posts = new ArrayList<>();
         int read; // posts we have seen
         int nextNumber = 1; // our next post here
@@ -94,9 +94,9 @@ final class Groups {
         g.salt = salt;
         g.creator = chat.me.id;
         g.title = title.trim();
-        g.members.add(chat.me.link());
+        g.members.add(chat.me.card());
         for (String id : peerIds) {
-            g.members.add(chat.peers.get(id).who.link());
+            g.members.add(chat.peers.get(id).who.card());
         }
         all.put(g.id, g);
         publish(g, g.members);
@@ -117,8 +117,8 @@ final class Groups {
             }
         }
         g.members = new ArrayList<>(links);
-        if (!g.members.contains(chat.me.link())) {
-            g.members.add(0, chat.me.link());
+        if (!g.members.contains(chat.me.card())) {
+            g.members.add(0, chat.me.card());
         }
         publish(g, everyone);
     }
@@ -135,7 +135,7 @@ final class Groups {
         Content wrapped = Content.groupPost(g.id, number, inner);
         for (String link : g.members) {
             Chat.Peer p = peer(link);
-            if (p != null) {
+            if (p != null && p.status != Chat.Status.BLOCKED) {
                 chat.enqueue(p, wrapped);
             }
         }
@@ -222,7 +222,7 @@ final class Groups {
             g.version = pendingVersion;
             g.title = pendingTitle.isEmpty() ? "Группа" : pendingTitle;
             g.members = new ArrayList<>(Arrays.asList(pending));
-            g.left = !g.members.contains(chat.me.link());
+            g.left = !g.members.contains(chat.me.card());
             g.pendingVersion = 0;
             g.pending = new String[0];
             if (first) {
@@ -333,7 +333,7 @@ final class Groups {
         }
         for (String link : recipients) {
             Chat.Peer p = peer(link);
-            if (p != null) {
+            if (p != null && p.status != Chat.Status.BLOCKED) {
                 for (Content part : parts) {
                     chat.enqueue(p, part);
                 }
@@ -342,16 +342,13 @@ final class Groups {
         chat.changed(g.id);
     }
 
-    /** The peer for a member link, added as hidden if new; null for ourselves. */
+    /** The peer for a member, added as hidden if new; null for ourselves. */
     private Chat.Peer peer(String link) throws Exception {
         String id = idOf(link);
         if (id.equals(chat.me.id)) {
             return null;
         }
-        if (!chat.peers.containsKey(id)) {
-            chat.add(Identity.parse(link, null), false);
-        }
-        return chat.peers.get(id);
+        return chat.peer(Identity.fromCard(link), Chat.Status.HIDDEN);
     }
 
     boolean isMember(Group g, String id) {
@@ -365,7 +362,7 @@ final class Groups {
 
     static String idOf(String link) {
         try {
-            return Identity.parse(link, null).id;
+            return Identity.fromCard(link).id;
         } catch (Exception e) {
             return "";
         }
@@ -419,7 +416,7 @@ final class Groups {
             return;
         }
         for (File f : files) {
-            try (DataInputStream in = Chat.input(f)) {
+            try (DataInputStream in = chat.input(f)) {
                 Group g = new Group(in.readUTF());
                 in.readFully(g.salt);
                 g.creator = in.readUTF();

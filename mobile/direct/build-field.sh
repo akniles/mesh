@@ -9,13 +9,16 @@ sdk=$ANDROID_BUILD_TOOLS
 w=$(mktemp -d)
 trap 'rm -rf "$w"' EXIT
 mkdir -p "$w"/{dex,classes} dist
-s=mobile/direct
+. mobile/direct/build-env.sh
+s=$direct
+check_libs
+unpack_android_libs "$w"
 # Separate app ID and storage so testing never replaces the regular installation.
 sed -e 's/chat\.mesh\.direct/chat.mesh.direct.field/g' -e 's/Личные чаты/Mesh Field Test/' \
-  -e 's/versionName="0.6"/versionName="0.6-field"/' "$s/AndroidManifest.xml" > "$w/AndroidManifest.xml"
+  -e 's/versionName="\([^"]*\)"/versionName="\1-field"/' "$s/AndroidManifest.xml" > "$w/AndroidManifest.xml"
 if command -v javac >/dev/null; then compiler=(javac); else compiler=(java -m jdk.compiler/com.sun.tools.javac.Main); fi
-"${compiler[@]}" -encoding UTF-8 -source 8 -target 8 -Xlint:-options -cp "$ANDROID_JAR" -d "$w/classes" \
-  "$s"/{Chat,Identity,Net,UdpAddress,Broker,Rendezvous,ContactLink,PeerRelay,Contacts,OverlayPacket,MailStore,TcpLinks,Settings,Mailboxes,Content,MediaFiles,Groups,Channels,ChannelStore,Phone,Background,Logs,FieldLogs}.java
+"${compiler[@]}" -encoding UTF-8 -source $java_release -target $java_release -Xlint:-options -cp "$ANDROID_JAR:$w/android-libs/*" -d "$w/classes" \
+  "${core[@]}" "${android_only[@]}"
 python3 - "$w" <<'PY'
 from pathlib import Path
 import sys, zipfile
@@ -47,7 +50,7 @@ XML
 fi
 "$sdk/aapt2" compile --dir "$w/res" -o "$w/res.zip"
 "$sdk/aapt2" link -I "$ANDROID_JAR" --manifest "$w/AndroidManifest.xml" -o "$w/base.apk" "$w/res.zip"
-"$sdk/d8" -JXmx512M --lib "$ANDROID_JAR" --min-api 26 --output "$w/dex" "$w/classes.jar"
+"$sdk/d8" -JXmx512M --lib "$ANDROID_JAR" --min-api "$min_android_api" --output "$w/dex" "$w/classes.jar" "$w"/android-libs/*.jar
 python3 - "$w" <<'PY'
 from pathlib import Path
 import sys, zipfile
@@ -55,6 +58,8 @@ w = Path(sys.argv[1])
 with zipfile.ZipFile(w / "base.apk", "a") as out:
     for part in (w / "dex").glob("*.dex"):
         out.write(part, part.name)
+    for part in (w / "apk").rglob("*.so"):
+        out.write(part, part.relative_to(w / "apk"), compress_type=zipfile.ZIP_DEFLATED)
 PY
 "$sdk/zipalign" -f 4 "$w/base.apk" "$w/aligned.apk"
 "$sdk/apksigner" sign --ks "$MESH_FIELD_KEYSTORE" --ks-pass "file:$MESH_FIELD_PASS_FILE" \
