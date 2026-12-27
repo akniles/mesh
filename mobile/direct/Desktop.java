@@ -82,7 +82,7 @@ public final class Desktop {
                 DesktopField field = DesktopField.included() ? new DesktopField(dir) : null;
                 Chat core = openChat(dir, field);
                 if (core == null) return;
-                if (field != null) { core.enableRelay(); field.monitor(core); }
+                if (field != null) { core.enableRelay(); field.describeDevice(); field.monitor(core); }
                 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                     if (field != null) field.stopMonitoring();
                     try { core.close(); } finally {
@@ -183,7 +183,7 @@ public final class Desktop {
         JCheckBox online = new JCheckBox("Разрешить связь через интернет", false);
         Object[] form = {label("Как вас зовут?", 19, INK), "Это имя увидят ваши собеседники.", name, online, NOTICE};
         if (field != null) form = new Object[]{form[0], form[1], name, online, NOTICE,
-                "Тестовая версия хранит и пересылает зашифрованные письма для контактов."};
+                wrapped(Texts.FIELD_TEST)};
         while (JOptionPane.showOptionDialog(frame, form, "Добро пожаловать в Mesh", JOptionPane.OK_CANCEL_OPTION,
                 JOptionPane.PLAIN_MESSAGE, null, new String[]{"Продолжить", "Отмена"}, "Продолжить") == 0) {
             String value = name.getText().trim();
@@ -195,8 +195,8 @@ public final class Desktop {
     }
 
     private void diagnostics() {
-        JPasswordField pin = new JPasswordField(30);
-        Object[] form = {field.status(), "Только события сети и доставки. Текст сообщений не отправляется.",
+        JPasswordField pin = new JPasswordField(DesktopField.builtInCode(), 30);
+        Object[] form = {field.status(), wrapped(Texts.FIELD_TEST),
                 "Код теста:", pin};
         int choice = JOptionPane.showOptionDialog(frame, form, "Диагностика теста",
                 JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null,

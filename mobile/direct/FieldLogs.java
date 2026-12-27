@@ -18,7 +18,17 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.HttpsURLConnection;
 
+/**
+ * The field test build sends its log to the organizer's server (field-test/).
+ * The address and the code are built in, so it works from the first start; the
+ * user can turn it off. Events wait in a database while there is no network.
+ */
 final class FieldLogs {
+    private static final int BATCH = 100; // the server takes no more at once
+    private static final int KEEP = 50_000; // events that wait; older ones are lost, and the report says so
+    private static final int TIMEOUT_MS = 4_000;
+    private static final int FIRST_UPLOAD_S = 2, UPLOAD_EVERY_S = 5;
+
     private static FieldLogs instance;
     static synchronized FieldLogs get(Context context) {
         if (instance == null) instance = new FieldLogs(context.getApplicationContext());
@@ -35,8 +45,8 @@ final class FieldLogs {
 
     private FieldLogs(Context context) {
         settings = context.getSharedPreferences("field-diagnostics", Context.MODE_PRIVATE);
-        endpoint = settings.getString("endpoint", "");
-        code = settings.getString("code", "");
+        endpoint = settings.getString("endpoint", builtIn(context, "mesh_field_endpoint"));
+        code = settings.getString("code", builtIn(context, "mesh_field_code"));
         device = settings.getString("device", UUID.randomUUID().toString());
         settings.edit().putString("device", device).apply();
         db = new SQLiteOpenHelper(context, "field-diagnostics.db", null, 1) {
@@ -48,7 +58,13 @@ final class FieldLogs {
                 throw new IllegalStateException("Unknown diagnostics database version");
             }
         };
-        io.scheduleWithFixedDelay(this::flush, 2, 5, TimeUnit.SECONDS);
+        io.scheduleWithFixedDelay(this::flushAll, FIRST_UPLOAD_S, UPLOAD_EVERY_S, TimeUnit.SECONDS);
+    }
+
+    /** A value that build-field.sh put into the package, or "". */
+    static String builtIn(Context context, String name) {
+        int id = context.getResources().getIdentifier(name, "string", context.getPackageName());
+        return id == 0 ? "" : context.getString(id);
     }
 
     static boolean validEndpoint(String url) {
@@ -93,29 +109,34 @@ final class FieldLogs {
         row.put("wall", wall); row.put("mono", mono); row.put("session", session); row.put("event", event);
         SQLiteDatabase d = db.getWritableDatabase();
         d.insertOrThrow("events", null, row);
-        d.execSQL("DELETE FROM events WHERE id <= (SELECT MAX(id)-5000 FROM events)");
+        d.execSQL("DELETE FROM events WHERE id <= (SELECT MAX(id)-" + KEEP + " FROM events)");
     }
 
-    private void flush() {
-        if (endpoint.isEmpty()) return;
+    private void flushAll() {
+        while (flush()) { /* more is waiting */ }
+    }
+
+    /** Sends one batch. True if it was full and arrived. */
+    private boolean flush() {
+        if (endpoint.isEmpty()) return false;
         HttpsURLConnection http = null;
         try {
             SQLiteDatabase d = db.getWritableDatabase();
             JSONArray events = new JSONArray();
             long last = 0;
-            try (Cursor c = d.rawQuery("SELECT id,wall,mono,session,event FROM events ORDER BY id LIMIT 100", null)) {
+            try (Cursor c = d.rawQuery("SELECT id,wall,mono,session,event FROM events ORDER BY id LIMIT " + BATCH, null)) {
                 while (c.moveToNext()) {
                     last = c.getLong(0);
                     events.put(new JSONObject().put("id", last).put("wall", c.getLong(1)).put("mono", c.getLong(2))
                             .put("session", c.getString(3)).put("event", c.getString(4)));
                 }
             }
-            if (last == 0) return;
+            if (last == 0) return false;
             byte[] body = new JSONObject().put("device", device).put("events", events).toString().getBytes(StandardCharsets.UTF_8);
             http = (HttpsURLConnection) URI.create(endpoint).toURL().openConnection();
             http.setInstanceFollowRedirects(false);
-            http.setConnectTimeout(4000);
-            http.setReadTimeout(4000);
+            http.setConnectTimeout(TIMEOUT_MS);
+            http.setReadTimeout(TIMEOUT_MS);
             http.setRequestMethod("POST");
             http.setRequestProperty("Authorization", "Bearer " + code);
             http.setRequestProperty("Content-Type", "application/json");
@@ -126,11 +147,13 @@ final class FieldLogs {
             if (result == 204) {
                 d.delete("events", "id <= ?", new String[]{Long.toString(last)});
                 status = "логи отправлены";
+                return events.length() == BATCH;
             } else status = "сервер ответил " + result + " · повторим";
         } catch (Exception ex) {
             status = "нет связи с журналом · повторим";
         } finally {
             if (http != null) http.disconnect();
         }
+        return false;
     }
 }

@@ -1,1 +1,3 @@
 /dist/
+/field-test/private/
+__pycache__/

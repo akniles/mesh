@@ -236,7 +236,7 @@ public final class Phone extends Activity {
         option.setChecked(enabled);
         block(box, option, 12);
         label(box, NOTICE, 14, MUTED, false);
-        if(fieldLogs!=null)label(box, "Тестовая версия помогает контактам хранить и пересылать зашифрованные письма.", 14, MUTED, false);
+        if(fieldLogs!=null)label(box, Texts.FIELD_TEST, 14, MUTED, false);
         return option;
     }
     private void setup() {
@@ -513,17 +513,16 @@ public final class Phone extends Activity {
     }
     private void fieldSettings() {
         LinearLayout box = layout(false, 20);
-        label(box, "Отправляет на указанный сервер время, смену сети и события доставки. "
-                + "Без текста сообщений, имён, ссылок-приглашений и ключей.", 14, MUTED, false);
+        label(box, Texts.FIELD_TEST, 14, MUTED, false);
         label(box, fieldLogs.status(), 14, TEAL, true);
         EditText url = field("https://…/mesh/logs", 240);
         url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        int builtInUrl = getResources().getIdentifier("mesh_field_endpoint", "string", getPackageName());
         String current = fieldLogs.endpoint();
-        url.setText(current.isEmpty() && builtInUrl != 0 ? getString(builtInUrl) : current);
+        url.setText(current.isEmpty() ? FieldLogs.builtIn(this, "mesh_field_endpoint") : current);
         block(box, url, 8);
         EditText code = field("Код теста", 128);
         code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        code.setText(FieldLogs.builtIn(this, "mesh_field_code"));
         block(box, code, 8);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Диагностика теста").setView(box)
                 .setNegativeButton("Закрыть", null)

@@ -1,5 +1,5 @@
 [Unit]
-Description=Mesh Android field-test log collector
+Description=Mesh field-test log collector
 After=network.target
 
 [Service]
@@ -10,7 +10,7 @@ StateDirectoryMode=0700
 EnvironmentFile=/etc/mesh-field.env
 LoadCredential=tls-cert:/etc/mesh-field/server.pem
 LoadCredential=tls-key:/etc/mesh-field/server.key
-ExecStart=/usr/bin/python3 /opt/mesh-field/collector.py serve --db /var/lib/mesh-field/field-logs.sqlite3 --bind 0.0.0.0 --cert %d/tls-cert --key %d/tls-key
+ExecStart=/usr/bin/python3 /opt/mesh-field/collector.py serve --db /var/lib/mesh-field/${MESH_FIELD_RUN}.sqlite3 --bind 0.0.0.0 --port ${MESH_FIELD_PORT} --cert %d/tls-cert --key %d/tls-key
 Restart=on-failure
 NoNewPrivileges=yes
 ProtectHome=yes

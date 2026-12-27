@@ -142,6 +142,11 @@ final class Content {
         return kind == MEDIA && offset < 0;
     }
 
+    /** One of the many items a picture is sent in, here or in a group. */
+    boolean isPicturePart() {
+        return kind == MEDIA && offset >= 0 || kind == GROUP_POST && inner.isPicturePart();
+    }
+
     /** Shown as a line of its own: a text, a picture, or something only a newer version shows. */
     boolean standsAlone() {
         return kind == TEXT || isMediaHeader() || kind == UNKNOWN;

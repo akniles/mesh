@@ -1,32 +1,90 @@
-# Mesh Android reconnect field test
+# Полевой тест Mesh
 
-Use the signed **Mesh Field Test** APK (Android 9+). It installs alongside regular Mesh and starts with a fresh profile.
+Люди неделю переписываются в тестовой версии. Она сама отправляет журнал на ваш сервер, а отчёт говорит, можно ли принять версию. Почему условия именно такие — в [ACCEPTANCE.md](../mobile/direct/ACCEPTANCE.md).
 
-1. On each phone, enable **Интернет и локальная сеть**, exchange Mesh links, and add each other. Use A↔B and B↔C if testing three phones.
-2. On the chat list open **Диагностика теста**. Enter the test code privately supplied by the organizer and tap **Включить**. The rollout build has the collector URL prefilled. The dialog shows the anonymous phone ID.
-3. On mobile data, send `baseline` A→B and confirm that B sees it and A sees delivery. Then put **A** on Wi-Fi, preferably a different network from B; send `wifi`. Repeat switching back to mobile data.
-4. Put **B** in airplane mode with Wi-Fi off. Send `offline-to-b` from A, wait 10 seconds, bring B back online, and reopen Mesh. Check for one copy on B and a delivery confirmation on A. Repeat with **A** in airplane mode and enqueue `offline-from-a` on A before restoring connectivity.
-5. Keep Mesh open during the test. Report the two phone IDs and which step failed. Open Diagnostics again to see upload status. **Выключить** stops collection and discards queued uploads.
+В журнале есть время, модель устройства, мобильный оператор, номера сообщений и то, какие устройства между собой переписываются. Текста, имён, ссылок, ключей и адресов нет. Сам сервер видит IP-адрес того, кто к нему подключился, но не записывает его.
 
-The uploader buffers diagnostics in app-private SQLite while offline, then retries HTTPS batches. The collector stores diagnostic timestamps, network type, broker/socket/route transitions, anonymous phone ID, local peer number, delivery and ACK sequence numbers. It does not collect chat contents, profile names, contact links, cryptographic keys or IP addresses in the event store. Logs expire from the collector after seven days. The receiver is diagnostic only; it does not route any Mesh messages.
+## Кто и сколько нужно
 
-## Operator
+**10 человек на неделю, каждый пишет в общую группу по 15 сообщений и одной картинке в день.**
 
-Inspect the last 300 events on the VPS; the phone filter is optional:
+| Что | Сколько | Почему |
+|---|---|---|
+| Android 9 или новее | 8: по два на каждого из четырёх больших операторов | Тогда есть все 10 сочетаний операторов, и внутри одного тоже |
+| Windows | 2, на домашнем интернете | Проверить вторую систему |
+| Открытые узлы | хотя бы 2 из 10 | Без них почта через узлы не работает, а двое на мобильном интернете могут не соединиться вовсе |
+| Сообщения | 15 в день от человека, 7 дней | Сообщение в группу идёт каждому отдельно. 10 человек × 105 сообщений × 9 получателей = 9450 доставок, по 105 в каждую сторону каждой пары |
 
-```sh
-ssh my-vps 'python3 /opt/mesh-field/collector.py tail --db /var/lib/mesh-field/field-logs.sqlite3'
-ssh my-vps 'python3 /opt/mesh-field/collector.py tail --db /var/lib/mesh-field/field-logs.sqlite3 --device ABC12345'
+**Открытый узел** — устройство дома на Wi-Fi или кабеле, у которого провайдер даёт белый IP. На роутере откройте порт 42188, TCP и UDP, на это устройство. Договоритесь об этом с двумя участниками заранее. В отчёте у таких устройств в столбце «узел» стоит «да».
+
+**Меньше людей.** Отчёту хватит 28 пар, где дошло не меньше 100 сообщений в каждую сторону: это 8 человек, двое могут отвалиться. Меньше восьми — не все сочетания операторов.
+
+**Что докажет ноль потерь.** Из 9450 доставок теряется, скорее всего, меньше 0,03%. Но потери обычно идут не по одной, а у конкретной пары в конкретной сети. Поэтому честнее считать пары: ноль проблемных из 45 значит, что проблемных, скорее всего, меньше 7%. Чтобы сказать больше, нужны ещё люди, а не сообщения.
+
+## Организатору
+
+Нужны: сервер с Linux, systemd и Python 3.8+, вход на него по ssh под root или с sudo без пароля; на своём компьютере — Docker, curl и openssl.
+
+```bash
+bash field-test/setup.sh 203.0.113.7               # адрес вашего сервера; один раз
+bash field-test/server.sh install root@203.0.113.7
+bash field-test/build.sh                           # около 10 минут, результат в dist/
 ```
 
-Compare `QUEUE` and `ACK` for the same message sequence on the sender. `RX` is the receiver's durable save. Same-device monotonic time is the reliable latency clock; device wall clocks can differ. The logged transport is `LAN`, `UDP` or `MAILBOX`. `BROKER_HELLO` means the app had to look for the friend through a public broker; messages never go that way.
+После этого:
 
-For deployment, put the Python 3 collector in `/opt/mesh-field/`, put the service unit in `/etc/systemd/system/`, and create a root-only `/etc/mesh-field.env` containing `MESH_FIELD_CODE` (24+ random URL-safe characters). Install the TLS certificate/key at the credential paths in the unit. The certificate must match the collector host/IP. Start with `systemctl enable --now mesh-field` and only expose TCP 8766. For a trusted existing HTTPS reverse proxy instead, run the collector on loopback without TLS and proxy only `/mesh/logs` and `/mesh/health`. Never publish the code or private TLS key.
+1. Сохраните копию `field-test/private/` в другом надёжном месте. Там ключ подписи: без него участники не смогут обновиться. В git эта папка не попадает.
+2. Откройте на сервере TCP-порт 8766.
+3. Поставьте 0.7 на два своих устройства, обменяйтесь ссылками и десятком сообщений. Затем `bash field-test/server.sh report root@203.0.113.7`. Отчёт напишет «мало данных», но оба устройства и все сообщения в нём должны быть. Если нет — раздавать рано.
+4. Поверх 0.7 поставьте 0.7.1 и убедитесь, что чаты на месте.
 
-Build with `mobile/direct/build-field.sh`. With a private collector CA, pass `MESH_FIELD_CA` (public PEM only), `MESH_FIELD_HOST`, and optionally `MESH_FIELD_PORT`; the build embeds that CA for that host only and prepopulates the address. No user has to install any CA on their phone. Reuse the test signing keystore for updates to this APK.
+| День | Что делаете |
+|---|---|
+| 1 | Раздаёте `Mesh-Field-Test-0.7.apk` и `Mesh-Field-Test-0.7-win64.exe`. Меняетесь ссылками с каждым и создаёте общую группу. Вечером в отчёте должны быть все устройства |
+| 4 | Половине раздаёте 0.7.1, на следующий день — остальным |
+| 7 | Просите всех одновременно открыть приложение на 15 минут при хорошем интернете. Потом запускаете отчёт |
 
-## Windows
+Код для сервера зашит в приложения, участникам его вводить не надо. Поэтому раздавайте файлы только участникам: кто достанет код, сможет прислать ложные события. Прочитать журнал с этим кодом нельзя.
 
-Run **Mesh-Field-Test-Windows-x64.exe** on a 64-bit Windows PC. It's portable and includes its Java runtime. Keep it open, enable internet chat, exchange links with the Android testers, then open **Диагностика теста** and use the same test code. This build uses its own profile in `%LOCALAPPDATA%\MeshFieldTest`. It records network interface/route changes without saving the interface names or addresses. Windows network events are labeled `OTHER` or `OFFLINE`; the app-layer events still distinguish UDP and mailbox delivery. The launcher is unsigned.
+## Участникам
 
-Build with `mobile/direct/build-field-windows.sh` using NSIS, the same pinned Windows JRE as the regular desktop build, the public CA PEM, and `MESH_FIELD_URL`. No test code is embedded in the EXE.
+Это можно переслать как есть.
+
+> 1. Установите файл. Android спросит разрешение на установку из этого источника, Windows предупредит о неизвестном издателе: «Подробнее» → «Выполнить в любом случае».
+> 2. Введите имя, включите «Связь через интернет». Разрешите уведомления и работу в фоне.
+> 3. «Моя ссылка» → отправьте её мне. Мою добавьте кнопкой «Добавить из буфера».
+> 4. Неделю пишите в общую группу: примерно 15 сообщений и одну картинку в день. Ходите с телефоном как обычно: дом, улица, метро. Хотя бы раз перезагрузите его.
+> 5. Когда пришлю новую версию, поставьте её поверх. **Старую не удаляйте:** с ней пропадут чаты.
+> 6. В последний день в назначенное время откройте приложение на 15 минут.
+>
+> Приложение само отправляет мне журнал: время, модель устройства, оператора, с какими устройствами вы переписываетесь и дошли ли сообщения. Текста и имён в нём нет. Выключить можно в «Диагностике теста».
+
+## Отчёт
+
+```bash
+bash field-test/server.sh report root@203.0.113.7
+```
+
+- **ПРИНЯТО** — ничего не потеряно, не пришло дважды и не пропало после перезапусков и обновления, шифрование ни у кого не сбилось, журналы полные. Остались [ручные проверки](../mobile/direct/ACCEPTANCE.md#что-проверяет-человек).
+- **НЕ ПРИНЯТО** — ниже названы устройства, пары и номера сообщений. Заберите базу командой `bash field-test/server.sh fetch root@203.0.113.7`: по ней ищем причину.
+- **МАЛО ДАННЫХ** — ниже сказано, чего не хватает. Тест продолжается.
+
+Строка в таблице пар — одно направление. «В пути» значит, что получатель ещё не был в сети после отправки. Сообщение считается потерянным, если и через 15 минут после него оба устройства выходили на связь с сервером, а оно не дошло.
+
+Время доставки точно до нескольких секунд: часы устройств отчёт сверяет по часам сервера.
+
+**Повторный тест.** Задайте новое имя базы, `MESH_FIELD_RUN=second`, во всех командах `server.sh`, начиная с `install`. Старая база останется на сервере.
+
+## Как устроено
+
+| Файл | Что делает |
+|---|---|
+| `setup.sh` | создаёт код, сертификат сервера и ключ подписи |
+| `build.sh`, `build-inside.sh`, `Dockerfile` | собирают клиенты; версии и хеши инструментов — в [tools.txt](../mobile/direct/tools.txt) и [libs.txt](../mobile/direct/libs.txt) |
+| `server.sh`, `install.sh`, `mesh-field.service` | ставят сервер и достают из него отчёт |
+| `collector.py` | принимает события; сохраняет только те, что есть в списке `EVENT` |
+| `report.py` | считает и выносит решение |
+
+0.7 и 0.7.1 собираются из одного кода и отличаются только номером. Так проверяется само обновление: подпись, ключ в Keystore, чаты на диске. Другая версия — `bash field-test/build.sh 0.8`.
+
+Сервер хранит события 30 дней, но не больше двух миллионов; это меняется параметрами `collector.py serve`. Устройство без связи копит до 50 000 событий.

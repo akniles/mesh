@@ -1,11 +1,13 @@
 package mesh.direct;
 
 import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyInfo;
 import android.security.keystore.KeyProperties;
 import java.security.KeyStore;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
+import javax.crypto.SecretKeyFactory;
 
 /**
  * Wraps the key of our files with a key from Android Keystore. That key never
@@ -35,12 +37,23 @@ final class AndroidKeys implements Vault.KeyProtector {
 
     @Override
     public byte[] unwrap(byte[] wrapped) throws Exception {
+        return Aead.open(key(), wrapped, Aead.NO_CONTEXT);
+    }
+
+    private static SecretKey key() throws Exception {
         KeyStore store = KeyStore.getInstance(STORE);
         store.load(null);
         SecretKey key = (SecretKey) store.getKey(ALIAS, null);
         if (key == null) {
             throw new IllegalStateException("The key is not in Android Keystore");
         }
-        return Aead.open(key, wrapped, Aead.NO_CONTEXT);
+        return key;
+    }
+
+    /** False on phones where Keystore is only a part of the system, without separate hardware. */
+    static boolean inHardware() throws Exception {
+        SecretKey key = key();
+        KeyInfo info = (KeyInfo) SecretKeyFactory.getInstance(key.getAlgorithm(), STORE).getKeySpec(key, KeyInfo.class);
+        return info.isInsideSecureHardware();
     }
 }

@@ -1,27 +1,29 @@
 #!/usr/bin/env bash
+# The field test client for Windows. field-test/build.sh sets everything up and calls this.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 : "${MESH_WINDOWS_JRE:?Point to the pinned Windows x64 Azul JRE zip}"
-: "${MESH_FIELD_CA:?Point to the public collector CA PEM}"
-: "${MESH_FIELD_URL:?Set the HTTPS collector endpoint}"
+. mobile/direct/build-env.sh
+check_field_settings
+check_libs
+check_file "$(tool windows-java | cut -d" " -f1)" "$MESH_WINDOWS_JRE"
+exe=dist/Mesh-Field-Test-$version-win64.exe
 w=$(mktemp -d)
 trap 'rm -rf "$w"' EXIT
 mkdir -p "$w/classes" dist
-. mobile/direct/build-env.sh
-s=$direct
-check_libs
 unpack_windows_libs "$w/classes"
 if command -v javac >/dev/null; then compiler=(javac --release $java_release)
 else compiler=(java -m jdk.compiler/com.sun.tools.javac.Main -source $java_release -target $java_release -Xlint:-options)
 fi
 "${compiler[@]}" -encoding UTF-8 -cp "$w/classes" -d "$w/classes" "${core[@]}" "${desktop_only[@]}"
 cp "$MESH_FIELD_CA" "$w/classes/mesh-field-ca.pem"
-printf '%s\n' "$MESH_FIELD_URL" > "$w/classes/mesh-field-url.txt"
+field_url > "$w/classes/mesh-field-url.txt"
+echo "$MESH_FIELD_CODE" > "$w/classes/mesh-field-code.txt"
+write_version "$w/classes"
 python3 - "$w" "$MESH_WINDOWS_JRE" <<'PY'
-import hashlib, shutil, sys, zipfile
+import shutil, sys, zipfile
 from pathlib import Path, PurePosixPath
 w, jre = map(Path, sys.argv[1:])
-assert hashlib.sha256(jre.read_bytes()).hexdigest() == '7ac4b62ed405c724dfd5731442f77a655d0bfc8dd3e92921702292280aa75f55'
 with zipfile.ZipFile(w / 'mesh.jar', 'w', compression=zipfile.ZIP_DEFLATED) as out:
     out.writestr('META-INF/MANIFEST.MF', 'Manifest-Version: 1.0\nMain-Class: mesh.direct.Desktop\n\n')
     for f in (w / 'classes').rglob('*'):
@@ -35,11 +37,10 @@ with zipfile.ZipFile(jre) as src:
         output.parent.mkdir(parents=True, exist_ok=True)
         with src.open(name) as a, output.open('wb') as b: shutil.copyfileobj(a, b)
 PY
-"${MAKENSIS:-makensis}" -V2 -DSRC="$w" -DOUT="$PWD/dist/Mesh-Field-Test-Windows-x64.exe" "$s/portable.nsi"
-cp "$w/mesh.jar" dist/Mesh-Field-Test-Desktop.jar
+"${MAKENSIS:-makensis}" -V2 -DSRC="$w" -DOUT="$PWD/$exe" "$direct/portable.nsi"
 if [[ -n ${MESH_7Z:-} ]]; then
-    "$MESH_7Z" x -y -o"$w/check" dist/Mesh-Field-Test-Windows-x64.exe > /dev/null
+    "$MESH_7Z" x -y -o"$w/check" "$exe" > /dev/null
     cmp "$w/mesh.jar" "$w/check/\$PLUGINSDIR/mesh.jar"
     diff -qr "$w/runtime" "$w/check/\$PLUGINSDIR/runtime"
 fi
-sha256sum dist/Mesh-Field-Test-Windows-x64.exe
+echo "$exe"

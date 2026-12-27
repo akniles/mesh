@@ -25,8 +25,8 @@ java -cp "$out:$(class_path jvm windows)" mesh.direct.Desktop
 
 `bash mobile/direct/build.sh` из корня на Linux. Сначала один раз `bash mobile/direct/libs.sh`: он скачает библиотеки из [libs.txt](libs.txt) и сверит хеши. Остальное окружение нужно подготовить самим. Сверяйте имена каталогов с [build.sh](build.sh). В `~/.cache/mesh-sdk/` нужны:
 
-- `jdk/bin/` (JDK 17), `android-35/android.jar` и `android-15/` (Android Build Tools: aapt2, d8, zipalign, apksigner с библиотеками);
-- `win.zip` — Windows x64 JRE 17 Azul Zulu, SHA-256 закреплён в скрипте; [метаданные пакета](https://api.azul.com/metadata/v1/zulu/packages/34d43d53-0815-42a8-ac90-042b9c8f1f9a);
+- `jdk/bin/` (JDK 17), `android-35/android.jar` и `android-15/` (Android Build Tools: aapt2, zipalign, apksigner с библиотеками), `r8.jar`;
+- `win.zip` — Windows x64 JRE 17 Azul Zulu, адреса и хеши этого и предыдущих файлов — в [tools.txt](tools.txt);
 - `nsis/usr/` — распакованные deb-пакеты nsis, nsis-common и 7zip. Нужен `lib/7zip/7z` относительно этого каталога.
 
 Проверено 2026-12-24 с `platform-35_r02.zip` и `build-tools_r35_linux.zip` с dl.google.com, в контейнере `eclipse-temurin:17-jdk`. Build Tools собраны только под x86-64: на Mac с Apple Silicon запускайте контейнер с `--platform linux/amd64`.

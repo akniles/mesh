@@ -12,11 +12,13 @@ import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.telephony.TelephonyManager;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -50,6 +52,7 @@ public final class Background extends Service {
 
     private static Chat chat;
     private static FieldLogs fieldLogs;
+    private String loggedOperator = "";
 
     /** Set by Phone: while a screen is open, new messages are seen there and need no notification. */
     static volatile boolean screenOpen;
@@ -76,9 +79,20 @@ public final class Background extends Service {
                     logs == null ? null : logs::event, new AndroidKeys());
             if (logs != null) {
                 chat.enableRelay();
+                describeDevice(logs);
             }
         }
         return chat;
+    }
+
+    /** What the field test report shows about this phone. */
+    private static void describeDevice(FieldLogs logs) {
+        logs.event(("DEVICE Android " + Build.VERSION.RELEASE + " " + Build.MANUFACTURER + " " + Build.MODEL).replaceAll("[^A-Za-z0-9 ._-]", "_"));
+        try {
+            logs.event("KEYS hardware=" + AndroidKeys.inHardware());
+        } catch (Exception e) {
+            logs.event("KEYS unknown");
+        }
     }
 
     /** Diagnostics are on only in the field test build. */
@@ -157,6 +171,13 @@ public final class Background extends Service {
                 : caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? "WIFI"
                 : caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? "CELL" : "OTHER";
         c.network(type, network);
+        if (fieldLogs != null && type.equals("CELL")) {
+            String operator = getSystemService(TelephonyManager.class).getNetworkOperator(); // country and network codes
+            if (!operator.isEmpty() && !operator.equals(loggedOperator)) {
+                loggedOperator = operator;
+                fieldLogs.event("OPERATOR " + operator);
+            }
+        }
     }
 
     private Notification notification() {

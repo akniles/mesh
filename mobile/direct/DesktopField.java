@@ -11,27 +11,41 @@ import java.util.*;
 import java.util.concurrent.*;
 import javax.net.ssl.*;
 
+/**
+ * The same as FieldLogs, for Windows: sends the log to the organizer's server
+ * from the first start until the user turns it off. Events that wait for the
+ * network are lines of `field-events.log`; the rest is in `field-diagnostics.properties`.
+ */
 final class DesktopField {
+    private static final int BATCH = 100; // the server takes no more at once
+    private static final int KEEP = 50_000; // events that wait; older ones are lost, and the report says so
+    private static final int TIMEOUT_MS = 4_000;
+    private static final int FIRST_UPLOAD_S = 2, UPLOAD_EVERY_S = 5;
+    private static final String ID = "{\"id\":";
+    private static final String URL_FILE = "mesh-field-url.txt", CODE_FILE = "mesh-field-code.txt", CA_FILE = "/mesh-field-ca.pem";
+
     private static final long started = System.nanoTime();
     private final String session = UUID.randomUUID().toString();
     private final ScheduledExecutorService io = worker("mesh-field-upload");
     private final ScheduledExecutorService network = worker("mesh-field-network");
-    private final Path state;
+    private final Path state, events;
     private final URL endpoint;
     private final SSLSocketFactory tls;
-    private final List<String> pending = new ArrayList<>();
+    private final ArrayDeque<String> pending = new ArrayDeque<>(); // the same as in the file
     private final String device;
     private long serial;
     private String code;
     private volatile String status = "ожидание подключения";
 
-    static boolean included() { return DesktopField.class.getResource("/mesh-field-url.txt") != null; }
+    static boolean included() { return !BuildInfo.read(URL_FILE, "").isEmpty(); }
+
+    static String builtInCode() { return BuildInfo.read(CODE_FILE, ""); }
 
     DesktopField(File dir) throws Exception {
         state = dir.toPath().resolve("field-diagnostics.properties");
-        try (InputStream url = DesktopField.class.getResourceAsStream("/mesh-field-url.txt");
-             InputStream ca = DesktopField.class.getResourceAsStream("/mesh-field-ca.pem")) {
-            endpoint = new URL(new BufferedReader(new InputStreamReader(url, StandardCharsets.US_ASCII)).readLine());
+        events = dir.toPath().resolve("field-events.log");
+        endpoint = new URL(BuildInfo.read(URL_FILE, ""));
+        try (InputStream ca = DesktopField.class.getResourceAsStream(CA_FILE)) {
             if (!"https".equals(endpoint.getProtocol()) || !"/mesh/logs".equals(endpoint.getPath()))
                 throw new IOException("Invalid field-test endpoint");
             Certificate certificate = CertificateFactory.getInstance("X.509").generateCertificate(ca);
@@ -47,11 +61,17 @@ final class DesktopField {
         Properties data = new Properties();
         if (Files.exists(state)) try (InputStream in = Files.newInputStream(state)) { data.load(in); }
         device = data.getProperty("device", UUID.randomUUID().toString());
-        code = data.getProperty("code", "");
+        code = data.getProperty("code", builtInCode());
         serial = Long.parseLong(data.getProperty("serial", "0"));
-        int n = Math.min(5000, Integer.parseInt(data.getProperty("size", "0")));
-        for (int i = 0; i < n; i++) pending.add(data.getProperty("event." + i));
-        io.scheduleWithFixedDelay(this::flush, 2, 5, TimeUnit.SECONDS);
+        long uploaded = Long.parseLong(data.getProperty("uploaded", "0"));
+        if (Files.exists(events)) for (String line : Files.readAllLines(events, StandardCharsets.UTF_8)) {
+            if (!line.startsWith(ID) || !line.endsWith("}")) continue; // we were stopped while writing it
+            serial = Math.max(serial, idOf(line));
+            if (idOf(line) > uploaded) pending.add(line);
+        }
+        Files.write(events, pending, StandardCharsets.UTF_8);
+        persist();
+        io.scheduleWithFixedDelay(this::flushAll, FIRST_UPLOAD_S, UPLOAD_EVERY_S, TimeUnit.SECONDS);
     }
 
     private static ScheduledExecutorService worker(String name) {
@@ -60,6 +80,14 @@ final class DesktopField {
             t.setDaemon(true);
             return t;
         });
+    }
+
+    private static long idOf(String line) { return Long.parseLong(line.substring(ID.length(), line.indexOf(','))); }
+
+    /** What the report shows about this computer. */
+    void describeDevice() {
+        event(("DEVICE " + System.getProperty("os.name") + " " + System.getProperty("os.version")).replaceAll("[^A-Za-z0-9 ._-]", "_"));
+        event("KEYS " + (WindowsKeys.available() ? "dpapi" : "unprotected"));
     }
 
     void monitor(Chat chat) {
@@ -95,32 +123,37 @@ final class DesktopField {
 
     synchronized void configure(String next, String networkType) throws IOException {
         String old = code;
-        List<String> saved = new ArrayList<>(pending);
-        if (!next.equals(code)) pending.clear();
         code = next;
         try {
-            if (!code.isEmpty()) { append("DIAGNOSTICS_ENABLED"); append("NETWORK " + networkType); }
             persist();
-            status = "ожидание подключения";
         } catch (IOException ex) {
             code = old;
-            pending.clear();
-            pending.addAll(saved);
             throw ex;
         }
+        if (!next.equals(old)) forgetWaiting();
+        if (!code.isEmpty()) { append("DIAGNOSTICS_ENABLED"); append("NETWORK " + networkType); }
+        status = "ожидание подключения";
     }
 
     synchronized void event(String event) {
         if (code.isEmpty()) return;
-        try { append(event); persist(); }
+        try { append(event); }
         catch (IOException ex) { status = "локальная ошибка журнала"; }
     }
 
-    private void append(String event) {
-        pending.add("{\"id\":" + ++serial + ",\"wall\":" + System.currentTimeMillis() + ",\"mono\":"
+    private void append(String event) throws IOException {
+        String line = ID + ++serial + ",\"wall\":" + System.currentTimeMillis() + ",\"mono\":"
                 + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-                + ",\"session\":\"" + session + "\",\"event\":\"" + event.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}");
-        if (pending.size() > 5000) pending.remove(0);
+                + ",\"session\":\"" + session + "\",\"event\":\"" + event.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}";
+        pending.add(line);
+        if (pending.size() > KEEP) pending.removeFirst();
+        Files.write(events, Collections.singletonList(line), StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+    }
+
+    private void forgetWaiting() throws IOException {
+        pending.clear();
+        persist();
+        Files.write(events, new byte[0]);
     }
 
     private void persist() throws IOException {
@@ -128,20 +161,28 @@ final class DesktopField {
         data.setProperty("device", device);
         data.setProperty("code", code);
         data.setProperty("serial", Long.toString(serial));
-        data.setProperty("size", Integer.toString(pending.size()));
-        for (int i = 0; i < pending.size(); i++) data.setProperty("event." + i, pending.get(i));
+        data.setProperty("uploaded", Long.toString(pending.isEmpty() ? serial : idOf(pending.getFirst()) - 1));
         Path part = state.resolveSibling(state.getFileName() + ".tmp");
         try (FileOutputStream stream = new FileOutputStream(part.toFile())) { data.store(stream, null); }
         Files.move(part, state, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
-    private void flush() {
+    private void flushAll() {
+        while (flush()) { /* more is waiting */ }
+    }
+
+    /** Sends one batch. True if it was full and arrived. */
+    private boolean flush() {
         List<String> batch;
         String token;
         synchronized (this) {
-            if (code.isEmpty() || pending.isEmpty()) return;
+            if (code.isEmpty() || pending.isEmpty()) return false;
             token = code;
-            batch = new ArrayList<>(pending.subList(0, Math.min(100, pending.size())));
+            batch = new ArrayList<>();
+            for (String line : pending) {
+                if (batch.size() == BATCH) break;
+                batch.add(line);
+            }
         }
         HttpsURLConnection http = null;
         try {
@@ -150,8 +191,8 @@ final class DesktopField {
             http = (HttpsURLConnection) endpoint.openConnection();
             http.setSSLSocketFactory(tls);
             http.setInstanceFollowRedirects(false);
-            http.setConnectTimeout(4000);
-            http.setReadTimeout(4000);
+            http.setConnectTimeout(TIMEOUT_MS);
+            http.setReadTimeout(TIMEOUT_MS);
             http.setRequestMethod("POST");
             http.setRequestProperty("Authorization", "Bearer " + token);
             http.setRequestProperty("Content-Type", "application/json");
@@ -161,15 +202,19 @@ final class DesktopField {
             int result = http.getResponseCode();
             if (result == 204) {
                 synchronized (this) {
-                    pending.removeAll(batch);
-                    persist();
+                    long last = idOf(batch.get(batch.size() - 1));
+                    while (!pending.isEmpty() && idOf(pending.getFirst()) <= last) pending.removeFirst();
+                    if (pending.isEmpty()) forgetWaiting();
+                    else persist();
                 }
                 status = "логи отправлены";
+                return batch.size() == BATCH;
             } else status = "сервер ответил " + result + " · повторим";
         } catch (IOException | RuntimeException ex) {
             status = "нет связи с журналом · повторим";
         } finally {
             if (http != null) http.disconnect();
         }
+        return false;
     }
 }

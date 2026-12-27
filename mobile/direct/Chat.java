@@ -62,6 +62,7 @@ final class Chat {
     private static final int FILE_VERSION = 1;
     private static final int HAS_INVITE = 1, HAS_START_KEY = 2, HAS_UNREAD = 4; // what follows in a packet
     private static final int MAX_ADDRESSES = 512; // characters
+    private static final int PAIR_TAG = 8; // bytes
     static final String PROFILE_FILE = "profile";
     private static final String CHAT_SUFFIX = ".chat", SESSION_SUFFIX = ".session";
 
@@ -219,7 +220,11 @@ final class Chat {
             channels.load();
         }
         net = transport == null ? null : transport.apply(this);
-        log("START contacts=" + peers.size() + " unreadable=" + unreadableFiles.size());
+        log("VERSION " + BuildInfo.VERSION);
+        log("START contacts=" + peers.size() + " unreadable=" + unreadableFiles.size() + " pairs=" + confirmedPeers());
+        for (Peer p : peers.values()) {
+            logPair(p);
+        }
         if (net != null && threaded) {
             net.start();
         }
@@ -261,7 +266,11 @@ final class Chat {
             }
             next.save(d);
         });
+        boolean firstProof = next.confirmed && !p.ratchet.confirmed;
         p.ratchet = next;
+        if (firstProof) {
+            logPair(p);
+        }
     }
 
     private void loadRatchet(Peer p) throws IOException {
@@ -474,7 +483,8 @@ final class Chat {
         if (!p.ratchet.ready) {
             Ratchet next = p.ratchet.copy();
             p.invite = link.invite;
-            boolean startOver = next.learn(link.sessionIdentity, link.startKey) == Ratchet.Learned.NEW_IDENTITY;
+            boolean startOver = next.learn(link.sessionIdentity, link.startKey) == Ratchet.Learned.NEW_IDENTITY
+                    && p.ratchet.peerIdentity != null; // otherwise nothing is encrypted yet
             saveRatchet(p, next);
             if (startOver) {
                 encryptAgain(p);
@@ -898,7 +908,7 @@ final class Chat {
             throw e;
         }
         changed(p.who.id);
-        log("QUEUE p" + index(p.who.id) + " #" + m.seq);
+        log("QUEUE p" + index(p.who.id) + " #" + m.seq + partMark(content));
     }
 
     synchronized void enableRelay() throws IOException {
@@ -1237,7 +1247,7 @@ final class Chat {
             log("SESSION_WRITE_ERROR");
         }
         changed(id);
-        log("RX p" + index(id) + " #" + seq + " " + route);
+        log("RX p" + index(id) + " #" + seq + " " + route + partMark(content));
         if (net != null) {
             net.talked(id);
         }
@@ -1526,8 +1536,38 @@ final class Chat {
         }
     }
 
+    /** The field test counts messages, and a picture is one of them, not a hundred. */
+    private static String partMark(Content c) {
+        return c.isPicturePart() ? " part" : "";
+    }
+
+    private int confirmedPeers() {
+        int n = 0;
+        for (Peer p : peers.values()) {
+            n += p.ratchet.confirmed ? 1 : 0;
+        }
+        return n;
+    }
+
+    /**
+     * Only in the field test build: lets the report join the logs of two
+     * devices. Both compute the same tag only if their safety numbers are equal.
+     */
+    private void logPair(Peer p) {
+        if (diagnostics == null || !p.ratchet.confirmed) {
+            return;
+        }
+        try {
+            byte[] number = Identity.utf(SafetyNumber.of(me, keys.identity(), p.who, p.ratchet.peerIdentity));
+            String tag = Identity.b64(Arrays.copyOf(Identity.hash(number), PAIR_TAG));
+            log("PAIR p" + index(p.who.id) + " " + tag + " sent=" + p.sent.size() + " received=" + p.received);
+        } catch (Exception e) {
+            log("PAIR_ERROR");
+        }
+    }
+
     synchronized String logs() {
-        return "Mesh Direct / 07 · UTC epoch ms · " + type + "\n" + trace;
+        return "Mesh Direct / " + BuildInfo.VERSION + " · UTC epoch ms · " + type + "\n" + trace;
     }
 
     // What the mailbox layer sees of this chat. Called under the Chat lock, from the Net thread.

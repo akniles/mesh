@@ -19,9 +19,10 @@ java -ea -cp "$w/test:$(class_path jvm)" mesh.direct.Wire
 javac --release $java_release -cp "$api:$w/android-libs/*" -d $w/classes "${core[@]}" "${android_only[@]}"
 jar cf $w/src.jar -C $w/classes .
 $bt/aapt2 compile --dir mobile/android/res -o $w/res.zip
-$bt/aapt2 link -I "$api" --manifest $s/AndroidManifest.xml -o $w/base.apk $w/res.zip
-$bt/d8 --lib "$api" --min-api $min_android_api --output $w/dex $w/src.jar $w/android-libs/*.jar
-(cd $w/dex && jar uf $w/base.apk *.dex)
+$bt/aapt2 link --version-code $version_code -I "$api" --manifest $s/AndroidManifest.xml -o $w/base.apk $w/res.zip
+java -cp $sdk/r8.jar com.android.tools.r8.D8 --lib "$api" --min-api $min_android_api --output $w/dex $w/src.jar $w/android-libs/*.jar
+write_version $w/dex
+(cd $w/dex && jar uf $w/base.apk *.dex mesh-version.txt)
 jar uf $w/base.apk -C $w/apk lib
 $bt/zipalign -f 4 $w/base.apk $w/aligned.apk
 k=$HOME/.config/mesh-signing
@@ -32,10 +33,11 @@ $bt/zipalign -c 4 $apk
 $bt/aapt2 dump badging $apk | head -15
 javac --release $java_release -cp "$(class_path jvm windows)" -d $w/pc "${core[@]}" "${desktop_only[@]}"
 unpack_windows_libs $w/pc
+write_version $w/pc
 jar cfe $w/mesh.jar mesh.direct.Desktop -C $w/pc .
+check_file "$(tool windows-java | cut -d" " -f1)" "$sdk/win.zip"
 python3 - "$sdk/win.zip" $w <<'PY'
-import sys,hashlib,zipfile,pathlib
-assert hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest()=='7ac4b62ed405c724dfd5731442f77a655d0bfc8dd3e92921702292280aa75f55'
+import sys,zipfile,pathlib
 with zipfile.ZipFile(sys.argv[1]) as src:
  for f in src.namelist():
   if f.endswith('/'):continue
