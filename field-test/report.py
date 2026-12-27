@@ -50,6 +50,7 @@ class Device:
     id: str
     name: str = "?"
     keys: str = "?"
+    closed: str = "-"  # whether it gets messages while the app is closed; only phones say
     versions: list = field(default_factory=list)
     operators: set = field(default_factory=set)
     networks: set = field(default_factory=set)
@@ -156,6 +157,8 @@ def read_event(device, tags, at, event):
         device.name = event[len("DEVICE "):]
     elif event.startswith("KEYS "):
         device.keys = event[len("KEYS "):]
+    elif event.startswith("RIGHTS "):
+        device.closed = "нет" if "false" in event else "да"
     elif event.startswith("VERSION "):
         version = event[len("VERSION "):]
         if version not in device.versions:
@@ -276,8 +279,8 @@ def report(rows, limits):
     found, silent, blocked = streams(devices, limits.grace_ms)
 
     text = ["УСТРОЙСТВА"]
-    text += table(["id", "что это", "версии", "операторы", "сети", "ключ файлов", "запусков", "узел", "молчит"], [
-        [d.short, d.name, " → ".join(d.versions), " ".join(sorted(d.operators)) or "-", " ".join(sorted(d.networks)), d.keys,
+    text += table(["id", "что это", "версии", "операторы", "сети", "ключ файлов", "работает в фоне", "запусков", "узел", "молчит"], [
+        [d.short, d.name, " → ".join(d.versions), " ".join(sorted(d.operators)) or "-", " ".join(sorted(d.networks)), d.keys, d.closed,
          d.starts, "да" if d.opened else "-", duration(end - d.last_seen)] for d in devices])
     text += ["", "ПАРЫ"]
     text += table(["пара", "откуда → куда", "сообщений", "отправлено", "дошло", "потеряно", "в пути", "дважды", "медиана", "самое долгое"], [

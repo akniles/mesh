@@ -192,7 +192,7 @@ public final class MeshRuntime {
             if(a==b)return false;
             Chat app=nodes[a].app;
             if(app.peers.containsKey(nodes[b].app.me.id))return false;
-            app.add(nodes[b].app.link());
+            app.add(nodes[b].app.invitation());
             return true;
         }
 

@@ -7,7 +7,7 @@ class Wire {
   Chat a=new Chat(new File(root,"a")),b=new Chat(new File(root,"b"));
   try{
    a.setup("Alice",false); b.setup("Bob",false);
-   String id=a.add(b.link());
+   String id=a.add(b.invitation());
    b.network("OFFLINE");
    for(int i=1;i<=5;i++)a.send(id,"ping"+i);
    Thread.sleep(1200);assert b.ids().length==0;

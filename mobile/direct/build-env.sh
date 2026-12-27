@@ -10,7 +10,7 @@ version_code=$(IFS=. read -r major minor patch <<< "$version"; echo $((major * 1
 java_release=8 # the language level of our code; Android and the desktop share it
 windows_native=win32-x86-64 # as the libraries name the directory with their Windows code
 
-android_only=("$direct"/{Phone,Background,AndroidKeys,Logs,FieldLogs}.java)
+android_only=("$direct"/{Phone,Background,BackgroundRights,AndroidKeys,Logs,FieldLogs}.java)
 desktop_only=("$direct"/{Desktop,DesktopField,WindowsKeys}.java)
 
 # Everything else is the core: it runs on both and in the simulator.

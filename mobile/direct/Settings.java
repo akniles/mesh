@@ -39,7 +39,11 @@ final class Settings {
 
     // Keys and strangers, see SECURITY.md.
     public long startKeyMs = 7 * 24 * 3600_000L; // how often the start key in our links and packets changes
-    public int requestsMax = 32; // strangers waiting for the user's answer at once; others are not let in
+    public int requestsMax = 32; // strangers waiting for the user's answer at once; a new one pushes out the oldest
+    public int requestsSuspicious = 8; // so many at once mean that the link has leaked; we offer to replace it
+    public int invitesMax = 64; // personal invitations not used yet
+    public long inviteMs = 30 * 24 * 3600_000L; // how long an invitation works
+    public long inviteUsedMs = 7 * 24 * 3600_000L; // how long whoever used it may still show its code
     public int requestItems = 100; // items from one stranger before the user accepts them; the rest wait on their side
     public int sealAhead = 32; // items encrypted at once, so that the session is saved once for all of them
     public long sessionRestartGapMs = 5_000; // between two new sessions with one peer

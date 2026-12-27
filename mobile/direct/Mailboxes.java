@@ -64,6 +64,9 @@ final class Mailboxes {
 
         List<String> friends();
 
+        /** Also true for strangers who wait for an answer: we will need their mailboxes if the user accepts them. */
+        boolean knows(String peer);
+
         /** Items the friend has not acknowledged, oldest first. Numbers start at 1. */
         List<Unacknowledged> unacknowledged(String friend);
 
@@ -722,6 +725,11 @@ final class Mailboxes {
         stateDeposited.remove(friend);
     }
 
+    void forgetFriend(String friend) {
+        forgetDeposits(friend);
+        dirty |= friendBoxes.remove(friend) != null;
+    }
+
     private void addressesGoTo(String friend, long now) {
         addressesDeposited.put(friend, host.addresses());
         addressesDepositedAt.put(friend, now);
@@ -1167,7 +1175,7 @@ final class Mailboxes {
     }
 
     /** Reads what append wrote, if it is there; leaves the stream untouched otherwise. */
-    void learn(DataInputStream in, Identity from, boolean cameDirectly) throws Exception {
+    void learn(DataInputStream in, Identity from, boolean cameDirectly, boolean isFriend) throws Exception {
         in.mark(2);
         if (in.read() != BLOCK) {
             in.reset();
@@ -1181,6 +1189,13 @@ final class Mailboxes {
         List<Box> boxes = readBoxes(in);
         List<Box> known = readBoxes(in);
         if (contacts == null) {
+            return;
+        }
+        if (!isFriend) { // we take nothing from a stranger but where to answer, and do not connect to it
+            if (!boxes.isEmpty()) {
+                friendBoxes.put(from.id, boxes);
+                dirty = true;
+            }
             return;
         }
         InetSocketAddress direct = host.liveDirectPath(from.id);
@@ -1308,12 +1323,11 @@ final class Mailboxes {
                 b.forgetAt = in.readLong();
                 former.put(b.name, b);
             }
-            List<String> friends = host.friends();
             int friendCount = in.readUnsignedShort();
             for (int i = 0; i < friendCount; i++) {
                 String friend = in.readUTF();
                 List<Box> boxes = readBoxes(in);
-                if (friends.contains(friend)) {
+                if (host.knows(friend)) {
                     friendBoxes.put(friend, boxes);
                 }
             }

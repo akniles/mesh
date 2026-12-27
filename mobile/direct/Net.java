@@ -298,6 +298,14 @@ final class Net extends Thread {
         return conversations.computeIfAbsent(id, k -> new Conversation());
     }
 
+    void forget(String id) {
+        paths.remove(id);
+        conversations.remove(id);
+        if (rendezvous != null) {
+            rendezvous.forget(id);
+        }
+    }
+
     /** The conversation moves: this is when a direct path is worth looking for. */
     void talked(String id) {
         conversation(id).talkedAt = now();

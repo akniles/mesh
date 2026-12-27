@@ -120,7 +120,7 @@ final class PeerRelay {
         List<Grant> selected=new ArrayList<>();
         for(Chat.Peer p:chat.peers.values()){
             Long seen=capable.get(p.who.id);
-            if(!p.who.id.equals(to)&&seen!=null&&now-seen<FRESH)selected.add(issue(to,p.who,now));
+            if(!p.who.id.equals(to)&&Chat.answers(p)&&seen!=null&&now-seen<FRESH)selected.add(issue(to,p.who,now));
             if(selected.size()==advertisedCopies)break;
         }
         if(compact&&!selected.isEmpty()){
@@ -208,7 +208,7 @@ final class PeerRelay {
         }else if(type==FORWARD){
             Chat.Peer via=chat.peers.get(outer);
             String source=d.readUTF();int seq=d.readInt();byte[] packet=blob(d,3500);
-            if(d.read()!=-1||seq<=0||via==null||!chat.peers.containsKey(source)
+            if(d.read()!=-1||seq<=0||!Chat.answers(via)||!chat.peers.containsKey(source)
                     ||packet.length<Identity.MIN_PACKET||!Identity.source(packet).equals(source))return null;
             String accepted=chat.accept(packet,"RELAY");
             if(source.equals(accepted)&&chat.peers.get(source).received>=seq){
@@ -247,7 +247,7 @@ final class PeerRelay {
         if(mail.values().removeIf(m->m.expires<=now))save();
         for(Mail m:mail.values()){
             Chat.Peer target=chat.peers.get(m.to);
-            if(target==null)continue;
+            if(!Chat.answers(target))continue;
             String key=m.key();
             Net.Path route=chat.net.paths.get(m.to);
             long proof=route==null?0:route.directAt;

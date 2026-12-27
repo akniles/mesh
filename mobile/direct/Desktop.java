@@ -43,6 +43,7 @@ public final class Desktop {
     private final JLabel status = label("", 13, MUTED);
     private final JLabel hint = label("", 12, MUTED);
     private final JButton blocked = button("Заблокированные", false, this::showBlocked);
+    private final JButton rejectAll = button("Слишком много запросов", false, this::rejectAll);
     private final JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
     private final JPanel history = new JPanel();
     private final JScrollPane scroll = new JScrollPane(history);
@@ -224,10 +225,11 @@ public final class Desktop {
         side.setPreferredSize(new Dimension(292, 0));
         JPanel profile = panel(0);
         profile.add(label(chat.name(), 19, INK), BorderLayout.NORTH);
-        profile.add(stack(button("Моя ссылка", false, this::copy),
-                button("Добавить из буфера", true, this::add),
+        profile.add(stack(button(Texts.INVITE, true, this::invite),
+                button("Добавить из буфера", false, this::add),
                 button("Новая группа", false, this::newGroup),
-                button("Новый канал", false, this::newChannel)), BorderLayout.CENTER);
+                button("Новый канал", false, this::newChannel),
+                button(Texts.PUBLIC_LINK_TITLE, false, this::copyPublicLink), rejectAll), BorderLayout.CENTER);
         profile.add(label("Чаты", 15, INK), BorderLayout.SOUTH);
         side.add(profile, BorderLayout.NORTH);
         contacts.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
@@ -323,6 +325,7 @@ public final class Desktop {
             select(id);
             contacts.repaint();
             blocked.setVisible(!chat.blocked().isEmpty());
+            rejectAll.setVisible(chat.tooManyRequests());
         } finally { updating = false; }
     }
 
@@ -709,14 +712,27 @@ public final class Desktop {
 
     // ---- Links and logs --------------------------------------------------------------------
 
-    private void copy() {
+    private void invite() {
+        try {
+            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(Texts.invitation(chat.invitation())), null);
+            JOptionPane.showMessageDialog(frame, wrapped("Приглашение скопировано. " + chat.linkAdvice(true)), Texts.INVITE, JOptionPane.INFORMATION_MESSAGE);
+        } catch (Exception ex) { error("Не удалось создать приглашение."); }
+    }
+
+    private void rejectAll() {
+        if (JOptionPane.showConfirmDialog(frame, wrapped(Texts.TOO_MANY_REQUESTS + " " + Texts.REJECT_ALL + "? " + Texts.REJECT_ALL_EXPLAINED),
+                "Слишком много запросов", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.OK_OPTION) return;
+        inBackground(() -> chat.rejectAllAndReplaceLink(), "Не удалось отклонить запросы.", null);
+    }
+
+    private void copyPublicLink() {
         try {
             Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(chat.link()), null);
-            int choice = JOptionPane.showOptionDialog(frame, wrapped("Ссылка скопирована. " + chat.linkAdvice()), "Моя ссылка",
+            int choice = JOptionPane.showOptionDialog(frame, wrapped("Ссылка скопирована. " + chat.linkAdvice(false)), Texts.PUBLIC_LINK_TITLE,
                     JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, new String[]{"Понятно", "Заменить ссылку"}, "Понятно");
             if (choice == 1 && JOptionPane.showConfirmDialog(frame, wrapped(Texts.REPLACE_LINK), "Заменить ссылку?", JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION) {
                 chat.replaceLink();
-                copy();
+                copyPublicLink();
             }
         } catch (Exception ex) { error("Не удалось скопировать ссылку."); }
     }

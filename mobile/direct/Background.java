@@ -53,6 +53,7 @@ public final class Background extends Service {
     private static Chat chat;
     private static FieldLogs fieldLogs;
     private String loggedOperator = "";
+    private static String loggedRights = "";
 
     /** Set by Phone: while a screen is open, new messages are seen there and need no notification. */
     static volatile boolean screenOpen;
@@ -80,6 +81,7 @@ public final class Background extends Service {
             if (logs != null) {
                 chat.enableRelay();
                 describeDevice(logs);
+                logRights(app);
             }
         }
         return chat;
@@ -92,6 +94,15 @@ public final class Background extends Service {
             logs.event("KEYS hardware=" + AndroidKeys.inHardware());
         } catch (Exception e) {
             logs.event("KEYS unknown");
+        }
+    }
+
+    /** Whether messages can come while the app is closed; for the report too. */
+    static void logRights(Context context) {
+        String now = "RIGHTS background=" + BackgroundRights.canRun(context) + " notifications=" + BackgroundRights.canNotify(context);
+        if (fieldLogs != null && !now.equals(loggedRights)) {
+            loggedRights = now;
+            fieldLogs.event(now);
         }
     }
 

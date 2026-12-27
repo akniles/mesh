@@ -100,6 +100,12 @@ final class Rendezvous {
         this.chat = chat;
     }
 
+    void forget(String friend) {
+        attempts.remove(friend);
+        secrets.remove(friend);
+        topics.values().removeIf(t -> friend.equals(t.friend));
+    }
+
     /** The network changed or is gone. The next tick connects again if there is a need. */
     void close() {
         for (Broker b : brokers) {
@@ -222,7 +228,9 @@ final class Rendezvous {
                 (wall - CLOCK_ERROR_MS) / TOPIC_PERIOD_MS, period, (wall + CLOCK_ERROR_MS) / TOPIC_PERIOD_MS));
         Map<String, Topic> wanted = new HashMap<>();
         for (long t : periods) {
-            wanted.put(inviteTopic(chat.me, chat.invite(), t), new Topic(Kind.INVITE, null, chat.invite(), t));
+            for (byte[] code : chat.codes()) {
+                wanted.put(inviteTopic(chat.me, code, t), new Topic(Kind.INVITE, null, code, t));
+            }
             for (String friend : chat.ids()) {
                 wanted.put(friendTopic(chat.peers.get(friend).who, chat.me, t), new Topic(Kind.FRIEND, friend, null, t));
             }
@@ -291,7 +299,9 @@ final class Rendezvous {
     /** Tells those who look for us that we are on this broker now. The payload means nothing. */
     private void announce(Broker b) throws Exception {
         long period = chat.timestamp() / TOPIC_PERIOD_MS;
-        b.publish(hereTopic(chat.me, chat.invite(), period), Identity.random(HERE));
+        for (byte[] code : chat.codes()) {
+            b.publish(hereTopic(chat.me, code, period), Identity.random(HERE));
+        }
         for (String friend : chat.ids()) {
             b.publish(friendTopic(chat.me, chat.peers.get(friend).who, period), Identity.random(HERE));
         }
@@ -336,7 +346,7 @@ final class Rendezvous {
         byte[] hello = new byte[b.getShort() & 0xffff];
         b.get(hello);
         String from = chat.accept(hello, "BROKER");
-        if (from == null || !chat.peers.containsKey(from)) {
+        if (from == null || !Chat.answers(chat.peers.get(from))) {
             return;
         }
         Attempt a = attempt(from);

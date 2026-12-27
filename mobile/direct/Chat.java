@@ -17,6 +17,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -30,6 +31,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The app's state: our profile, private chats, groups and channels, and what
@@ -64,6 +67,7 @@ final class Chat {
     private static final int MAX_ADDRESSES = 512; // characters
     private static final int PAIR_TAG = 8; // bytes
     static final String PROFILE_FILE = "profile";
+    private static final Pattern LINK = Pattern.compile("mesh://[a-z]+/[A-Za-z0-9/_-]+");
     private static final String CHAT_SUFFIX = ".chat", SESSION_SUFFIX = ".session";
 
     static final class Msg {
@@ -100,9 +104,13 @@ final class Chat {
 
     static final class Peer {
         final Identity who;
+        final int number; // for the log
         Status status;
+        long since; // when they appeared here
+        boolean silent; // a stranger with our public link: until the user accepts them, nothing tells them that we are here
+        boolean invited; // came with a personal invitation
         boolean verified; // the user compared the safety number
-        byte[] invite; // the code from their link; we show it until they know us. Null if we met in another way
+        byte[] invite; // the code from their link; we show it until they acknowledge an item. Null if we met in another way
         Ratchet ratchet;
         final ArrayList<Msg> messages = new ArrayList<>(), sent = new ArrayList<>();
         int received, ack, read, readScheduled;
@@ -110,7 +118,8 @@ final class Chat {
         long restartedAt = Long.MIN_VALUE / 2;
         boolean keysRefused;
 
-        Peer(Identity id, Status status, Ratchet ratchet) {
+        Peer(int number, Identity id, Status status, Ratchet ratchet) {
+            this.number = number;
             who = id;
             this.status = status;
             this.ratchet = ratchet;
@@ -151,7 +160,9 @@ final class Chat {
     });
     Identity me;
     private OwnKeys keys;
-    private byte[] invite; // the code in our links
+    private byte[] publicCode; // the code in our public link
+    final Invites invites;
+    private int numbers; // how many peers have got a number
     private long keysRenewed; // wall clock
     boolean web;
     String type = "OTHER";
@@ -192,6 +203,7 @@ final class Chat {
         media = new MediaFiles(root, vault);
         mailboxes = new Mailboxes(new MailboxHost(), settings);
         groups = new Groups(this);
+        invites = new Invites(this);
         channels = new Channels(this, mailboxes, settings);
         File own = new File(root, PROFILE_FILE);
         if (own.exists()) {
@@ -200,7 +212,7 @@ final class Chat {
                 PrivateKey sk = KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(Identity.decode(d.readUTF())));
                 me = Identity.fromCard(card, sk);
                 web = d.readBoolean();
-                invite = Identity.decode(d.readUTF());
+                publicCode = Identity.decode(d.readUTF());
                 keys = OwnKeys.load(d.readUTF());
                 keysRenewed = d.readLong();
             }
@@ -218,6 +230,7 @@ final class Chat {
             }
             groups.load();
             channels.load();
+            invites.load();
         }
         net = transport == null ? null : transport.apply(this);
         log("VERSION " + BuildInfo.VERSION);
@@ -286,6 +299,9 @@ final class Chat {
         write(p.who.id + CHAT_SUFFIX, d -> {
             d.writeUTF(p.who.card());
             d.writeByte(p.status.ordinal());
+            d.writeLong(p.since);
+            d.writeBoolean(p.silent);
+            d.writeBoolean(p.invited);
             d.writeBoolean(p.verified);
             d.writeInt(p.ack);
             d.writeInt(p.read);
@@ -304,7 +320,10 @@ final class Chat {
     private Peer loadPeer(File f) throws Exception {
         try (DataInputStream d = input(f)) {
             Identity who = Identity.fromCard(d.readUTF());
-            Peer p = new Peer(who, Status.values()[d.readUnsignedByte()], new Ratchet(me.id, who.id));
+            Peer p = new Peer(++numbers, who, Status.values()[d.readUnsignedByte()], new Ratchet(me.id, who.id));
+            p.since = d.readLong();
+            p.silent = d.readBoolean();
+            p.invited = d.readBoolean();
             p.verified = d.readBoolean();
             p.ack = d.readInt();
             p.read = d.readInt();
@@ -355,28 +374,54 @@ final class Chat {
         return me == null ? "" : me.display;
     }
 
-    /** The link to give to a new contact, with our mailbox nodes if we have them. */
-    synchronized String link() {
-        return me == null ? "" : ContactLink.write(me, invite, keys, mailboxes.announcedNodes());
+    /** A link for one person, who becomes a contact at once. With our mailbox nodes if we have them. */
+    synchronized String invitation() throws IOException {
+        return ContactLink.write(me, invites.create(), keys, mailboxes.announcedNodes());
     }
 
-    /** Whoever has an old link and is not in our chats yet cannot write to us any more. */
+    /** The public link: whoever has it can ask to be a contact. It does not name our own address if it can do without. */
+    synchronized String link() {
+        if (me == null) {
+            return "";
+        }
+        List<Mailboxes.Box> others = mailboxes.announcedNodes();
+        others.removeIf(node -> node.name.equals(me.id));
+        return ContactLink.write(me, publicCode, keys, others.isEmpty() ? mailboxes.announcedNodes() : others);
+    }
+
+    /** Whoever has the old public link and is not in our chats yet cannot write to us any more. */
     synchronized void replaceLink() throws IOException {
-        byte[] old = invite;
-        invite = Identity.random(ContactLink.INVITE);
+        byte[] old = publicCode;
+        publicCode = Identity.random(ContactLink.INVITE);
         keys.renewAndForget();
         keysRenewed = timestamp();
         try {
             saveProfile();
         } catch (IOException e) {
-            invite = old;
+            publicCode = old;
             throw e;
         }
         log("LINK_REPLACED");
     }
 
-    byte[] invite() {
-        return invite;
+    /** The link has leaked: drops everyone who waits for an answer, and makes the link useless. */
+    synchronized void rejectAllAndReplaceLink() throws IOException {
+        replaceLink();
+        for (Peer p : waitingStrangers()) {
+            forget(p);
+        }
+        log("REQUESTS_REJECTED");
+    }
+
+    synchronized boolean tooManyRequests() {
+        return waitingStrangers().size() >= settings.requestsSuspicious;
+    }
+
+    /** Everyone a stranger can come with a code from: the public link and the personal invitations. */
+    List<byte[]> codes() {
+        List<byte[]> out = invites.codes();
+        out.add(publicCode);
+        return out;
     }
 
     /** Called often by the Net thread. New start keys, see OwnKeys. */
@@ -389,15 +434,10 @@ final class Chat {
         }
     }
 
-    /** What to tell the user about the link from link(). */
-    synchronized String linkAdvice() {
-        String advice = "Отправьте ссылку лично собеседнику. Не публикуйте её.";
-        if (!web) {
-            return advice;
-        }
-        return advice + (mailboxes.announcedNodes().isEmpty()
-                ? " Почтовых узлов в ссылке пока нет: первое сообщение дойдёт, только когда вы оба в сети."
-                : " В ней IP-адреса ваших почтовых узлов. Через несколько дней они могут устареть, тогда отправьте новую ссылку.");
+    /** What to tell the user about a link from invitation() or link(). */
+    synchronized String linkAdvice(boolean personal) {
+        String advice = personal ? Texts.invitationAdvice(settings.inviteMs) : Texts.PUBLIC_LINK;
+        return !web ? advice : advice + " " + (mailboxes.announcedNodes().isEmpty() ? Texts.NO_NODES_IN_LINK : Texts.NODES_IN_LINK);
     }
 
     synchronized void setup(String name, boolean internet) throws Exception {
@@ -407,7 +447,7 @@ final class Chat {
         Identity made = Identity.make(name.trim());
         keys = OwnKeys.make();
         keysRenewed = timestamp();
-        invite = Identity.random(ContactLink.INVITE);
+        publicCode = Identity.random(ContactLink.INVITE);
         me = made;
         web = internet;
         try {
@@ -424,7 +464,7 @@ final class Chat {
             d.writeUTF(me.card());
             d.writeUTF(Identity.b64(me.secret.getEncoded()));
             d.writeBoolean(web);
-            d.writeUTF(Identity.b64(invite));
+            d.writeUTF(Identity.b64(publicCode));
             d.writeUTF(keys.save());
             d.writeLong(keysRenewed);
         });
@@ -480,15 +520,13 @@ final class Chat {
             throw new IOException("Этот контакт заблокирован. Сначала разблокируйте его.");
         }
         acceptRequest(p.who.id);
-        if (!p.ratchet.ready) {
-            Ratchet next = p.ratchet.copy();
-            p.invite = link.invite;
-            boolean startOver = next.learn(link.sessionIdentity, link.startKey) == Ratchet.Learned.NEW_IDENTITY
-                    && p.ratchet.peerIdentity != null; // otherwise nothing is encrypted yet
-            saveRatchet(p, next);
-            if (startOver) {
-                encryptAgain(p);
-            }
+        p.invite = link.invite; // also if we have met in a group: with it we become their contact
+        Ratchet next = p.ratchet.copy();
+        boolean startOver = !p.ratchet.ready && next.learn(link.sessionIdentity, link.startKey) == Ratchet.Learned.NEW_IDENTITY
+                && p.ratchet.peerIdentity != null; // otherwise nothing is encrypted yet
+        saveRatchet(p, next);
+        if (startOver) {
+            encryptAgain(p);
         }
         mailboxes.learnFromLink(p.who.id, link.nodes);
         return p.who.id;
@@ -504,11 +542,16 @@ final class Chat {
         }
         Peer p = peers.get(who.id);
         if (p == null) {
-            p = new Peer(who, status, new Ratchet(me.id, who.id));
+            p = new Peer(++numbers, who, status, new Ratchet(me.id, who.id));
+            p.since = timestamp();
+            p.silent = status == Status.REQUEST;
             saveRatchet(p, p.ratchet);
             save(p);
             peers.put(who.id, p);
-            log("ADD p" + index(who.id) + (status == Status.CONTACT ? "" : " " + status.name().toLowerCase(Locale.ROOT)));
+            log("ADD p" + p.number + (status == Status.CONTACT ? "" : " " + status.name().toLowerCase(Locale.ROOT)));
+        } else if (p.silent && status == Status.HIDDEN) {
+            p.silent = false; // a friend has put both of us into one group
+            save(p);
         }
         return p;
     }
@@ -523,14 +566,44 @@ final class Chat {
         return p != null && p.status == Status.CONTACT;
     }
 
-    private int requests() {
-        int n = 0;
+    /** Those who came with the public link and wait for the user's answer, the oldest first. */
+    private List<Peer> waitingStrangers() {
+        List<Peer> out = new ArrayList<>();
         for (Peer p : peers.values()) {
-            if (p.status == Status.REQUEST) {
-                n++;
+            if (p.silent && p.status == Status.REQUEST) {
+                out.add(p);
             }
         }
-        return n;
+        out.sort(Comparator.comparingLong(p -> p.since));
+        return out;
+    }
+
+    /**
+     * If too many strangers wait, the oldest one goes. Its app does not know:
+     * it goes on trying, so an honest person comes back later. If we refused
+     * new ones instead, a flood would keep everybody out for good.
+     */
+    private void makeRoomForRequest() throws IOException {
+        List<Peer> waiting = waitingStrangers();
+        for (int i = 0; i <= waiting.size() - settings.requestsMax; i++) {
+            forget(waiting.get(i));
+            log("REQUEST_DROPPED");
+        }
+    }
+
+    /** As if the peer had never written. Only for someone who shares no group with us. */
+    private void forget(Peer p) throws IOException {
+        String id = p.who.id;
+        Files.deleteIfExists(new File(root, id + CHAT_SUFFIX).toPath()); // first: without it the rest is not loaded
+        Files.deleteIfExists(new File(root, id + SESSION_SUFFIX).toPath());
+        peers.remove(id);
+        outbox.clear(id);
+        media.forget(id);
+        mailboxes.forgetFriend(id);
+        if (net != null) {
+            net.forget(id);
+        }
+        changed(id);
     }
 
     /** The user lets a stranger or a group member in. Groups they invited us to appear now. */
@@ -539,7 +612,14 @@ final class Chat {
         if (p.status == Status.CONTACT || p.status == Status.BLOCKED) {
             return;
         }
-        setStatus(p, Status.CONTACT);
+        boolean wasSilent = p.silent;
+        p.silent = false; // from now on we answer
+        try {
+            setStatus(p, Status.CONTACT);
+        } catch (IOException e) {
+            p.silent = wasSilent;
+            throw e;
+        }
         log("ACCEPT p" + index(id));
         for (Msg m : new ArrayList<>(p.messages)) {
             if (!m.own && m.content.kind == Content.GROUP_STATE) {
@@ -550,19 +630,23 @@ final class Chat {
 
     /**
      * Nothing from this peer is taken, and nothing is sent to it, in shared
-     * groups too. It has our link, so the link is replaced: otherwise the same
-     * person could come back under another name.
+     * groups too. If it may have our public link, the link is replaced:
+     * otherwise the same person could come back under another name.
      */
     synchronized void block(String id) throws Exception {
         Peer p = peers.get(id);
         setStatus(p, Status.BLOCKED);
         mailboxes.forgetDeposits(id);
-        replaceLink();
+        if (!p.invited) {
+            replaceLink();
+        }
         log("BLOCK p" + index(id));
     }
 
     synchronized void unblock(String id) throws Exception {
-        setStatus(peers.get(id), Status.CONTACT);
+        Peer p = peers.get(id);
+        p.silent = false;
+        setStatus(p, Status.CONTACT);
         log("UNBLOCK p" + index(id));
     }
 
@@ -617,9 +701,10 @@ final class Chat {
         changed(id);
     }
 
-    /** A contact link or a channel link, as the user pasted it. */
-    synchronized String addLink(String link) throws Exception {
-        link = link.trim();
+    /** A contact link or a channel link, as the user pasted it: alone or with the text of the invitation around it. */
+    synchronized String addLink(String text) throws Exception {
+        Matcher found = LINK.matcher(text);
+        String link = found.find() ? found.group() : text.trim();
         if (link.startsWith(Channels.LINK_PREFIX)) {
             String id = channels.follow(link);
             changed(id);
@@ -666,14 +751,20 @@ final class Chat {
     }
 
     int index(String id) {
-        return new ArrayList<>(peers.keySet()).indexOf(id) + 1;
+        Peer p = peers.get(id);
+        return p == null ? 0 : p.number;
     }
 
-    /** Every peer the network talks to, hidden ones included, blocked ones not. */
+    /** Whether we may show this peer that we are here: acknowledge, say hello, tell our address. */
+    static boolean answers(Peer p) {
+        return p != null && p.status != Status.BLOCKED && !p.silent;
+    }
+
+    /** Every peer the network talks to, hidden ones included. */
     synchronized String[] ids() {
         List<String> out = new ArrayList<>();
         for (Peer p : peers.values()) {
-            if (p.status != Status.BLOCKED) {
+            if (answers(p)) {
                 out.add(p.who.id);
             }
         }
@@ -727,7 +818,10 @@ final class Chat {
     synchronized String status(String id) {
         Peer p = peers.get(id);
         if (p != null) {
-            return p.status == Status.REQUEST ? Texts.WANTS_TO_WRITE : p.state;
+            return p.status == Status.REQUEST ? Texts.WANTS_TO_WRITE
+                    : p.invited && p.sent.isEmpty() ? Texts.CAME_BY_INVITATION
+                    : p.invite != null && !p.ratchet.confirmed ? Texts.NO_ANSWER_YET
+                    : p.state;
         }
         Groups.Group g = groups.all.get(id);
         if (g != null) {
@@ -935,7 +1029,7 @@ final class Chat {
 
     private byte[] build(Peer p, int seq, boolean announce, String addresses) throws Exception {
         byte[] item = seq > 0 ? sealedItem(p, seq) : null; // null too while we do not know the peer's keys
-        byte[] code = p.ratchet.ready ? null : p.invite;
+        byte[] code = p.invite;
         boolean startKey = !p.ratchet.ready || p.ratchet.unread != null;
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         DataOutputStream d = new DataOutputStream(buf);
@@ -1084,15 +1178,8 @@ final class Chat {
             return Outcome.NOT_FOR_US;
         }
 
-        Peer p = peers.get(from.id);
-        if (p == null) {
-            // A stranger needs the code from our current link.
-            if (code == null || !MessageDigest.isEqual(code, invite) || requests() >= settings.requestsMax) {
-                return Outcome.NOT_FOR_US;
-            }
-            p = peer(from, Status.REQUEST);
-        }
-        if (p.status == Status.BLOCKED) {
+        Peer p = letIn(from, code);
+        if (p == null || p.status == Status.BLOCKED) {
             return Outcome.NOT_FOR_US;
         }
         String id = p.who.id;
@@ -1103,12 +1190,12 @@ final class Chat {
 
         if (d.available() > 0) {
             try {
-                mailboxes.learn(d, from, !route.equals("MAILBOX"));
+                mailboxes.learn(d, from, !route.equals("MAILBOX"), answers(p));
             } catch (Exception e) {
                 log("MAILBOX_HINT_ERROR");
             }
         }
-        if (relay != null && !route.equals("RELAY") && d.available() > 0) {
+        if (relay != null && answers(p) && !route.equals("RELAY") && d.available() > 0) {
             try {
                 relay.learn(d, from);
             } catch (Exception e) {
@@ -1119,6 +1206,24 @@ final class Chat {
             net.seen(id, addresses, route, seq > 0);
         }
         return new Outcome(id, done);
+    }
+
+    /** Who wrote to us; null if it is a stranger without a code that works. */
+    private Peer letIn(Identity from, byte[] code) throws Exception {
+        Peer p = peers.get(from.id);
+        if (code != null && invites.use(code, from.id)) {
+            if (p == null) {
+                p = peer(from, Status.CONTACT);
+                p.invited = true;
+                save(p);
+            } else {
+                acceptRequest(from.id);
+            }
+        } else if (p == null && code != null && MessageDigest.isEqual(code, publicCode)) {
+            makeRoomForRequest();
+            p = peer(from, Status.REQUEST);
+        }
+        return p;
     }
 
     private static byte[] readIf(DataInputStream d, int flags, int flag, int length) throws IOException {
@@ -1162,7 +1267,8 @@ final class Chat {
             p.ack = old;
             throw e;
         }
-        if (!p.ratchet.ready) {
+        if (!p.ratchet.ready || p.invite != null) {
+            p.invite = null; // it came with the item
             Ratchet next = p.ratchet.copy();
             next.works();
             saveRatchet(p, next);
@@ -1614,6 +1720,10 @@ final class Chat {
 
         public List<String> friends() {
             return Arrays.asList(ids());
+        }
+
+        public boolean knows(String peer) {
+            return peers.containsKey(peer);
         }
 
         public List<Mailboxes.Unacknowledged> unacknowledged(String friend) {

@@ -37,6 +37,7 @@ public final class Phone extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Chat chat;
     private FieldLogs fieldLogs;
+    private final BackgroundRights rights = new BackgroundRights(this);
     private boolean active, sending;
     private String peer;
     private LinearLayout contacts;
@@ -74,8 +75,7 @@ public final class Phone extends Activity {
             return;
         }
         Background.start(this); // the transport keeps running after the screen is closed
-        askToNotify();
-        if (!chat.name().isEmpty()) askToStayAwake();
+        if (!chat.name().isEmpty()) explainBackground();
         String saved = state == null ? null : state.getString("peer");
         if (chat.name().isEmpty()) setup();
         else if (saved != null && Arrays.asList(chat.conversations()).contains(saved)) {
@@ -117,6 +117,8 @@ public final class Phone extends Activity {
         Background.screen(this, true);
         if (fieldLogs != null) fieldLogs.event("FOREGROUND");
         active = true;
+        rights.next();
+        Background.logRights(this);
         tick.run();
     }
     @Override protected void onPause() {
@@ -128,33 +130,22 @@ public final class Phone extends Activity {
         super.onPause(); // Keep transport and network callbacks live while sharing links.
     }
     // No onDestroy: the Chat belongs to Background and outlives this screen.
-    /**
-     * Asks once to exempt the app from battery optimization. Without it Android delays our wake-up alarm
-     * in deep sleep, and some manufacturers stop the background service. The system shows the request;
-     * a refusal is remembered and not asked again.
-     */
-    private void askToStayAwake() {
-        PowerManager power = getSystemService(PowerManager.class);
-        SharedPreferences prefs = getSharedPreferences("phone", MODE_PRIVATE);
-        if (power.isIgnoringBatteryOptimizations(getPackageName()) || prefs.getBoolean("asked-battery", false)) return;
-        prefs.edit().putBoolean("asked-battery", true).apply();
-        new AlertDialog.Builder(this).setTitle("Работа в фоне")
-                .setMessage("Чтобы сообщения приходили, когда приложение закрыто, разрешите ему работать без ограничений батареи.")
-                .setNegativeButton("Не сейчас", null)
-                .setPositiveButton("Разрешить", (d, w) -> {
-                    try {
-                        startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                Uri.parse("package:" + getPackageName())));
-                    } catch (ActivityNotFoundException e) {
-                        toast("Откройте настройки батареи вручную");
-                    }
-                }).show();
+    /** Once by itself, after the profile is made; later the card on the first screen reminds. */
+    private void explainBackground() {
+        SharedPreferences saved = getSharedPreferences("phone", MODE_PRIVATE);
+        if (BackgroundRights.complete(this) || saved.getBoolean("explained-background", false)) return;
+        saved.edit().putBoolean("explained-background", true).apply();
+        askForBackground();
     }
-    /** Android 13+ hides the notification of the background service unless the user allows notifications. */
-    private void askToNotify() {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 0);
-        }
+    private void askForBackground() {
+        new AlertDialog.Builder(this).setTitle(Texts.BACKGROUND_TITLE).setMessage(Texts.BACKGROUND)
+                .setNegativeButton("Не сейчас", null)
+                .setPositiveButton("Разрешить", (d, w) -> rights.ask(this::explainMakerSwitch)).show();
+    }
+    private void explainMakerSwitch() {
+        new AlertDialog.Builder(this).setTitle("Ещё один шаг").setMessage(Texts.MAKER_SWITCH)
+                .setNegativeButton("Не сейчас", null)
+                .setPositiveButton("Открыть настройки", (d, w) -> rights.openAppSettings()).show();
     }
     @Override public void onBackPressed() {
         if (peer != null) home(); else super.onBackPressed();
@@ -254,7 +245,7 @@ public final class Phone extends Activity {
             catch (Exception e) { toast("Не удалось сохранить профиль. Проверьте имя."); return; }
             Background.start(this);
             home();
-            askToStayAwake();
+            explainBackground();
         });
     }
     private String modeTitle() { return chat.internet() ? "Интернет и локальная сеть  ·  Изменить" : "Только локальная сеть  ·  Изменить"; }
@@ -283,10 +274,11 @@ public final class Phone extends Activity {
         label(profile, chat.name(), 24, WHITE, true);
         mode = button(modeTitle(), false, v -> settings());
         block(profile, mode, 12);
-        action(body, "Моя ссылка", false, v -> myLink());
-        action(body, "Добавить из буфера", true, v -> addPeer());
+        action(body, Texts.INVITE, true, v -> invite());
+        action(body, "Добавить из буфера", false, v -> addPeer());
         action(body, "Новая группа", false, v -> newGroup());
         action(body, "Новый канал", false, v -> newChannel());
+        action(body, Texts.PUBLIC_LINK_TITLE, false, v -> publicLink());
         label(body, "Чаты", 24, INK, true);
         contacts = layout(false, 0);
         block(body, contacts, 0);
@@ -297,6 +289,7 @@ public final class Phone extends Activity {
         action(body, "Поделиться логами", false, v -> shareLogs());
     }
     private void refreshContacts() {
+        boolean silentWhenClosed = !BackgroundRights.complete(this), flooded = chat.tooManyRequests();
         List<String> rows = new ArrayList<>();
         for (String id : chat.conversations()) {
             rows.add(id);
@@ -304,10 +297,14 @@ public final class Phone extends Activity {
             rows.add(chat.status(id));
             rows.add(Integer.toString(chat.unread(id)));
         }
-        if (rows.equals(previous)) return;
-        previous = rows;
+        List<String> shown = new ArrayList<>(rows);
+        shown.add(silentWhenClosed + " " + flooded);
+        if (shown.equals(previous)) return;
+        previous = shown;
         contacts.removeAllViews();
-        if (rows.isEmpty()) label(contacts, "Здесь пока нет чатов. Отправьте свою ссылку собеседнику или скопируйте его ссылку либо ссылку на канал и нажмите «Добавить из буфера».", 15, MUTED, false);
+        if (silentWhenClosed) warning(Texts.BACKGROUND_MISSING, "Разрешить", this::askForBackground);
+        if (flooded) warning(Texts.TOO_MANY_REQUESTS, Texts.REJECT_ALL, this::rejectAll);
+        if (rows.isEmpty()) label(contacts, "Здесь пока нет чатов. Нажмите «Пригласить друга» и отправьте ему приглашение. Если приглашение или ссылку на канал прислали вам, скопируйте сообщение и нажмите «Добавить из буфера».", 15, MUTED, false);
         for (int i = 0; i < rows.size(); i += 4) {
             String id = rows.get(i), count = rows.get(i + 3);
             LinearLayout card = layout(true, 14);
@@ -328,14 +325,32 @@ public final class Phone extends Activity {
             block(contacts, card, 8);
         }
     }
-    private void myLink() {
-        linkDialog("Моя ссылка", chat.linkAdvice(), chat.link()).setNegativeButton("Заменить", (d, w) -> replaceLink()).show();
+    private void warning(String text, String button, Runnable click) {
+        LinearLayout card = layout(false, 14);
+        card.setBackground(shape(WHITE, 18));
+        label(card, text, 15, INK, false);
+        action(card, button, true, v -> click.run());
+        block(contacts, card, 8);
+    }
+    private void rejectAll() {
+        new AlertDialog.Builder(this).setTitle("Отклонить все запросы?").setMessage(Texts.REJECT_ALL_EXPLAINED)
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Отклонить", (d, w) -> background(() -> chat.rejectAllAndReplaceLink(), "Не удалось отклонить запросы", this::home))
+                .show();
+    }
+    private void invite() {
+        String[] link = new String[1];
+        background(() -> link[0] = chat.invitation(), "Не удалось создать приглашение",
+                () -> linkDialog(Texts.INVITE, chat.linkAdvice(true), Texts.invitation(link[0])).show());
+    }
+    private void publicLink() {
+        linkDialog(Texts.PUBLIC_LINK_TITLE, chat.linkAdvice(false), chat.link()).setNegativeButton("Заменить", (d, w) -> replaceLink()).show();
     }
     private void replaceLink() {
         new AlertDialog.Builder(this).setTitle("Заменить ссылку?")
                 .setMessage(Texts.REPLACE_LINK)
                 .setNegativeButton("Отмена", null)
-                .setPositiveButton("Заменить", (d, w) -> background(() -> chat.replaceLink(), "Не удалось заменить ссылку", this::myLink))
+                .setPositiveButton("Заменить", (d, w) -> background(() -> chat.replaceLink(), "Не удалось заменить ссылку", this::publicLink))
                 .show();
     }
     private void showLink(String title, String advice, String link) {
@@ -638,7 +653,7 @@ public final class Phone extends Activity {
         shownEntries = list;
         entriesView.removeAllViews();
         if (list.isEmpty()) {
-            label(entriesView, chat.canWrite(peer) ? "Начните разговор — напишите первое сообщение." : chat.isRequest(peer) ? "Сообщений пока нет." : "В канале пока нет постов.", 16, MUTED, false);
+            label(entriesView, chat.canWrite(peer) ? "Начните разговор — напишите первое сообщение." : chat.isRequest(peer) ? Texts.REQUEST_WITHOUT_TEXT : "В канале пока нет постов.", 16, MUTED, false);
         }
         for (Chat.Entry e : list) block(entriesView, entryView(e), 8);
         ScrollView scroll = history;

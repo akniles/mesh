@@ -12,8 +12,9 @@ import java.util.List;
  * The link a user gives to a new contact. It holds:
  *
  * - who the user is: the key and the name;
- * - an invite code. A stranger is let in only with the current code, so
- *   changing the code makes all links given out before useless;
+ * - a code. In a personal invitation it is new each time and lets one person
+ *   in (see Invites). In the public link it is always the same and only lets
+ *   people ask; changing it makes all public links given out before useless;
  * - the session identity and the start key, so the very first message is
  *   already encrypted with keys that change (see Ratchet);
  * - the user's mailbox nodes, so that message can be left there at once. The

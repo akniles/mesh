@@ -34,6 +34,14 @@ final class MediaFiles {
         return new File(dir, author + "-" + Identity.b64(mediaId));
     }
 
+    /** Deletes the pictures of someone we do not know any more. */
+    void forget(String author) throws IOException {
+        File[] files = dir.listFiles((d, name) -> name.startsWith(author + "-"));
+        for (File f : files == null ? new File[0] : files) {
+            Files.deleteIfExists(f.toPath());
+        }
+    }
+
     /** Bytes we have of a picture; equal to its total size once it is complete. */
     long have(String author, byte[] mediaId) {
         long length = file(author, mediaId).length();
