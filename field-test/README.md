@@ -1,90 +1,112 @@
-# Полевой тест Mesh
+# Field test: a week with real people
 
-Люди неделю переписываются в тестовой версии. Она сама отправляет журнал на ваш сервер, а отчёт говорит, можно ли принять версию. Почему условия именно такие — в [ACCEPTANCE.md](../mobile/direct/ACCEPTANCE.md).
+This directory has everything to find out whether the Mesh app works in real life. Ten people write to each other for a week with a special build of the app. The app sends a log to your server, and a report says whether the version can be accepted.
 
-В журнале есть время, модель устройства, мобильный оператор, номера сообщений и то, какие устройства между собой переписываются. Текста, имён, ссылок, ключей и адресов нет. Сам сервер видит IP-адрес того, кто к нему подключился, но не записывает его.
+This page is for the organizer. Why the test has these conditions is explained in [ACCEPTANCE.md](../mobile/direct/ACCEPTANCE.md#the-field-test-where-the-numbers-come-from).
 
-## Кто и сколько нужно
+**What the log contains:** time, device model, mobile operator, numbers of messages, and which devices write to each other. It has no texts, names, links, keys or IP addresses. The server sees the IP address of whoever connects but does not save it.
 
-**10 человек на неделю, каждый пишет в общую группу по 15 сообщений и одной картинке в день.**
+## People and devices
 
-| Что | Сколько | Почему |
+**You need 10 people for a week. Each of them writes about 15 messages and sends one picture a day to a common group.**
+
+| What | How many | Why |
 |---|---|---|
-| Android 9 или новее | 8: по два на каждого из четырёх больших операторов | Тогда есть все 10 сочетаний операторов, и внутри одного тоже |
-| Windows | 2, на домашнем интернете | Проверить вторую систему |
-| Открытые узлы | хотя бы 2 из 10 | Без них почта через узлы не работает, а двое на мобильном интернете могут не соединиться вовсе |
-| Сообщения | 15 в день от человека, 7 дней | Сообщение в группу идёт каждому отдельно. 10 человек × 105 сообщений × 9 получателей = 9450 доставок, по 105 в каждую сторону каждой пары |
+| Android 9 or newer | 8: two on each of four mobile operators | This gives all 10 combinations of operators, including two people on the same one |
+| Windows | 2, on home internet | To check the second system |
+| Open nodes, explained below | At least 2 of the 10 | Without them messages cannot be kept for people who are offline, and two people on mobile internet may not connect at all |
+| Messages | 15 per person per day, for 7 days | A group message is sent to every member separately. 10 people × 105 messages × 9 recipients = 9,450 deliveries: 105 in each direction of each pair. Pictures come on top |
 
-**Открытый узел** — устройство дома на Wi-Fi или кабеле, у которого провайдер даёт белый IP. На роутере откройте порт 42188, TCP и UDP, на это устройство. Договоритесь об этом с двумя участниками заранее. В отчёте у таких устройств в столбце «узел» стоит «да».
+An **open node** is a device that others can connect to from the internet. It can keep encrypted messages for people who are offline. For this it needs a home connection, by Wi-Fi or cable, with a public IP address. On the router, forward port 42188, both TCP and UDP, to this device. Arrange this with two participants before the test starts. In the report such devices have «да» (yes) in the column «узел» (node).
 
-**Меньше людей.** Отчёту хватит 28 пар, где дошло не меньше 100 сообщений в каждую сторону: это 8 человек, двое могут отвалиться. Меньше восьми — не все сочетания операторов.
+**With fewer people.** The report needs 28 pairs with at least 100 delivered messages in each direction. Eight people make 28 pairs, so two of the ten may drop out. With fewer than eight people some combinations of operators are missing.
 
-**Что докажет ноль потерь.** Из 9450 доставок теряется, скорее всего, меньше 0,03%. Но потери обычно идут не по одной, а у конкретной пары в конкретной сети. Поэтому честнее считать пары: ноль проблемных из 45 значит, что проблемных, скорее всего, меньше 7%. Чтобы сказать больше, нужны ещё люди, а не сообщения.
+**What "nothing was lost" would prove.** If none of 9,450 messages is lost, the real share of lost messages is most likely below about 0.03%. But losses usually come together, in one pair and one network, so it is more honest to count pairs. If none of 45 pairs has a problem, then most likely fewer than 7% of all pairs would have one. To say more you need more people. More messages do not help.
 
-## Организатору
+## Preparing
 
-Нужны: сервер с Linux, systemd и Python 3.8+, вход на него по ssh под root или с sudo без пароля; на своём компьютере — Docker, curl и openssl.
+You need a server with Linux, systemd and Python 3.8 or newer, and ssh access to it as root or with `sudo` without a password. On your own computer you need Docker, curl and openssl.
 
 ```bash
-bash field-test/setup.sh 203.0.113.7               # адрес вашего сервера; один раз
+bash field-test/setup.sh 203.0.113.7               # the address of your server; once
 bash field-test/server.sh install root@203.0.113.7
-bash field-test/build.sh                           # около 10 минут, результат в dist/
+bash field-test/build.sh                           # about 10 minutes, the result is in dist/
 ```
 
-После этого:
+Then:
 
-1. Сохраните копию `field-test/private/` в другом надёжном месте. Там ключ подписи: без него участники не смогут обновиться. В git эта папка не попадает.
-2. Откройте на сервере TCP-порт 8766.
-3. Поставьте 0.7 на два своих устройства, обменяйтесь ссылками и десятком сообщений. Затем `bash field-test/server.sh report root@203.0.113.7`. Отчёт напишет «мало данных», но оба устройства и все сообщения в нём должны быть. Если нет — раздавать рано.
-4. Поверх 0.7 поставьте 0.7.1 и убедитесь, что чаты на месте.
+1. Copy `field-test/private/` to a second safe place. It has the key that signs the app. Without it participants cannot update. Git ignores this directory.
+2. Open TCP port 8766 on the server.
+3. Install version 0.7 on devices of your own and do the [first check](#first-check-with-three-devices) below. Then run `bash field-test/server.sh report root@203.0.113.7`. The report will say that there is not enough data, but all your devices and messages must be in it. If they are not, do not give the app to anyone yet.
+4. Install 0.7.1 over 0.7 and check that the chats are still there.
 
-| День | Что делаете |
+0.7 and 0.7.1 are built from the same code and differ only in the number. This tests the update itself: the signature, the key that protects the files, and the chats on the disk. To build another version, run `bash field-test/build.sh 0.8`.
+
+The clients have been built, but nobody has started them on real devices yet, so step 3 matters.
+
+## First check with three devices
+
+Take two phones with different mobile operators and a laptop, and make a private chat for each pair. Use only invented texts.
+
+1. **Local network.** All devices are in one Wi-Fi network, internet use is off. Send five messages from a phone to the laptop. All arrive, in order, and are confirmed.
+2. **Internet.** Allow internet use and move the devices to different networks. Send messages in both directions in every pair. In the log look at the way they came: `UDP` is direct, `MAILBOX` is through another device. Count how often a public server was needed (`BROKER_HELLO`).
+3. **No connection.** Turn off the network on one phone. Send it five messages from the other one and restart the sender's app. Give the first phone mobile data, and later Wi-Fi. All five messages arrive, each once.
+4. **Third device off.** Repeat step 3 while the laptop is switched off. If the laptop was the only device that could keep messages, they arrive only when both phones are online.
+5. **Logs.** Export the logs of all devices with «Поделиться логами» (Share logs) and check that there is nothing private in them. Do not publish them.
+
+For every pair write down the conditions, how many messages were sent, how many arrived within 60 seconds after the network was back, how many arrived twice, the time until the first message and the last confirmation, and which numbers never arrived. Count failed attempts too. Messages do not expire after 60 seconds: this is only the time in which you count.
+
+## The week
+
+| Day | What you do |
 |---|---|
-| 1 | Раздаёте `Mesh-Field-Test-0.7.apk` и `Mesh-Field-Test-0.7-win64.exe`. Меняетесь ссылками с каждым и создаёте общую группу. Вечером в отчёте должны быть все устройства |
-| 4 | Половине раздаёте 0.7.1, на следующий день — остальным |
-| 7 | Просите всех одновременно открыть приложение на 15 минут при хорошем интернете. Потом запускаете отчёт |
+| 1 | Give people `Mesh-Field-Test-0.7.apk` or `Mesh-Field-Test-0.7-win64.exe`. Send each of them a personal invitation: press «Пригласить друга» (Invite a friend) once for every person, because an invitation works only once. When all of them are in your list, create the common group. In the evening all devices must be in the report |
+| 4 | Give 0.7.1 to half of the people, and to the others on the next day |
+| 7 | Ask everyone to open the app at the same time for 15 minutes with a good connection. Then run the report |
 
-Код для сервера зашит в приложения, участникам его вводить не надо. Поэтому раздавайте файлы только участникам: кто достанет код, сможет прислать ложные события. Прочитать журнал с этим кодом нельзя.
+The code for your server is inside the app, so participants do not have to enter it. Give the files only to participants: whoever extracts the code can send false events. The code does not let anyone read the log.
 
-## Участникам
+## Text for the participants
 
-Это можно переслать как есть.
+You can send this as it is, or translate it. The app is in Russian, so the buttons are quoted.
 
-> 1. Установите файл. Android спросит разрешение на установку из этого источника, Windows предупредит о неизвестном издателе: «Подробнее» → «Выполнить в любом случае».
-> 2. Введите имя, включите «Связь через интернет». Разрешите уведомления и работу в фоне.
-> 3. «Моя ссылка» → отправьте её мне. Мою добавьте кнопкой «Добавить из буфера».
-> 4. Неделю пишите в общую группу: примерно 15 сообщений и одну картинку в день. Ходите с телефоном как обычно: дом, улица, метро. Хотя бы раз перезагрузите его.
-> 5. Когда пришлю новую версию, поставьте её поверх. **Старую не удаляйте:** с ней пропадут чаты.
-> 6. В последний день в назначенное время откройте приложение на 15 минут.
+> 1. Install the file. Android asks you to allow installation from this source. Windows warns about an unknown publisher: choose «Подробнее» (More info), then «Выполнить в любом случае» (Run anyway).
+> 2. Enter your name and tick «Связь через интернет» (Connect over the internet; on Windows «Разрешить связь через интернет»). On Android, press «Разрешить» (Allow) when the app explains work in the background, and go through all the settings it opens. If a card about missing permissions stays on the first screen, tell me.
+> 3. I send you an invitation, a message that is only for you. Copy the whole message, press «Добавить из буфера» (Add from clipboard) and write me a word. Then I add you to the common group.
+> 4. For a week, write to the common group: about 15 messages and one picture a day. Carry the phone as usual: home, street, underground. Restart it at least once.
+> 5. When I send you a new version, install it over the old one. **Do not remove the old one:** your chats would be deleted with it.
+> 6. On the last day, open the app at the agreed time for 15 minutes.
 >
-> Приложение само отправляет мне журнал: время, модель устройства, оператора, с какими устройствами вы переписываетесь и дошли ли сообщения. Текста и имён в нём нет. Выключить можно в «Диагностике теста».
+> The app sends me a log by itself: time, device model, mobile operator, which devices you write to, and whether the messages arrived. It has no texts and no names. You can turn this off in «Диагностика теста» (Test diagnostics).
 
-## Отчёт
+## The report
 
 ```bash
 bash field-test/server.sh report root@203.0.113.7
 ```
 
-- **ПРИНЯТО** — ничего не потеряно, не пришло дважды и не пропало после перезапусков и обновления, шифрование ни у кого не сбилось, журналы полные. Остались [ручные проверки](../mobile/direct/ACCEPTANCE.md#что-проверяет-человек).
-- **НЕ ПРИНЯТО** — ниже названы устройства, пары и номера сообщений. Заберите базу командой `bash field-test/server.sh fetch root@203.0.113.7`: по ней ищем причину.
-- **МАЛО ДАННЫХ** — ниже сказано, чего не хватает. Тест продолжается.
+The report is in Russian. It ends with one of three results:
 
-Строка в таблице пар — одно направление. «В пути» значит, что получатель ещё не был в сети после отправки. Сообщение считается потерянным, если и через 15 минут после него оба устройства выходили на связь с сервером, а оно не дошло.
+- **«ПРИНЯТО» (accepted).** Nothing was lost, nothing arrived twice, nothing disappeared after restarts and the update, encryption never had to start again, and the logs are complete. What remains is [checked by hand](../mobile/direct/ACCEPTANCE.md#what-a-person-checks).
+- **«НЕ ПРИНЯТО» (not accepted).** Below it are the devices, pairs and message numbers with a problem. To look for the cause, copy the database with `bash field-test/server.sh fetch root@203.0.113.7`.
+- **«МАЛО ДАННЫХ» (not enough data).** Below it is what is missing. The test goes on.
 
-Время доставки точно до нескольких секунд: часы устройств отчёт сверяет по часам сервера.
+In the table of devices, «работает в фоне» (works in the background) says «нет» (no) if a phone lacks a permission, so messages may wait until its owner opens the app. Ask this person to press «Разрешить» (Allow) on the first screen. This does not fail the test.
 
-**Повторный тест.** Задайте новое имя базы, `MESH_FIELD_RUN=second`, во всех командах `server.sh`, начиная с `install`. Старая база останется на сервере.
+Each row in the table of pairs is one direction. The column «в пути» (on the way) counts messages that did not arrive but are not lost: the recipient may not have been online since they were sent. A message counts as lost when both devices contacted the server at least 15 minutes after it was sent, and it still has not arrived.
 
-## Как устроено
+Delivery times are exact to a few seconds, because the report corrects the clocks of the devices by the clock of the server.
 
-| Файл | Что делает |
+**To repeat the test**, choose a new name for the database, for example `MESH_FIELD_RUN=second`, and put it before every `server.sh` command, starting with `install`. The old database stays on the server.
+
+## The files
+
+| File | What it does |
 |---|---|
-| `setup.sh` | создаёт код, сертификат сервера и ключ подписи |
-| `build.sh`, `build-inside.sh`, `Dockerfile` | собирают клиенты; версии и хеши инструментов — в [tools.txt](../mobile/direct/tools.txt) и [libs.txt](../mobile/direct/libs.txt) |
-| `server.sh`, `install.sh`, `mesh-field.service` | ставят сервер и достают из него отчёт |
-| `collector.py` | принимает события; сохраняет только те, что есть в списке `EVENT` |
-| `report.py` | считает и выносит решение |
+| `setup.sh` | Creates the code, the certificate of the server and the signing key |
+| `build.sh`, `build-inside.sh`, `Dockerfile` | Build the apps. Versions and hashes of all tools are in [tools.txt](../mobile/direct/tools.txt) and [libs.txt](../mobile/direct/libs.txt) |
+| `server.sh`, `install.sh`, `mesh-field.service` | Set up the server and get the report from it |
+| `collector.py` | Receives events. It saves only events from the list `EVENT`, so a text or an address cannot get into the database by mistake |
+| `report.py` | Counts and decides |
 
-0.7 и 0.7.1 собираются из одного кода и отличаются только номером. Так проверяется само обновление: подпись, ключ в Keystore, чаты на диске. Другая версия — `bash field-test/build.sh 0.8`.
-
-Сервер хранит события 30 дней, но не больше двух миллионов; это меняется параметрами `collector.py serve`. Устройство без связи копит до 50 000 событий.
+The server keeps events for 30 days and at most two million of them. You can change both with options of `collector.py serve`. A device without a connection stores up to 50,000 events.

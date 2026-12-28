@@ -1,91 +1,82 @@
-# Mesh: verified results and open limits
+# Results: the app in a simulated local network, December 18, 2026
 
-This records the December 18, 2026 experimental snapshot. The application
-benchmarks run the actual Java Mesh core, including its protocol and local
-persistence, over simulated UDP. The million-node runs measure the network
-scheduler and the workload generator separately. No internet-scale delivery
-or capacity claim follows from these runs.
+**Questions.** Does a device need more traffic when the network grows? Do more messages arrive if common contacts keep copies?
 
-## Fixed load per node: actual application
+**Answers.** Traffic per device stayed the same from 100 to 1,000 devices. Copies delivered 1.5% more messages in time and needed more than four times the traffic, so they were not turned on in the ordinary app.
 
-One seed, fixed sparse contact/radio graph per size, 10 s warm-up, 20 s of
-offers, 5 s drain. About two text messages per sender. The entire offered
-cohort is scored from enqueue; it includes offline endpoints. UDP bytes include
-protocol traffic, broadcast fan-out and datagrams dropped after emission;
-they exclude WAN/L2/IP overhead. The byte window is measurement plus drain.
+**Does it still apply?** Partly. The runs used version 0.4, before mailbox nodes and before the change in [mesh-route-readiness.md](mesh-route-readiness.md) that sends messages sooner. The conclusion about copies on contacts is still the reason why the app uses [mailbox nodes](../mobile/direct/MAILBOXES.md) instead. The numbers for delivery are outdated.
 
-| Clients | Offers | Saved by 1 s | Saved by 5 s | Sender ACK by 5 s | Mean UDP payload per client |
+**What the runs do not show.** They used the real app with its files and encryption, but the network was simulated: a local network without internet, mobile operators or phones that sleep. Many devices were offline on purpose. The numbers are not a forecast for real use.
+
+"Traffic" below means the bytes in UDP packets, including searching for devices, repeats and lost packets, without the headers that the network adds.
+
+## The same number of messages per device
+
+One run for each size. Every device wrote about two messages in 20 seconds. All messages count, also those to devices that were offline.
+
+| Devices | Messages | Saved by the recipient in 1 s | Saved in 5 s | Confirmed to the sender in 5 s | Traffic per device |
 |---:|---:|---:|---:|---:|---:|
 | 100 | 203 | 12 | 46 | 41 | 9.68 kB |
 | 300 | 565 | 32 | 125 | 114 | 9.28 kB |
 | 1,000 | 1,979 | 118 | 492 | 437 | 9.40 kB |
 
-Direct-only cases. At 1,000, 24.9% of all offered messages were saved within
-5 s. This mixed-availability cohort is not the proposed foreground/warm
-cohort in the acceptance plan. It does not show that live-chat latency goals
-are met. These measurements show similar per-device traffic for three sizes
-on this fixture, not an asymptotic or production guarantee. On the exact
-100-client workload, packed relays also saved 46 and ACKed 41 by 5 s,
-while bytes increased from 0.97 to 2.83 MB.
+With 1,000 devices about 25% of all messages were saved within 5 seconds. Most of the others had no way to arrive in this time: [mesh-path-and-replication.md](mesh-path-and-replication.md) counts how many. Three sizes with one run each do not prove that traffic stays the same in larger networks.
 
-[Method and rerun commands](mesh-steady-load.md) · [Raw CSV](runtime/steady-app-results.csv)
+With 100 devices, copies on contacts did not change the result (46 saved, 41 confirmed), while total traffic grew from 0.97 to 2.83 MB.
 
-## Relay and churn: separate growth benchmarks
+The method is in [mesh-steady-load.md](mesh-steady-load.md), the data in [steady-app-results.csv](runtime/steady-app-results.csv).
 
-Three seeds grew to 1,000 clients each and replayed the same 25,739 offers
-across policies. With a 30 s enqueue-relative deadline:
+## Copies on common contacts
 
-| Policy | Saved | Sender ACK | Simulated UDP payload |
+Three networks grew to 1,000 devices each. The same 25,739 messages were sent with each way of delivery. This table counts what happened within 30 seconds after a message was written.
+
+| Way of delivery | Saved | Confirmed | Traffic |
 |---|---:|---:|---:|
-| Direct-only | 14,527 | 13,899 | 161.9 MB |
-| Eager two-copy relay | 14,905 | 14,145 | 797.8 MB |
-| Same schedule, smaller packed packets | 14,905 | 14,145 | 696.8 MB |
+| Only direct | 14,527 | 13,899 | 161.9 MB |
+| Two copies on contacts (`eager`) | 14,905 | 14,145 | 797.8 MB |
+| The same with smaller packets (`packed`) | 14,905 | 14,145 | 696.8 MB |
 
-Packing saved 12.7% vs eager at identical delivery/ACK timestamps. Packed
-still cost ~4.3× direct traffic for 378 additional on-time saves, about
-1.47 percentage points. Packet byte totals can vary slightly with signature
-length. This replay used local ECDH memoization for identical key pairs to
-speed up the experiment; it was not a CPU-throughput test and the app does
-not use that benchmark cache.
+Smaller packets saved 12.7% of the traffic, and every message arrived at exactly the same moment. Two other variants, `paced` and `compact`, sent less often and changed the delivery times, so they are not compared here. To save computing time, these runs remembered shared encryption keys, which the app does not do. They say nothing about the load on the processor.
 
-In the separate one-seed changing-network replay (8,643 offers), direct →
-packed moved 30 s saves from 3,881 to 4,017 and traffic from 47.8 to 189.5 MB.
-The optimistic physical-path oracle found 8,461 potentially reachable within
-30 s; it assumes minimum latency, no loss, no contention and advance knowledge
-of future contacts. It is an upper reference for that scenario, not the
-protocol's view or a measure of WAN reachability. Neither relay comparison
-justifies enabling it by default.
+The commands are in [README.md](README.md#copies-on-common-contacts), the data in [relay-1000-results.csv](runtime/relay-1000-results.csv).
 
-[Relay replay CSV](runtime/relay-1000-results.csv) · [Changing network CSV](runtime/churn-nfr-results.csv) · [Model details](mesh-nfr.md)
+## A network whose quality changes
 
-## One million: isolated model measurements
+In the runs above, links appeared and disappeared with constant probabilities. Here one network also had good and bad periods: in a bad period devices go offline more often, links are rarer and more packets are lost. One run with 8,643 messages for each case, counted within 30 seconds:
 
-- **Workload generator:** 1,998,776 offers across 1M senders in 40 slots.
-  Mean ≈2 per sender; the first 100 senders retained the same offer-time
-  fingerprint across 100, 300, 1,000 and 1M. No delivery was simulated by
-  this workload audit.
-- **Network scheduler:** 1M nodes, 2M candidates, 120 ticks. For ordinary
-  event rates, median tick-loop times were 7.98 s dense and 7.23 s sparse;
-  for rare events, 5.49 s and 0.197 s. Peak RSS about 80 MiB. This fixture
-  excludes application instances, crypto, disk, routing and packet delivery.
+| Network | Only direct | With copies (`packed`) |
+|---|---|---|
+| Constant quality | 4,829 saved, 53.5 MB | 4,976 saved, 232.4 MB |
+| Good and bad periods | 3,881 saved, 47.8 MB | 4,017 saved, 189.5 MB |
 
-[Load audit](runtime/steady-load-audit.csv) · [Scaling method](mesh-simulator-scale.md) · [Scheduler CSV](runtime/scheduler-scale-results.csv)
+In the network with bad periods, 8,461 messages could have arrived in time if every device had known the future, nothing was lost, and any device could pass messages on. The app reached 45.9% of these directly and 47.5% with copies. This upper limit is generous. It does not mean that the app could reach it.
 
-## What is still open
+```sh
+bash sim/runtime/run.sh growth --seed 42 --send .50 --deadline-ms 5000 \
+  --observe-ms 0 --link-model flapping --messages-csv /tmp/mesh-nfr-replay.csv
+for profile in fixed drift; do
+  for policy in off packed; do
+    bash sim/runtime/run.sh growth --seed 42 --profile "$profile" \
+      --relay "$policy" --relay-underlay 2 --background false --oracle true \
+      --replay-csv /tmp/mesh-nfr-replay.csv --profile-csv "/tmp/mesh-$profile-$policy.csv"
+  done
+done
+```
 
-- Scripted checks exercise durable relay delivery across restarts, one failed
-  replica, and delayed/lost ACKs. They do not establish end-to-end availability
-  across carriers or mobile OS background behavior.
-- Stale endpoint repair, guaranteed short paths, and operating at k=2 during
-  churn remain acceptance criteria. Two durable copies alone do not prove
-  k-vertex-connectivity or independent failure domains.
-- The full runner still pumps all clients periodically and the client
-  rewrites conversation history on save. The sparse event sampler and bounded
-  oracle reduce test overhead; a million real-core clients, hardware phone
-  latency and 8-billion-account deployment capacity remain unverified.
+`--profile fixed` is constant quality, `drift` is good and bad periods. In both, a packet sent over the same link in the same millisecond has the same luck, whatever the app does, so the comparison is fair. `--oracle true` calculates the upper limit. The data are in [churn-nfr-results.csv](runtime/churn-nfr-results.csv).
 
-[Proposed acceptance tests and latency budgets](mesh-acceptance.md)
+## A million devices, without the app
 
-## Follow-up diagnostic
+Two parts of the simulator were tested alone, to see whether they could handle a million devices:
 
-[Current path hints, send timing, and one versus two relay grants](mesh-path-and-replication.md) isolate discovery and retry scheduling on paired traces at 300 clients.
+- **The generator of messages** made 1,998,776 messages for a million senders, about two for each. The first 100 senders wrote at the same moments in a network of any size ([steady-load-audit.csv](runtime/steady-load-audit.csv)). No message was delivered in this test.
+- **The simulation of the network** ran 120 steps with a million devices and two million possible links in 7.2 seconds, or 0.2 seconds when events are rare, with about 80 MiB of memory. There was no app, encryption, disk or packets in it ([details](mesh-simulator-scale.md)).
+
+A million copies of the real app were never simulated.
+
+## What stayed open
+
+- Delivery on real phones, with different operators and in the background.
+- What happens after a device changes its address, and whether there are always short ways between devices.
+- Two copies on two devices do not mean that both will not fail together.
+- The app saves the whole chat again after every message. This is still so in 0.7: see P2-1 in [ISSUES.md](../mobile/direct/ISSUES.md).

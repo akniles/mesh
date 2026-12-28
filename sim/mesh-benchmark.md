@@ -1,4 +1,10 @@
-# Mesh algorithm benchmark
+# How to compare two versions of the app fairly
+
+**Question.** Did a change in the app improve delivery, and what does it cost in traffic?
+
+**Answer.** This benchmark runs the real app in a simulated local network and gives the same devices, the same messages and the same network events to each variant. The result is one table row per variant, situation and random run.
+
+**Does it still apply?** The tool works with the current code. The stored reference below was measured on December 19, 2026, before the app started to send messages sooner ([mesh-route-readiness.md](mesh-route-readiness.md)). Measure a new reference before you compare anything. The app runs in local mode, so mailbox nodes, internet connections and brokers are **not** part of this benchmark.
 
 ```sh
 bash sim/runtime/run.sh benchmark --self-test
@@ -6,107 +12,48 @@ bash sim/runtime/run.sh benchmark > scorecard.csv
 bash sim/runtime/run.sh benchmark --nodes 300 --seeds 51,52,53 --scenarios churn > holdout.csv
 ```
 
-## Baseline
+## What is compared
 
-The default command scores **field-main**: the current Java client core with
-the same `Chat.enableRelay()` call and untouched relay settings as the Android
-and Windows **Mesh Field Test** builds. At the pinned baseline, clients
-advertise up to two potential relays and use the default relay frame format.
-A relay candidate can hold a sealed copy; a candidate does not imply a
-durable copy, delivery, or a lifetime limit. Direct delivery remains enabled.
+Variants (`--algorithms`):
 
-Each row represents one algorithm, scenario and seed. The regular builds
-do not enable peer relay; to test their LAN-only behavior, select
-`standard-main`. The packed encoding and capped candidate counts are
-experimental variants; opt in explicitly:
+- `field-main`, the default: the app as in the field test build, where up to two common contacts may keep a copy of a message;
+- `standard-main`: the ordinary app in a local network, without such copies;
+- `packed-1`, `packed-2`: experiments with smaller packets and one or two copies.
 
 ```sh
 bash sim/runtime/run.sh benchmark --algorithms field-main,standard-main,packed-1,packed-2
 ```
 
-The benchmark uses virtual UDP with internet mode off for all variants.
-It runs the protocol code, not the Android/Windows app UI or transport stack.
+Situations (`--scenarios`):
 
-## Score
+- `stable`: all devices are online, and nothing is lost;
+- `churn`: devices go offline and come back, links change, packets are lost, and there are good and bad periods.
 
-The primary quality coordinate is **delivery_5s**, in [0, 1]: the fraction of all
-offered messages saved by the recipient within 5 seconds of the user's send.
-The clock starts at enqueue, including sends made offline. Every offer gets a
-full 30-second observation window, so there is no end-of-run censoring. Give
-**delivery_1s** for interactive speed and **delivery_30s** for recovery. The origin's
-end-to-end ACK is scored separately at 5 and 30 seconds; relay custody receipts
-are not deliveries or end-to-end ACKs.
+The default is 32 devices and two random runs. The network first runs for 10 seconds without messages. Then for 10 seconds each device writes a message with a probability of 10% every half second. After that the network runs for 30 more seconds, so every message has 30 seconds to arrive.
 
-The two endpoint availability slices use availability at send. They answer
-different questions from the global score and never change its denominator.
-A blank slice has no offers; it is not zero. Both endpoints online says nothing
-about whether a route exists or has been discovered.
+## What the columns mean
 
-## Costs
+**Quality.** `delivery_5s` is the main number: the share of all messages that the recipient saved within 5 seconds after they were written, from 0 to 1. Messages written or received by offline devices count too. `delivery_1s` shows the speed, `delivery_30s` how well the app recovers. `ack_5s` and `ack_30s` count confirmations that reached the sender. Two more columns count only messages between two devices that were online, or with one offline. An empty value there means that there were no such messages.
 
-- `udp_payload_B_per_offer`: UDP payload bytes emitted per user offer in the
-  measurement window and drain, including retries, discoveries, relay protocol,
-  keep-alives and attempts that never get through. A broadcast counts once at
-  the application's UDP boundary, regardless of neighbor count. Includes
-  application framing; excludes IP, radio/MAC overhead and retransmissions below UDP.
-- `udp_calls_per_offer`: calls at that same boundary per offer.
-- `p95_udp_payload_B_per_node_min`: 95th percentile across nodes of their mean
-  per-minute byte rate over measurement plus drain, not a burst-rate percentile.
-- `peak_routing_records_per_node` and `peak_mail_entries_per_node`: sampled
-  peak counts at app pumps, not memory bytes, disk traffic or CPU cost.
+**Cost.** `udp_payload_B_per_offer` is the number of bytes sent per written message, with repeats, searching and lost packets, without network headers. It is calculated per written message, and not per delivered one, so that dropping messages does not look cheap. `udp_calls_per_offer` counts packets. `p95_udp_payload_B_per_node_min` shows the traffic of a busy device: 95% of devices have less. The `peak_…` columns count records in memory.
 
-The primary cost is input-normalized so it does not reward quietly dropping
-demand. To select a policy, set the minimum delivery_5s and delivery_30s on
-each required scenario, then minimize udp_payload_B_per_offer among policies
-that meet both. Before setting those thresholds, keep both coordinates and use
-the paired deltas vs field-main. Compare using matching seeds and separate scenarios;
-use additional seeds held out from tuning before accepting an improvement.
-For an actual client-code change, run the default command on the pinned base
-and candidate commits with the same arguments. Join rows by scenario and seed
-and check both fingerprints before comparing delivery and costs. Commit the
-paired scorecards alongside the change so the reference cannot drift.
+## How to use it
 
-## Pairing and isolation
+1. Decide what delivery you require in 5 and in 30 seconds, for each situation. Among the variants that reach it, take the one with the least traffic.
+2. For a change in the app, run the same command on the old and on the new commit.
+3. Compare rows with the same situation and seed. The columns `workload_fingerprint` and `environment_fingerprint` must be equal: then messages and network events were the same.
+4. Before you accept an improvement, repeat it with seeds you did not use while you were working on it.
+5. Commit both tables with the change.
 
-- Warm-up is 10 seconds. Default demand is independently sampled per
-  node at probability 0.10 per 500-ms slot for 10 seconds, from a fixed
-  pre-generated contact graph, followed by 30 seconds of drain without new offers.
-  Demand per node is independent of total graph size.
-- `stable` has no churn or loss; `churn` has seeded online/offline transitions,
-  changing links, drifting stress and losses. Both use the same sparse
-  triangle-closure graph design and 20–80 ms virtual propagation. The churn
-  fixture is synthetic and deliberately separate from field calibration.
-- Each algorithm receives the same initial contacts, timed offers and network
-  changes. The benchmark checks the workload fingerprint (including endpoint
-  online status at send) and environment fingerprint (initial contacts/topology,
-  link and device events, and loss profile). The transport assigns latency
-  and loss by directed link and simulated millisecond. Changing when a packet
-  is sent can therefore change its fate, but sending extra packets does not
-  consume unrelated random draws.
-  Real client identities and signatures are randomized; exact packet byte sizes
-  can vary slightly across repeats even when schedules match.
-- The simulated world owns physical reachability and address changes. The app
-  sees only its own network state, initial contact invites, and packets that reach it.
-  The benchmark entry point accepts neither path hints nor an oracle, and rejects
-  replay imports. It observes application save and ACK state after delivery.
-  The older diagnostic runs in MeshGrowth are separate from this scorecard.
+Packets get their delay and their luck from the link and the millisecond in which they are sent. So a variant that sends more packets does not change the luck of the others. Signatures have slightly different lengths each time, so the number of bytes can differ a little between equal runs. The app gets no hints from the simulator.
 
-This benchmark currently models a LAN-like packet adapter. It does not model
-NAT, mobile OS background scheduling, shared link queues, or filesystem latency.
-It scores the actual protocol under the stated scenarios; scaling and the
-effect of replication on a congested uplink need separate scenarios.
+## The stored reference
 
-## Pinned baseline
+[benchmark-main.csv](runtime/benchmark-main.csv), measured with the default command on [commit 2a7f960](https://github.com/akniles/mesh/tree/2a7f960508ecec3cdaeb268ec553fe1a3babcec8/mobile/direct). Each number is the average of two runs.
 
-[Field Test scorecard](runtime/benchmark-main.csv) was measured with the default
-command, using [the app code at 2a7f960](https://github.com/akniles/mesh/tree/2a7f960508ecec3cdaeb268ec553fe1a3babcec8/mobile/direct).
-This baseline and the earlier [variant-only experiments](runtime/benchmark-v1.csv)
-are small runs with two seeds, suitable as starting points for paired
-comparisons. They are not mobile delivery guarantees.
+| Situation | Delivered in 5 s | Delivered in 30 s | Bytes per message |
+|---|---:|---:|---:|
+| `stable` | 1.0000 | 1.0000 | 28,943 |
+| `churn` | 0.1949 | 0.6949 | 21,891 |
 
-| Scenario | Delivery by 5 s | Delivery by 30 s | UDP payload B / offer |
-| --- | ---: | ---: | ---: |
-| stable | 1.0000 | 1.0000 | 28,943 |
-| churn | 0.1949 | 0.6949 | 21,891 |
-
-Each value is the mean of the per-seed score for the corresponding scenario.
+[benchmark-v1.csv](runtime/benchmark-v1.csv) has earlier experiments with the variants. Two runs with 32 devices are enough to compare variants. They promise nothing about real phones.

@@ -1,105 +1,130 @@
-# Как защищена переписка
+# Security: what is protected, and from whom
 
-Здесь описано, от кого приложение защищает, как и от чего не защищает. Адреса, почтовые узлы и брокеры — в [RENDEZVOUS.md](RENDEZVOUS.md) и [MAILBOXES.md](MAILBOXES.md).
+This document is for anyone who asks "who can read my messages, and what else can they learn?", and for people who want to review the design. It describes version 0.7.
 
-> Внешнего аудита не было. Пока его нет, обещать людям безопасность нельзя. Что проверить на устройствах — в [ACCEPTANCE.md](ACCEPTANCE.md).
+> **There was no external audit.** Until there is one, do not promise anyone that Mesh is safe. What still has to be checked on real devices is in [ACCEPTANCE.md](ACCEPTANCE.md).
 
-## От кого защищаемся
+## Who can see what
 
-| Кто | Что может | Что получит |
+"Id" means the permanent number of a user, a hash of their public key. It is not a name, but it stays the same for as long as the profile exists.
+
+| Who | What they can learn |
+|---|---|
+| Internet provider, mobile operator, owner of a Wi-Fi network | IP addresses, time and size of packets, and the ids of the sender and the recipient. Posts in channels. Not the text of private chats and groups |
+| Anyone in the same local network | The same. A device looks for its contacts by broadcast, so everyone in the network can see its id and the ids of its contacts |
+| A mailbox node, a device that keeps mail for you | Who writes to you, when, how many messages and of what size; your IP address and the senders' addresses; when you are online. Not the text |
+| A device that stores a channel | The posts, the author's id, and the IP address and reading times of each reader. Not the readers' ids |
+| The owner of a broker, a public server used as the last way to find someone | Your IP address, when you connect, and about how many contacts you have. See [RENDEZVOUS.md](RENDEZVOUS.md#what-the-broker-sees) |
+| Your contacts and the members of your groups | Your name, your IP address, the addresses of your mailbox nodes, and when your device is online |
+| Someone who recorded your traffic and steals your keys today | Nothing from old messages. But the history on the stolen device is there, if it is unlocked |
+| Someone who replaced your invitation on its way | Everything, as long as you have not compared keys |
+| Someone who used your personal invitation before your friend | They become your contact and see what contacts see. Your friend cannot get in, so you can notice it |
+| A stranger with your public link | The addresses of your mailbox nodes, and when your app connects to a public broker. Not whether you have received their request. Your own address only if your device is your only mailbox node |
+| A stranger without a link | Nothing. Packets from them are ignored |
+| A thief with a switched-off phone or a disk | Encrypted files |
+
+The first two rows are a weak point of the design. Every packet has the ids in the open, because a mailbox node must know for whom it keeps mail. Connections to mailbox nodes are signed but not encrypted once more.
+
+**Mesh does not protect you** from a program that runs on the same computer under the same user, from a phone that somebody has taken over, or from a contact who shows your chat to others.
+
+## How messages are encrypted
+
+A message is encrypted twice.
+
+**The outer layer** covers the whole packet: the confirmation, addresses, the list of mailbox nodes. Its key is made from the permanent keys of the two people. Code: `Identity.java`.
+
+**The inner layer** covers the message itself. Every message has its own key, every answer adds a new secret, and used keys are destroyed. This gives two properties:
+
+- whoever steals the keys today cannot read messages recorded from the network before;
+- if the thief no longer has access to the device, then after a few messages in both directions they cannot read new ones either.
+
+This is the algorithm Olm, a version of the Double Ratchet that Signal uses. The code comes from the library [vodozemac](https://github.com/matrix-org/vodozemac), written for the messenger Matrix. Our part is in `Ratchet.java`.
+
+A group post is sent to every member as a separate private message, so groups are encrypted in the same way. **Channels are not encrypted**: anyone with the link can read them.
+
+### The first message
+
+To write the first message, the app needs two keys of the other person: a permanent key for sessions and a **start key**. Both are in the contact link, and in every packet until the other side answers.
+
+The start key is replaced every week (`startKeyMs`), and the previous one works for one more week. So the messages before the first answer are protected less: whoever steals the keys within these two weeks can read them in a recording. If the start key in a link is already deleted, the message is not lost. The recipient sends a new key, and the sender encrypts the message again.
+
+### If the keys of two devices no longer match
+
+This can happen when one of them has lost data. The recipient's app says which message it could not decrypt, and the sender's app starts with new keys. The message stays with the sender until the recipient has read it.
+
+## Comparing keys
+
+«Сверить ключи» (Compare keys) in a private chat shows 60 digits. Both people see the same digits if nobody replaced the invitation or link on its way. Compare them when you meet or by phone, not in the same chat. Then press «Совпадает» (They match), and a ✓ appears next to the name.
+
+The digits appear only after the first answer. From then on the key of a contact cannot change. A person with a new phone is a new contact. If the name is the same as that of a contact you already have, the app warns you.
+
+## Strangers
+
+A packet from someone you do not know is ignored unless it has a code from one of your links. There are two kinds of links.
+
+**A personal invitation,** «Пригласить друга» (Invite a friend), is for one person. Every invitation has its own code. The first person who comes with it becomes your contact at once, without a request, because you have already agreed by inviting them. After that the code is worthless for everyone else. An unused invitation stops working after 30 days (`inviteMs`), or earlier if you make 64 newer ones (`invitesMax`). There is no button to cancel one.
+
+If somebody intercepts an invitation and uses it first, they become your contact. The chat says «Пришёл по вашему приглашению» (Came by your invitation), but the person in it is not your friend, and your friend cannot get in. Comparing keys shows this.
+
+**The public link,** «Общая ссылка», has one code for everyone and only lets people ask:
+
+- **A request.** You see the person's name. You also see their texts if they could leave them on one of your mailbox nodes. If the link has no mailbox nodes, the request comes without text: «Сообщение придёт, когда вы примете запрос.» (The message will come when you accept the request). Pictures stay hidden until you accept.
+- **No answer before you accept.** The app sends such a person nothing: no confirmation, no address, no greeting. They do not learn whether the request has arrived.
+- **What they can still learn.** They see the addresses in the link, and they can notice when your app connects to a public broker: see [RENDEZVOUS.md](RENDEZVOUS.md#what-the-broker-sees).
+- **Limits.** At most 32 requests wait at a time (`requestsMax`). A new one pushes out the oldest. The app of the person who was pushed out goes on trying, so they can come back later. Before you accept someone, you get at most 100 items from them (`requestItems`). The rest waits on their side.
+- **A leaked link.** When 8 requests are waiting (`requestsSuspicious`), the app offers «Отклонить все и заменить ссылку» (Reject all and replace the link).
+- **«Заменить» (Replace)** in the window of the public link changes the code. The old public link stops working for new people. Contacts and personal invitations are not affected.
+
+For everyone, whichever way they came:
+
+- **«Заблокировать» (Block)** stops all exchange with a person, also in common groups. If they did not come by a personal invitation, the public link is replaced too, because they may have it and could come back under another name.
+- **Groups from a stranger** appear only after you accept that person.
+
+Mailbox nodes do not know whom you have blocked. Mail from a blocked person lies there until your app collects it and throws it away.
+
+## Files on the device
+
+Everything the app stores is encrypted with AES-256-GCM: keys, chats, pictures and the log. The exceptions are `mesh.properties` with your settings, the log that the field test build prepares for sending, and a log you export with «Поделиться логами» (Share logs). Code: `Vault.java`.
+
+The key for the files is protected by the operating system:
+
+- **Android:** Keystore. On most phones the key never leaves a protected part of the processor. The app does not ask for a PIN or a fingerprint, because it must also store messages that arrive while nobody is using the phone.
+- **Windows:** DPAPI. The files cannot be read on another computer or by another user. A program that runs under your user can read them.
+- **Other systems**, which are for development only: the key lies next to the files, so there is no protection.
+
+If the system loses the key, the chats are lost. There is no backup yet.
+
+## What was checked
+
+On a computer, with packets lost, repeated and reordered at random, with restarts, and with crashes in the middle of saving. In 1,500 runs every message arrived exactly once and in order. The program that did this is not in the repository, so the runs cannot be repeated from it. Separately:
+
+- the first message by a link, both people starting at once, an expired start key, a lost session;
+- mail through a mailbox node when the two people were never online together;
+- recorded messages cannot be decrypted with the keys that are on the device now;
+- requests, limits, blocking, replacing the link, groups and pictures;
+- personal invitations, no answer to strangers in any way (direct, local network, mailbox nodes, copies on contacts), and floods of requests.
+
+**Not checked:** Android Keystore, Windows DPAPI, the screens, also those for invitations and background work, and whether the encryption library works on real devices.
+
+## What is missing
+
+- **An external audit.**
+- **A way to cancel a stolen key.** You have to create a new profile and give everyone a new link, and your contacts have to block the old one.
+- **Changing the key of the outer layer.** Whoever steals it can see confirmations and addresses in old and new recordings. Not the text.
+- **Hiding who writes to whom.** See the table above.
+- **Hiding the size.** The size of a packet shows about how long the message is.
+- **Protection from quantum computers.** What is recorded today could be decrypted when such computers exist.
+
+## Libraries
+
+Versions and hashes are fixed in [libs.txt](libs.txt). If a hash differs, the build stops.
+
+| Library | What for | Licence |
 |---|---|---|
-| Провайдер, владелец Wi-Fi | видит трафик, может его записывать | IP-адреса, время и размер пакетов |
-| Почтовый узел | хранит чужую почту | кто кому пишет, когда и сколько; не текст |
-| Владелец брокера | видит всё, что идёт через брокер | IP-адрес и время; подробнее в [RENDEZVOUS.md](RENDEZVOUS.md#что-видит-брокер) |
-| Тот, кто украл ключи сегодня, а трафик записывал раньше | расшифровывает записанное | из записи — ничего старого; история на украденном разблокированном устройстве видна |
-| Тот, кто подменил ссылку по дороге | сидит посередине переписки | всё, пока вы не сверили ключи |
-| Незнакомец | пишет без спроса | ничего без вашей текущей ссылки; по ссылке — только запрос |
-| Вор с выключенным телефоном или диском | копирует файлы | зашифрованные файлы |
+| [trixnity-vodozemac](https://gitlab.com/connect2x/trixnity/trixnity) 5.13.0, with vodozemac 0.11.2 inside | Keys that change with every message | Apache 2.0 |
+| kotlin-stdlib | The library above needs it | Apache 2.0 |
+| [JNA](https://github.com/java-native-access/jna) | Access to DPAPI, only on Windows | Apache 2.0 or LGPL 2.1 |
 
-**Не защищаемся** от программы, которая работает на том же компьютере под тем же пользователем, от взломанного телефона и от собеседника, который сам покажет переписку. От первых двух не спасает ни один мессенджер.
+**Why not Signal's own library.** Its licence is AGPL. The older version in pure Java is under GPL and has not been developed since 2019. Other people's code under such a licence is hard to publish in the App Store.
 
-## Два слоя
-
-**Внешний слой** закрывает весь пакет: подтверждения, адреса, список почтовых узлов. Его ключ получается из постоянных ключей двух собеседников. Код: `Identity.java`.
-
-**Внутренний слой** закрывает само сообщение. Его ключи всё время меняются: у каждого сообщения свой ключ, а каждый ответ добавляет новый секрет. Использованный ключ уничтожается. Отсюда два свойства:
-
-- укравший ключи сегодня не прочтёт то, что записал из сети раньше (история на самом украденном устройстве — другое дело, см. «Файлы на устройстве»);
-- если он больше не имеет доступа к устройству, то после нескольких сообщений в обе стороны он теряет и новую переписку.
-
-Это алгоритм Olm (Double Ratchet, как в Signal) из библиотеки [vodozemac](https://github.com/matrix-org/vodozemac), на которой работает Matrix. Код: `Ratchet.java`.
-
-В группах то же самое: пост и так уходит каждому участнику отдельно. **Каналы не шифруются**: их читает любой, у кого есть ссылка.
-
-### Первое сообщение
-
-Чтобы начать, нужны два ключа собеседника: постоянный ключ сессий и стартовый ключ. Они лежат в ссылке и в каждом пакете, пока собеседник не ответил.
-
-Стартовый ключ меняется раз в неделю (`startKeyMs`), предыдущий ещё неделю работает. Поэтому самые первые сообщения, до первого ответа, защищены слабее: укравший ключи в эти две недели сможет прочесть их в записи. Если стартовый ключ из ссылки уже удалён, сообщение не теряется: получатель присылает новый ключ, и отправитель шифрует заново.
-
-### Если сессия сломалась
-
-Получатель сообщает, какое сообщение не смог прочесть, и отправитель начинает новую сессию. Сообщение остаётся у отправителя, пока его не прочли.
-
-## Сверка ключей
-
-В личном чате есть «Сверить ключи»: 60 цифр, одинаковых у обоих, если ссылку никто не подменил. Сравнивать их надо при встрече или по телефону, а не в этом же чате. После сверки у имени появляется ✓.
-
-Ключ у контакта смениться не может. Человек с новым телефоном — новый контакт. Если имя совпадает с тем, что у вас уже есть, приложение предупредит.
-
-## Незнакомцы
-
-- **Ссылка — это пропуск.** В ней код. Без текущего кода пакет от незнакомца отбрасывается.
-- **Запрос.** Написавший по ссылке попадает в запросы. Его сообщения видны, картинки — нет. Ответить можно, только приняв контакт.
-- **Что он узнаёт до вашего ответа.** Что сообщение дошло, когда вы в сети и ваш IP-адрес: приложение отвечает на запросы само. Это нужно исправить, см. P0-3 в [ISSUES.md](ISSUES.md).
-- **Пределы.** Не больше 32 запросов сразу (`requestsMax`) и 100 сообщений от одного человека до ответа (`requestItems`). Лишнее ждёт у отправителя.
-- **«Заменить ссылку»** меняет код. Старые ссылки перестают работать для новых людей, для контактов ничего не меняется.
-- **«Заблокировать»** прекращает обмен с человеком, в общих группах тоже. Ссылка меняется сама: иначе он вернулся бы под другим именем.
-- **Группы** от незнакомца появляются, только когда вы приняли его контакт.
-
-Почтовый узел о блокировке не знает. Письма заблокированного лежат там, пока приложение их не заберёт и не выбросит.
-
-## Файлы на устройстве
-
-Всё, что приложение хранит, зашифровано AES-256-GCM: ключи, чаты, картинки, журнал. Исключения — `mesh.properties` с настройками и настройки полевой диагностики. Код: `Vault.java`.
-
-Ключ от файлов хранит система:
-
-- **Android:** Keystore; на большинстве телефонов ключ не покидает защищённую область процессора. PIN не спрашивается: сообщения приходят, когда телефон никто не держит.
-- **Windows:** DPAPI. Файлы не прочесть на другом компьютере и под другим пользователем. Программа, запущенная от вашего имени, прочесть их может: так устроена Windows.
-- **Другие системы** (только для разработки): ключ лежит рядом с файлами, защиты нет.
-
-Если система потеряет ключ, чаты не восстановить. Резервной копии пока нет.
-
-## Что проверено
-
-На компьютере, со случайными потерями, повторами и перестановкой пакетов, перезапусками и сбоями посреди записи (1500 прогонов): всё дошло ровно один раз и по порядку. Отдельно:
-
-- первое сообщение по ссылке, начало с двух сторон сразу, просроченный стартовый ключ, потерянная сессия;
-- письма через почтовый узел, когда собеседники ни разу не были в сети вместе;
-- записанные сообщения не читаются ключами, которые лежат на устройстве сейчас;
-- запросы, пределы, блокировка, замена ссылки, группы, картинки.
-
-Не проверено: Android Keystore, Windows DPAPI, экраны и работа библиотеки на самих устройствах.
-
-## Чего ещё нет
-
-- **Внешнего аудита.**
-- **Отзыва украденного ключа.** Нужно создать новый профиль и раздать новую ссылку, а друзьям — заблокировать старый контакт.
-- **Смены ключа внешнего слоя.** Укравший его увидит подтверждения и адреса и в старых записях, и в новых. Текст — нет.
-- **Сокрытия размера.** По размеру пакета видно примерную длину сообщения.
-- **Защиты от квантового компьютера.** Записанное сегодня можно будет расшифровать, когда он появится.
-
-## Библиотеки
-
-Версии и хеши закреплены в [libs.txt](libs.txt); с другим хешем сборка остановится.
-
-| Библиотека | Зачем | Лицензия |
-|---|---|---|
-| [trixnity-vodozemac](https://gitlab.com/connect2x/trixnity/trixnity) 5.13.0, внутри vodozemac 0.11.2 | смена ключей | Apache 2.0 |
-| kotlin-stdlib | нужна предыдущей | Apache 2.0 |
-| [JNA](https://github.com/java-native-access/jna) | доступ к DPAPI, только Windows | Apache 2.0 или LGPL 2.1 |
-
-**Почему не библиотека Signal.** Она под AGPL, а версия на чистом Java под GPL и не развивается с 2019 года. С такой лицензией чужого кода трудно попасть в App Store.
-
-**Чему мы доверяем.** vodozemac проверяла [Least Authority](https://matrix.org/media/Least%20Authority%20-%20Matrix%20vodozemac%20Final%20Audit%20Report.pdf) в 2022 году. В готовых файлах для Android и Windows код собран компанией connect2x, и его соответствие исходникам мы не проверяли.
+**What we trust.** vodozemac was audited by [Least Authority](https://matrix.org/media/Least%20Authority%20-%20Matrix%20vodozemac%20Final%20Audit%20Report.pdf) in 2022. The ready-made files for Android and Windows were built by the company connect2x. We have not checked that they match the source code.

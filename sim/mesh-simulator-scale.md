@@ -1,72 +1,24 @@
-# Scaling the simulator without hiding protocol cost
+# How large a network can we simulate?
 
-There are three different questions: how fast the environment scheduler is,
-how much work the protocol does per event, and how much traffic/delivery delay
-the real app incurs. Keep separate timers, instrumentation and reports.
+**Question.** The simulator in `runtime/` became very slow as the number of devices grew. Is this a problem of the app or of the simulator, and could we simulate a million devices?
 
-## Where the old runner goes quadratic
+**Answer.** Mostly of the simulator, and partly of the app. We made the part that simulates links and presence fast enough for a million devices. The real app cannot be simulated at that size, because every copy of it is checked ten times per second and keeps real files. The limit for `growth` is 2,000 devices.
 
-Let n(t) be the current population, m(t) the sparse candidate edges, Δ the
-environment tick, δ=100 ms the app pump, and M the chosen message cohort.
+**Does it still apply?** Yes, as notes for people who work on the simulator. The measurements are from December 2026, with JDK 21 on Linux. The app has changed since then, but the simulator still works the same way.
 
-- The dense growth driver costs Θ(sum over environment ticks of n(t)+m(t)),
-  even on quiescent links. The app separately visits every created client on
-  every pump and active clients scan contacts; this latter scan remains.
-  With fixed arrivals r, n(t) ≈ r·t, so just the pump visits total about
-  N²/(2rδ) before the observation period. At r=60/s, N=1M: roughly
-  83 billion pump calls, plus ~600 million for a 60-second observation.
-  Keeping per-node activity fixed during that entire ramp also produces a
-  **real quadratic workload**. No scheduler can execute that many submitted
-  events in linear time. Compare steady-state runs over a fixed horizon,
-  and use separate growth/reconnect traces with stated arrival rates.
-- The legacy fixed-topology generator has an n×n matrix and sorts a list of
-  all pairs for several graph families. It stays for small tests only.
-  Growth uses sparse adjacency. Its storage is O(n+m) before event logs,
-  not O(n²); unbounded high degree can still make m quadratic.
-- The old oracle filled a length-n array for **every** message, even if its
-  destination was adjacent or unreachable. That alone was Θ(Mn). Reuse
-  timestamped labels to touch only reached vertices; the exact oracle can
-  still visit most of the graph per query. Full-graph worst-case work
-  remains roughly O(M·(n + m log m + m·log W)) for at most W windows per
-  edge and a standard binary heap, plus window scanning when several short
-  windows must be skipped on a lookup. Use an explicit sample budget or
-  run a capped oracle pass offline. Storage also grows with recorded
-  messages, physical contact windows and queued packet events.
-- The app rewrites a whole conversation file on save and calls fsync.
-  H single-message appends to one conversation therefore write Θ(H²)
-  message records cumulatively. ACK/read saves can repeat the rewrite.
-  This is protocol/application overhead, unrelated to network size; use an
-  append-only/WAL-backed store with bounded compaction and verify restart
-  and durable-ACK semantics before replacing it. The virtual LAN still
-  uses real filesystem state, crypto, 16-bit virtual endpoint IDs and rich
-  per-node allocations, and the growth CLI caps at 2,000.
+## What takes time
 
-## What was implemented
+- **Checking every app all the time.** The simulator lets each app run every 100 ms, even if it has nothing to do. If a network grows to a million devices at 60 per second, this is about 83 billion calls: half a million devices on average, for about 16,700 seconds, ten times per second. This is also why networks of different size must be compared over the same time and not while they grow ([mesh-steady-load.md](mesh-steady-load.md)).
+- **Going through all possible links at every step**, even if nothing changes. This is what was improved.
+- **Calculating the upper limit.** `--oracle true` looks for the earliest possible arrival of each message through any devices. It used to clear a list of all devices for each message. Now it touches only the devices it reaches. For large runs, check only a sample: `--oracle-max-queries 512`. The report then describes this sample: `oracle_evaluated` is its size.
+- **The app itself.** It writes the whole chat to the disk after each new message, so the work grows with the square of the length of a chat. This is a problem of the app, P2-1 in [ISSUES.md](../mobile/direct/ISSUES.md).
+- **The oldest simulator** with a fixed set of devices stores a table of all pairs. It is meant for up to 128 devices.
 
-`growth --trial-scheduler sparse` replaces scans for independent Bernoulli
-trials with geometric jumps directly to candidate indices. For edge
-up/down probabilities use p*=max(p_up,p_down) then accept each sampled edge
-with p_state/p*. This preserves the distribution (not the same seed's
-individual draws as dense). Presence, link and offer phases retain order.
-Pair policies using the same profile, scheduler and explicit workload;
-do not compare delivery outcomes from just switching schedulers and seeds.
-The known-link restoration profile still deliberately scans candidates.
-For fixed degree and fixed horizon both dense and sparse are O(N) if
-per-node probabilities are constants; sparse saves work when the event
-rate is small. Peak degree and real fan-out still matter. The larger-load
-fixture uses capped per-node **outbound** edges; inbound degree can vary.
+## What was improved
 
-`growth --oracle true --oracle-max-queries 512` selects a deterministic
-uniform sample without replacement over the growth cohort using a separate
-RNG. `oracle_evaluated` shows how many sampled messages had a full deadline
-window. `oracle_feasible` and excess-latency percentiles then describe that
-sample, not the whole cohort. Zero or omitted budget means no sampling.
+If each of a million links has a small chance to change, most checks find nothing. `--trial-scheduler sparse` calculates instead how many links to skip until the next change (a geometric distribution). The probabilities are the same. The single events are not, so compare two variants of the app only with the same setting. `dense` is the old way.
 
-`scale` runs the **same geometric sampler** in a compact state model
-(initial n nodes, 2n candidate edges, CSR adjacency, changing presence and
-links, and application offer events). It uses neither the chat runtime nor
-the temporal oracle, delivery latency, cryptography, persistence or a global
-routing algorithm. An offer with a live physical edge is not a delivery.
+`run.sh scale` tests only this part: devices, links and moments of writing, without the app, delivery, encryption or disks.
 
 ```sh
 bash sim/runtime/run.sh scale --self-test
@@ -77,45 +29,19 @@ bash sim/runtime/run.sh growth --target 1000 --seed 42 --profile drift \
   --trial-scheduler sparse --oracle true --oracle-max-queries 512
 ```
 
-`ordinary` uses per-tick probabilities .04/.35/.15/.10 for presence flip,
-link-up, link-down and offer; `rare` divides each by 100. Ticks are fixed
-across population sizes; live topology changes are applied to incident edges.
-CSV phase times exclude JVM start and build; report setup separately. Dense
-and sparse runs use equivalent distributions, not identical traces.
+A million devices, two million possible links, 120 steps, the median of three runs:
 
-## Next gate for a million actual protocol clients
-
-Move the production-core retry, route expiry, discovery, and relay tasks
-to explicit deadlines and wake the same state machine on packet/queue/link
-events. Use one pending timer per purpose with replacement or cancellation;
-otherwise dead heap entries can grow with historical churn. A binary heap
-gives O(log Q) dispatch for queue size Q; record dispatch, fan-out and
-serialization costs separately. Keep the 100 ms semantics where required
-by validating against a common deterministic replay, especially equal-time
-events, ACK loss and reconnects. A mocked disk/clock must preserve crash
-semantics and be checked against real-device persistence tests. Benchmark
-the million-node runner over a fixed virtual horizon, with continuous
-messages and steady churn; run the oracle on a separate sampled pass.
-
-At minimum, record time per scheduler event and per actual core event,
-maximum queue, active and retained state, bytes/logged records, and peak
-RSS. A load fixture can catch a simulator quadratic; only a validated
-protocol replay and physical device tests can say what happens to messages.
-
-## Measured scheduler results
-
-[Raw counters and sizing sweep](runtime/scheduler-scale-results.csv). Linux,
-JDK 21, peak RSS across three runs and median tick loop times
-(initialization, verification and compilation excluded). All cases ran 120 ticks:
-
-| 1M nodes, 2M candidates | Dense | Sparse | Candidate visits, dense → sparse |
+| Events | Old way | New way | Checked links and devices |
 |---|---:|---:|---:|
-| Ordinary | 7.98 s | 7.23 s | 480M → 100.81M |
-| Rare | 5.49 s | 0.197 s | 480M → 1.01M |
+| Ordinary: 4% of devices change per step, links appear with 35% and disappear with 15%, 10% write | 7.98 s | 7.23 s | 480 million → 101 million |
+| Rare: 100 times less of everything | 5.49 s | 0.197 s | 480 million → 1 million |
 
-Peak RSS was ~80 MiB. Candidate visits exclude incident-edge work when nodes
-disconnect (also in the CSV). With frequent link churn, geometric sampling
-removes ~79% of candidate checks but only ~9% of tick-loop runtime. With rare
-events it removes ~99.8% of checks and is about 28× faster. At fixed event
-rates per node, scan and sparse runtime still grow with N; do not treat these
-ratios as routing throughput or end-to-end app capacity.
+Memory was about 80 MiB. With ordinary events there are so many real changes that skipping saves only 9% of the time. With rare events it is about 28 times faster. Both ways still need time in proportion to the number of devices. All sizes are in [scheduler-scale-results.csv](runtime/scheduler-scale-results.csv).
+
+## What a million real apps would need
+
+- The app and the simulator would have to work with a list of planned moments ("repeat this at 12.4 s") and not check everything ten times per second. The new version would have to produce the same deliveries as the old one on the same events, including lost confirmations and restarts.
+- The disk would have to be simulated too, without hiding what happens when a device stops in the middle of saving.
+- Time per event, the longest queue, memory and bytes written would have to be reported.
+
+Even then, only tests on real phones can show what happens to messages in real life.

@@ -1,55 +1,60 @@
-# Картинки, реакции и группы
+# Pictures, reactions and groups
 
-Всё это сделано поверх личных чатов, без нового транспорта. Личный чат — два пронумерованных потока элементов, по одному в каждую сторону. Элемент доходит, подтверждается и попадает на почтовые узлы одинаково, что бы в нём ни лежало. Что лежит — описывает `Content.java`. Каналы устроены по-другому: [CHANNELS.md](CHANNELS.md).
+This document explains how the app sends anything more than plain text, what it costs, and how a developer can add a new kind of content.
 
-## Как элемент едет в пакете
+A private chat is two numbered lines of items, one from each person. An item can be a text, a part of a picture, a reaction or a group post. All of them are encrypted, delivered, confirmed and left on mailbox nodes in the same way, so the code that moves items does not look inside. Only `Content.java` knows what an item can hold. Channels are different: see [CHANNELS.md](CHANNELS.md).
 
-В Chat-пакете, как и раньше, есть текстовое поле. В нём лежит либо текст сообщения, либо фраза «Это сообщение видно в новой версии Mesh.». Если элемент не простой текст, после адреса-кандидата идёт блок `C`: версия и сам элемент. Клиент 0.4 блока не знает и пропускает его, поэтому показывает эту фразу. Новый клиент показывает содержимое.
+## Kinds of items
 
-Виды элементов:
-
-| вид | что внутри | как показывается |
+| Kind | What is inside | What the user sees |
 |---|---|---|
-| `TEXT` | текст до 500 символов | сообщение |
-| `MEDIA`, заголовок | id картинки, тип, размер, подпись | картинка, пока не пришла целиком — «загружается, N%» |
-| `MEDIA`, часть | id картинки, смещение, до 1024 байт | не показывается отдельно |
-| `REACTION` | на что (`Ref`) и emoji; пустой emoji снимает реакцию | счётчик под сообщением |
-| `GROUP_STATE` | id группы, соль, версия, название, часть списка участников (до 5 ссылок) | группа в списке чатов, когда пришли все части |
-| `GROUP_POST` | id группы, номер поста автора в группе, вложенный элемент | сообщение в группе |
-| `GROUP_LEAVE` | id группы | создатель убирает участника из списка |
+| `TEXT` | Up to 500 characters | A message |
+| `MEDIA`, header | Picture id, type, size, caption | The picture. Until all parts are here, «картинка загружается, 40%» (picture is loading) |
+| `MEDIA`, part | Picture id, position, up to 1,024 bytes | Nothing |
+| `REACTION` | Which message, and an emoji. An empty emoji removes the reaction | A counter under the message |
+| `GROUP_STATE` | Group id, version, title, and up to 5 members | The group appears in the list when all parts of the member list are here |
+| `GROUP_POST` | Group id, number of the author's post in the group, and another item inside | A message in the group |
+| `GROUP_LEAVE` | Group id | The creator's app removes this person from the group |
 
-Чтобы добавить новый вид (правки, голосовые), нужны: константа и фабрика в `Content`, ветки в `write` и `read`, обработка в `Chat.receive`, если элемент что-то меняет, и показ в `Chat.entries`. Транспорт и почтовые узлы менять не нужно. Клиент, который вида не знает, сохраняет элемент как `UNKNOWN`, подтверждает его и показывает фразу про новую версию. Поток при этом не застревает.
+If the app gets a kind it does not know, it keeps the item, confirms it, and shows «Это сообщение видно в новой версии Mesh.» (This message can be seen in a newer version of Mesh). So one unknown item does not stop the ones after it.
 
-Лимиты вроде 500 символов или 1024 байт на часть картинки — часть протокола: получатель отбрасывает элемент, который их нарушает, поэтому у всех клиентов они одинаковые и записаны константами в `Content`. То, что решает только отправитель (до какого размера сжимать картинку, сколько участников в группе), лежит в `Settings` и меняется через `mesh.properties`.
+### Adding a new kind
 
-## Картинки
+For example, voice messages or edited messages. In `Content`: a constant, a method that creates the item, and cases in `write`, `read` and `standsAlone`. In `Chat`: `applyItem`, if the item changes anything besides the chat itself, and `entry`, which decides how it looks. The network code and mailbox nodes stay as they are.
 
-Экран сжимает картинку до `mediaMaxSide` (1280 px) по большей стороне и до `mediaMaxBytes` (120 КБ). Байты кладутся в `media/` один раз. В потоке остаются заголовок и части со смещениями, а данные читаются с диска, когда часть отправляется. Получатель пишет части в файл по мере прихода; так как поток упорядочен, файл растёт подряд.
+Limits such as 500 characters or 1,024 bytes are part of the protocol. A recipient refuses items that break them, so all versions must use the same values, and they are constants in `Content`. Limits that only the sender applies, such as the size of a picture, are in `Settings`.
 
-Цена картинки 120 КБ — около 118 элементов:
-- **Напрямую по UDP.** Net шлёт по одному элементу и ждёт подтверждения: следующий уходит не раньше чем через 250 мс, то есть не больше 4 элементов в секунду и не меньше ~30 секунд на картинку. Это расчёт по коду Net, на устройствах не замерено. Быстрее можно, если слать несколько элементов за раз, но это изменение Net, а не формата.
-- **Через почтовые узлы.** R копий: при R = 5 это ~700 КБ исходящего трафика у отправителя. Узел держит от одного отправителя для одного получателя до 512 КБ, поэтому большая картинка может уйти в два приёма: вторая половина уходит, когда получатель забрал первую и это подтверждение дошло.
+## Pictures
 
-Части размером 1024 байта выбраны так, чтобы Chat-пакет со всеми необязательными блоками оставался меньше 4096 байт. Если пакет всё же больше, `Chat.build` выкидывает подсказки (запись почтовых узлов, гранты ретрансляции), а элемент оставляет.
+The app scales a picture down to 1,280 pixels on its longer side (`mediaMaxSide`) and compresses it to at most 120 KB (`mediaMaxBytes`). It is sent as one header and up to 118 parts. Each part is a separate item, because it has to fit into one network packet. A packet can be at most 4,096 bytes. If the mailbox list and other extra information do not fit next to an item, the app leaves them out and sends the item.
 
-## Реакции
+The bytes are stored once, in `media/`. The chat file keeps only the header and the positions of the parts.
 
-Реакция — обычный элемент потока с указателем `Ref` на сообщение: id автора и номер. В личном чате номер — позиция в потоке автора, в группе — номер поста автора в группе. Последняя реакция одного человека на одно сообщение заменяет предыдущую, пустая снимает её. Счётчики собираются при показе, отдельно не хранятся.
+What a 120 KB picture costs:
 
-## Группы
+- **Directly:** at least 30 seconds. The app sends one item, waits for the confirmation, and starts the next one no earlier than 250 ms after the previous. This is calculated from the code and has not been measured on devices. Sending several items at once would be faster and would need a change in `Net`.
+- **Through mailbox nodes:** the encrypted parts take about 166 KB, so with 5 mailbox nodes the sender uploads about 830 KB. We measured the size of the packets with the code of 0.7.
 
-Группа — это рассылка по личным потокам. Пост автора кладётся в его поток к каждому участнику, поэтому доставка, подтверждения, офлайн-доставка через почтовые узлы и порядок постов одного автора работают как в личном чате. Под своим постом автор видит «доставлено 3 из 5».
+## Reactions
 
-- **Состав** определяет создатель. Id группы — хеш id создателя и случайной соли, соль едет в `GROUP_STATE`, поэтому состав, присланный кем-то другим, не сходится с id и отбрасывается. Ссылка участника бывает до 400 байт, а пакет — 4096, поэтому состав едет частями по 5 ссылок с общей версией и применяется, когда собраны все части. Старые версии не принимаются. Чтобы выйти, участник шлёт создателю `GROUP_LEAVE`, и тот рассылает новый состав всем, включая вышедшего.
-- **Участники, которые не друзья.** Если вы с участником не знакомы, он становится скрытым собеседником: с ним идёт поток, но в списке чатов его нет. Если он напишет вам лично, он появится в списке, как любой новый собеседник.
-- **Пост раньше состава.** Пост может прийти раньше, чем состав от создателя. Тогда он хранится, а группа не показывается, пока не придёт состав. Посты тех, кого в составе не оказалось, удаляются. Таких групп без состава храним не больше 32, чтобы незнакомец не мог завести их сколько угодно.
-- **Цена.** Пост в группе из N человек стоит N − 1 личных сообщений, а через почтовые узлы — (N − 1) × R копий. Поэтому группа ограничена `groupMaxMembers` (100): картинка 120 КБ в полной группе — это 12 МБ исходящего трафика у автора без почтовых узлов. Так же устроены группы у Signal, только там рассылку делает сервер.
+A reaction is an ordinary item that points at a message by its author and number. The newest reaction of a person to a message replaces the previous one. The counters are calculated when the chat is shown and are not stored.
 
-## Известные проблемы
+## Groups
 
-- **Создатель — единственная точка управления.** Если он пропал навсегда, состав больше не меняется. Посты и выход при этом работают: вышедший просто перестаёт получать и отправлять.
-- **Состав видят все участники**: ссылки, а значит и ключи друг друга.
-- **Отправка картинки занимает поток.** Пока идут 118 частей, следующее текстовое сообщение ждёт своей очереди в том же потоке.
-- **История** переписывается в файл целиком при каждом изменении (P2-1). С картинками файлов больше, но байты картинок в них не попадают.
-- **Файлы картинок не удаляются**: удаления чатов пока нет.
-- **Клиенты 0.4.** Они показывают фразу про новую версию на каждую часть картинки, то есть ~118 строк на картинку. А тестовые сборки 0.4 с ретрансляцией перестают понимать гранты ретрансляции от новых клиентов: блоки `C` и `M` стоят перед блоком ретрансляции, и старый клиент принимает их за неизвестную версию. Новые клиенты между собой этим не страдают.
+A group is a way to send the same post to many people. The author's app puts the post into its private chat with each member. That is why everything works as in a private chat: encryption, confirmation, mailbox nodes, and the order of one author's posts. Under your own post you see «доставлено 3 из 5» (delivered to 3 of 5). Signal groups are built in a similar way, but there a server does the sending.
+
+- **Members.** Only the creator decides who is in the group. The id of a group is a hash of the creator's id and a random number, so a member list from anyone else does not match the id and is ignored. The list is sent in parts of 5 people with a version number, and is used only when all parts have arrived. An older version is ignored.
+- **Leaving.** The app tells the creator, and the creator's app sends the new list to everyone, including the person who left.
+- **Members you do not know.** The app exchanges packets with them, but they are not in your list of chats. If one of them writes to you alone, they appear as a request. Unlike a stranger with your public link, they learn that the message has arrived, because your apps are already connected.
+- **A post that comes before the member list.** The app keeps it and shows the group when the list is here. Posts from people who turn out not to be members are deleted. At most 32 groups can wait like this, so that nobody can create them without limit.
+- **A group from someone you have not accepted** appears only after you accept that person.
+- **Cost.** A post in a group of N people costs as much as N − 1 private messages, and each of them may need 5 copies on mailbox nodes. This is why a group is limited to 100 people (`groupMaxMembers`). One 120 KB picture in a full group means about 16 MB of upload even without mailbox nodes.
+
+## Known problems
+
+- **Members cannot be added.** The code can change the member list, but there is no screen for it.
+- **Everything depends on the creator.** If the creator is gone for good or leaves, the member list never changes again. Posts still work, and people can still leave.
+- **All members see each other's** names and keys. The app also tells them your IP addresses, because it tries to connect to them directly.
+- **A picture blocks the chat.** A text written after a picture waits until all parts of the picture are delivered.
+- **The chat file is rewritten as a whole** after every change, so long chats get slow. See P2-1 in [ISSUES.md](ISSUES.md).
+- **Nothing is deleted.** There is no way to delete a chat, and picture files stay forever.

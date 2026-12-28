@@ -1,33 +1,33 @@
-# Problem statement
+# The problem in exact terms
 
-This is the task every protocol in this repository is judged against. It
-describes a network with no servers, where addresses keep changing, and asks
-for an algorithm that delivers messages between friends, stays cheap on a
-phone battery, and survives an adversary.
+This document describes the task that a delivery algorithm for Mesh has to solve: what the network is like, what phones can do, what an attacker can do, and how we measure success. It is for people who want to propose an algorithm or check our reasoning. It uses some mathematics. The [model](model/README.md) is a program that follows these rules with a few differences: it has no IPv6, and homes and workplaces keep their address for some days. [PLAN.md](PLAN.md) says what is done.
 
-The model keeps only the essence of the real internet and real phones: NAT,
-changing addresses, nodes going offline, apps that the OS freezes in the
-background, and the cost of waking the radio. It is simple enough to state as
-a math problem, and close enough to reality that a solution here should work
-on real phones.
+**The task in one paragraph.** Friends want to send each other messages. There are no servers. Most devices cannot be contacted first, addresses change all the time, phones sleep, and every use of the radio costs battery. Some devices belong to an attacker. We look for an algorithm that delivers messages almost as fast as is possible at all, costs a phone at most 2% of its battery per day, and goes on working under attack.
 
-The plan of work is in [PLAN.md](PLAN.md).
+**Where we are.** No algorithm reaches all targets yet. The best ones deliver about 99% of messages on time, not 99.9%, and use about 3% of the battery per day ([results](model/README.md#results)).
+
+The model leaves out much of the real internet and real phones. The next table lists what, and why we think that a solution found here can still work on real phones.
 
 ## What we simplified, and why
 
-| Real world | In the model | Why it is safe |
+| In reality | In the model | Why we accept it |
 |---|---|---|
 | Continuous time, varying latency, clock drift | Rounds of fixed length L | Latency only scales time |
-| Packet loss | No loss | Loss is handled by retries; checked in PLAN stage 6 |
+| Packet loss | No loss | Retries deal with loss. To be checked in PLAN stage 6 |
 | Addresses get reused (carrier NAT) | Addresses never repeat | With end-to-end encryption a packet to the wrong node is just a lost packet |
-| Open nodes change their address, move or stop running the app | An open node leaves for good with probability λ per day | A new address is the same as a new node. Checked in PLAN stage 6: without it, mailboxes look far more reliable than they are |
+| Open nodes change their address, move or stop running the app | An open node leaves for good with probability λ per day | A new address is the same as a new node. Without this row, mailbox nodes look far more reliable than they are. To be checked in PLAN stage 6 |
 | UDP hole lifetime from 10 s to over 200 s | H = 60 s for every node | Most NATs close a UDP hole within a minute ([Richter et al., IMC 2016](https://www.icir.org/christian/publications/2016-imc-cgnat.pdf)); other values in PLAN stage 4 |
 | Network switches follow the day (home, work, cellular) | Switches happen at a constant random rate | Worst-case search covers the patterns |
 | Android Doze and per-vendor background limits | Android in background keeps the network | Optimistic; the energy cost is still counted |
 | Removing a contact | Not part of the model | It is a local filter on A's side and always works |
 
-Push notifications through Apple or Google are not used: they need one owner
-of the app's push key, which contradicts a network without owners.
+Push notifications through Apple or Google are not used. They need one owner of
+the app's push key, and Mesh should not depend on an owner.
+
+**NAT** below means a home router or a mobile operator that puts many devices
+behind one public address and drops packets that no device inside has asked for.
+A **hole** is the permission that a NAT gives for a while after a device has
+sent something out: answers from that address may come in.
 
 ## The network
 
@@ -118,7 +118,7 @@ is not modeled.
 ## What a node knows
 
 Each node has a disk D_v that survives going offline. The algorithm 𝒜 is the
-same randomized function on every node:
+same function on every node. It may use random numbers:
 
     (D_v, own class and device state, packets received this round, t)
         ↦  (new D_v, packets to send)
@@ -221,7 +221,7 @@ just drops out of the count.
 ## Scorecard
 
 Every algorithm gets all of these numbers, on the same scenarios. The targets
-are a starting point; we change them deliberately, not quietly.
+are a starting point. Whoever changes one should say so and explain why.
 
 **Delivery (UX)**
 
@@ -257,12 +257,12 @@ Foreground cost is reported but has no target: the screen dominates there.
 
 S1 is also reported as a curve over q.
 
-## A consequence worth knowing: a fresh address reaches only open nodes
+## What follows: every node needs an open node
 
-A node with a fresh address can reach only open nodes.
+A node that has just got a new address can reach only open nodes.
 
 To get into a closed node w, the sender's address must be one w recently sent
-to. But a fresh address is known only from packets its owner sends after
+to. But a new address is known only from packets its owner sends after
 getting it, and none of those got into a closed node yet. So the first
 accepted packet after every address change goes to an open node. After that,
 the algorithm can introduce closed nodes to each other and create direct links
@@ -271,9 +271,10 @@ between them.
 So each node must always know at least one open node that is online, despite
 open nodes going offline too.
 
-## A consequence worth knowing: keepalives are the battery budget
+## What follows: a phone can keep one connection, not one per friend
 
-On LTE one wakeup costs about 0.3 + 12.3 ≈ 12.6 J. A UDP keepalive every
+A keepalive is a small packet that keeps a hole or a connection open. On LTE one
+wakeup of the radio costs about 0.3 + 12.3 ≈ 12.6 J. A UDP keepalive every
 60 s is 1440 wakeups a day, about 18 kJ, a third of the battery. The E1 budget
 of 1.1 kJ allows about 90 LTE wakeups a day, one every 16 minutes, and that
 includes incoming messages.
@@ -318,8 +319,8 @@ scenarios.
 
 Ranges are swept in PLAN stage 4 instead of being measured in the field.
 
-## Out of scope for now
+## Not part of the problem for now
 
-- Groups, media, multiple devices per person.
+- Groups, pictures, several devices per person.
 - Push notifications through Apple or Google.
-- Incentives for running open nodes, beyond keeping their load under E4.
+- Why people should run open nodes. We only keep the load on them low (E4).

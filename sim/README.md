@@ -1,205 +1,109 @@
-# Mesh simulation
+# Simulations and research
 
-**[Problem statement](PROBLEM.md):** the network model and the success criteria every protocol is judged against. **[Plan](PLAN.md):** how we get from it to a working protocol. **[Model simulator](model/README.md):** what it simulates, results so far, and its known problems.
+Mesh has no servers, so it is not clear in advance how many messages arrive, how late, and what this costs a phone. We cannot ask thousands of people to try every idea, so we simulate devices on one computer. This directory has the simulators, their results, and the plans they serve. It is for people who design or check the way Mesh delivers messages.
 
-**New: [internet simulation](runtime/WAN.md).** It covers no servers, changing addresses and NAT. The LAN runs below deliver broadcasts to every neighbor, so they can't show whether devices find each other on the internet.
+**All numbers here come from invented conditions.** We chose how often phones are offline, how many can be reached from the internet, and how networks behave. Use the results to compare ideas under equal conditions. They do not say how well Mesh will work for you.
 
-Start with [verified results and open limits](RESULTS.md). Use the [fixed-load runner](mesh-steady-load.md) for network-size comparisons. Earlier experiments and reproduction notes follow.
+## Which simulator answers which question
 
-For algorithm comparisons, start with the [paired, no-hint benchmark](mesh-benchmark.md).
+| Simulator | Question | Runs the real app? | Still current? |
+|---|---|---|---|
+| [model](model/README.md) | Which way of delivering messages without servers is best, and what does it cost in battery and traffic? | No, simplified algorithms | **Yes.** Mailbox nodes in the app are based on it |
+| [runtime, `wan`](runtime/WAN.md) | If phones change networks and there are no servers, do friends stay connected? | Yes, but only direct connections | As a comparison: it shows why mailbox nodes are needed |
+| `runtime`, local network, [below](#the-app-in-a-simulated-local-network) | How do delivery and traffic change with the number of devices? Do copies on other devices help? | Yes, only direct connections in a local network, with an older way of keeping copies | Results are from December 18–19, 2026, before mailbox nodes |
+| `events.cpp`, [below](#random-events-without-the-app) | How often is there a chain of connected devices between two people? | No | Early experiment |
+| `mesh.cpp`, [below](#the-first-experiment-couriers) | How much do strangers who carry messages help? | No | Early experiment |
 
-## Temporal contacts: first experiment
-Run `bash run.sh > results.csv` using GCC/libstdc++ on Linux. No network calls. Three seeds; per seed and condition 20k independent message draws on a shared synthetic population with replacement. All policies see the same draws.
+**None of these runs the mailbox nodes of the real app.** The model tests similar algorithms. The app's own code for mailbox nodes was checked only by the runs listed in [RENDEZVOUS.md](../mobile/direct/RENDEZVOUS.md#what-was-checked) and [SECURITY.md](../mobile/direct/SECURITY.md#what-was-checked).
 
-Each phone opens 4/8/16/32 times per day (uniform classes), random minutes within a 16h window offset by group. Sender sends at one sampled opening on day one to another of 20 local friends. Horizon 1440 minutes inclusive. Schedules use minute slots, instantaneous transfers. Each attempted edge independently works for the trial with probability reach_pct, fixed across retries. This is a sensitivity parameter, not measured NAT behavior.
+## What we learned
 
-Direct delivery remains enabled. Sender and recipient already know the same candidate addresses. Random policies try 8 or 32; top8of32 picks 8 by known activity class, not future events. First three reachable couriers before direct receipt take copies. Only one intermediate hop. No ACK from couriers, no capacity or contention limits. Arrival is earliest successful path. No discovery, churn of addresses, gossip costs, real OS, radio or security modeled. N changes the sampling population only. No claim of system throughput.
+- **Direct connections alone are not enough.** In the internet simulation, after two minutes only 31 of 92 online devices still had a connected friend.
+- **Keeping mail on five other devices works in the model.** About 99% of messages arrive on time, and all arrive in the end. Our target is 99.9%, so this is not enough yet.
+- **It matters who chooses these devices.** If one attacker runs 10% of all devices and anyone can offer to keep mail, only about 31% of messages arrive on time. If devices are suggested only by friends, it is 97%. This protection becomes weak when the attacker makes friends with real users.
+- **Copies on common contacts were expensive.** In a simulated local network they delivered 1.5% more messages in time and needed more than four times the traffic. This idea was replaced by mailbox nodes.
+- **Waiting is often our own fault.** Sending at once when a connection is found, and not at the next tick of a timer, delivered more messages and used less traffic. The app does this now.
 
-Minute/hour/day are cumulative successful counts over trials. Apart = no endpoint overlap, including unsuccessful messages; rescued = delivered among apart. Deposits = total intermediate copies, no_deposit includes direct successes. Quantiles in minutes among deliveries only (-1 if none).
-## Dynamic social contacts and delivery
+## The documents
 
-The separate C++17 event simulator does not change the first experiment or its saved data.
+1. [PROBLEM.md](PROBLEM.md): the task in exact terms: the network, the phones, the attacker, and what counts as success. Start here if you want to propose an algorithm.
+2. [model/README.md](model/README.md): the current simulator and its results.
+3. [PLAN.md](PLAN.md): the stages of the research and what is done.
+4. [runtime/WAN.md](runtime/WAN.md): the internet simulation.
 
-```sh
-c++ -std=c++17 -O2 sim/events.cpp -o /tmp/mesh-events
-/tmp/mesh-events --self-test
-/tmp/mesh-events --nodes 1000 --ticks 100000 --seed 42 --ttl 1000 --trace /tmp/mesh-trace.csv
-```
+Older reports about the app in a simulated local network:
 
-Each tick draws **one** mutually exclusive event. Probabilities are per tick, not per node;
-unused probability is idle. Ineligible events are counted as no-ops, not redrawn.
+| Report | What it answers |
+|---|---|
+| [RESULTS.md](RESULTS.md) | A summary: delivery, traffic and copies at up to 1,000 devices |
+| [mesh-route-readiness.md](mesh-route-readiness.md) | Does sending at once help? Yes, and the app does it |
+| [mesh-path-and-replication.md](mesh-path-and-replication.md) | Where is time lost: in finding the other device, or in waiting? |
+| [mesh-benchmark.md](mesh-benchmark.md) | How to compare two versions of the app fairly |
+| [mesh-steady-load.md](mesh-steady-load.md) | How to compare networks of different size fairly |
+| [mesh-simulator-scale.md](mesh-simulator-scale.md) | Why the simulator was slow, and what a million devices would take |
+| [mesh-acceptance.md](mesh-acceptance.md) | A draft of tests for a very large network. Nobody has run them |
 
-| Option | Default | Event |
-| --- | ---: | --- |
-| `--p1` | .36 | Sample an online node and a candidate neighbor; add an undirected active link if the other endpoint is online and the edge is absent. |
-| `--p2` | .10 | Sample an online node; take it offline and remove all of its active links. |
-| `--p3` | .27 | Sample an online sender; attempt a message to a uniformly chosen known contact, including offline contacts. |
-| `--p4` | .12 | Bring a uniformly chosen offline node back without restoring any stale links. |
-| `--p5` | .10 | Remove a uniformly chosen active link independently of node churn. |
+## The app in a simulated local network
 
-Initially nodes are independently online with probability `--initial-online` (default .70); no
-links are active initially. Known contacts are a permanent undirected ring neighborhood with
-`--known-degree` neighbors (default 8, reduced on small graphs). On p1, `--random-contact`
-(default .15) chooses a candidate from all other nodes instead of the known neighborhood.
-A physical link does not import a contact. The ring is a baseline topology, not a population model.
+`runtime/` starts many copies of the real app (`Chat`, `Identity`, `Net`) in one program, each with its own keys and files. Only the clock and the network are replaced. The simulator decides which devices can hear each other. The apps have to find each other themselves, by the same broadcasts as in a real local network.
 
-**Delivery:** a direct link delivers immediately. Otherwise the message waits for that exact pair's
-next direct contact, including through offline periods, through age `--ttl` ticks inclusive, with
-no radio bandwidth or queue limits. The summary distinguishes immediate direct delivery,
-delivery by the end, TTL expiry and still-pending messages; latency quantiles use deliveries only.
-The hypothetical instantaneous multi-hop count is a separate reachability check at send time.
-It does not forward messages, implement store-and-forward via relays, or predict delivery on devices.
-The optional trace gives post-event counts and each send's reachability and eventual direct-delivery
-tick (-1 means undelivered by the horizon). Both CSVs include headers.
+It works in the app's local mode: no internet, no public servers and no mailbox nodes. All these runs were made with version 0.4, but the simulator still works with the code of 0.7.
 
-**Connectivity algorithm:** each live edge becomes a half-open interval of ticks. Place each
-interval in a segment tree over time and run rollback union-find, with union by size and without
-path compression, as you traverse it. At each leaf subtract offline singleton nodes from the
-union-find component count. For N nodes, T ticks, L edge lifetimes, and Q sends, the connectivity
-pass costs O(T + (L log T + Q) log N) time and O(N + T + L log T) space. Taking a node offline
-still visits its incident links. The seeded trace is known before counting, so this is offline
-dynamic connectivity; it does not claim logarithmic worst-case online edge updates. For a live
-online algorithm, see [Holm, de Lichtenberg and Thorup](https://www.cs.princeton.edu/courses/archive/fall07/cos521/handouts/poly.pdf).
-For packet, interference or MAC-level questions, use [ns-3](https://www2.nsnam.org/about/what-is-ns-3/);
-this model needs only graph events and deliberately leaves those layers out.
-
-## Run the actual Mesh Direct client core on changing network graphs
-
-This harness executes the same Java `Chat`, `Identity` and `Net` as Android
-and desktop, with per-node disk profiles and keys. Only clock and UDP transport
-are replaced. The simulator controls which links can carry packets; it never
-fills Mesh's route cache. Each Mesh process builds its own view with its
-actual discovery packets, endpoint observations, retry timers, and ACKs.
+You need JDK 17 or newer, and `curl` for the libraries. Run from the root of the repository. In all commands `--seed` is the number of a random run: the same number gives the same events.
 
 ```sh
 bash sim/runtime/run.sh --self-test
+bash sim/runtime/run.sh --help
+```
+
+| Command | What it simulates | Described in |
+|---|---|---|
+| `run.sh` | A fixed set of up to 128 devices with changing links | here |
+| `run.sh growth` | A network that grows to a given number of devices | here |
+| `run.sh steady` | A given number of devices with the same number of messages per device | [mesh-steady-load.md](mesh-steady-load.md) |
+| `run.sh benchmark` | A comparison of variants of the app | [mesh-benchmark.md](mesh-benchmark.md) |
+| `run.sh scale`, `run.sh load-audit` | Only the parts of the simulator, without the app | [mesh-simulator-scale.md](mesh-simulator-scale.md) |
+| `run.sh wan` | The internet | [runtime/WAN.md](runtime/WAN.md) |
+
+### A fixed set of devices
+
+```sh
 bash sim/runtime/run.sh --nodes 24 --seed 42 --topology clustered --mean-degree 4 \
   --latency-min-ms 100 --latency-max-ms 300 --loss .2 \
   --p1 .85 --p2 .15 --p3 .80 --p4 .40 --p5 .15 --p6 .12 \
   --messages-csv /tmp/mesh-messages.csv --views-csv /tmp/mesh-views.csv
 ```
 
-- **Candidate network:** choose `random` (default), `clustered`, `hubs`, `ring`,
-  or `complete`. Random, clustered and hubs choose the same edge count for the
-  same node count and mean degree, weighting intra-cluster edges or hub endpoints
-  for the latter two. Alternatively, `--graph-file graph.csv --nodes N` reads a
-  supplied undirected edge list of zero-based `u,v` pairs, no header; blank and
-  `#` lines are accepted. Isolated nodes are allowed. The candidate graph is
-  hidden from the app. No links start active.
-- **Contacts and discoveries:** each node starts with up to `--initial-contacts`
-  manually imported contact links (default 2; 0 starts with empty address books).
-  Import uses Mesh's actual `Chat.add`; it does not install a route. P6 performs
-  another one-sided import; `--remote-invite` (default .15) picks from the whole
-  population rather than just potential neighbors. An authenticated inbound
-  datagram can create a reciprocal contact through production code. P3 uses
-  the sender app's resulting address book, not the candidate graph. A packet
-  link alone cannot introduce two strangers.
-- **Timing:** default 100 turns of 500 ms, four opportunities per turn.
-  Each opportunity independently flips all six coins; multiple events can
-  land in the same turn. Callbacks are scheduled at random offsets and
-  interleaved with packet arrivals and client ticks every 100 ms. Same-time
-  events run FIFO. The sender's activity, contact imports and network events
-  are seeded independently of packet loss, though app-learned contacts can
-  change which sends are admitted or which target is selected.
+- **Possible links.** `--topology` is `random`, `clustered`, `hubs`, `ring` or `complete`. `--graph-file` reads your own list instead: one `u,v` per line, numbers from 0. The app does not see this list, and no link is active at the start.
+- **Contacts.** Each device starts with up to 2 contacts (`--initial-contacts`). Having a contact does not mean having a connection to it.
+- **Time.** A run has 100 turns of 500 ms, with four chances for events in each. In every chance each of six events happens with its own probability:
 
-| Coin | Default | Action |
-| --- | ---: | --- |
-| p1 | .65 | Pick a node and candidate neighbor; add the live link if both are online. |
-| p2 | .22 | Take a sampled online node offline and remove all of its live links. |
-| p3 | .80 | Ask a sampled node to send to a contact its app knows. Offline senders can queue too. |
-| p4 | .28 | Bring a sampled offline node online at a fresh UDP endpoint, without restoring links. |
-| p5 | .22 | Remove a sampled node–candidate edge if active. |
-| p6 | .12 | Give a sampled online node another person's invite link. |
+| Option | Default | Event |
+|---|---:|---|
+| `--p1` | .65 | A link between two online devices appears |
+| `--p2` | .22 | A device goes offline and loses all links |
+| `--p3` | .80 | A device writes to one of its contacts, even if it is offline itself |
+| `--p4` | .28 | A device comes online with a new address and without links |
+| `--p5` | .22 | An active link disappears |
+| `--p6` | .12 | A device gets another person's contact link |
 
-Impossible events count as no-ops. The probabilities **need not sum to one**.
-Frames take a configurable uniform integer delay (default 20–80 ms).
-The same latency and loss settings apply in both directions. Packets can also
-be lost in flight if a link drops or an endpoint changes. These are synthetic
-LAN scenarios, not measurements of Wi-Fi, NAT, MQTT, STUN, or human mobility.
+Packets take 20–80 ms, and 20% are lost (`--loss`). The report counts messages saved by the recipient and confirmed to the sender within 20 seconds (`--deadline-ms`) and by the end. `--messages-csv` writes every message, with −1 for what did not happen. `--views-csv` compares the real links with what each app believes.
 
-The summary counts durable deliveries and sender confirmations by a fixed
-deadline from each send (default 20 s), and by the end. `--drain-ms` must be at
-least `--deadline-ms` so every send gets equal follow-up. Message CSV rows include
-actual sender sequence number and send, save and ACK times (-1 if not observed).
-The optional views CSV compares possible links and live links with each
-app's actual contacts and fresh endpoint cache at the cutoff. It is scoring
-output only; the virtual nodes never consult it.
+`runtime/graph-results.csv` has nine runs with 24 devices: three kinds of network, each with fast packets, slow packets (300–600 ms), and frequent changes. For example, in the random network 192, 79 and 47 of about 600 messages were saved within 20 seconds. `runtime/results.csv` has three older runs.
 
-The self-test checks ACK outage across a restart, two-hop non-delivery versus
-direct reconnect, and one-sided import followed by real discovery with 320 ms
-one-way packet latency. `sim/runtime/results.csv` preserves the old fixed-ring
-baseline; `sim/runtime/graph-results.csv` is the configurable-graph sweep.
-
-Sweep settings: seed 42, 24 nodes, candidate mean degree 4, 8 opportunities per
-turn and 20% random frame loss, with other options at defaults. For each of
-random, clustered and hubs, compare 20–80 ms to 300–600 ms per packet, then
-restore 20–80 ms and set `--p1 .9 --p2 .44 --p4 .55 --p5 .40`. This last row is
-a compound churn stress test. To read results, use each row's own accepted-send
-denominator; the actual address books and admitted workload can differ.
-
-## Grow the network to 1,000 Mesh nodes
+### A growing network
 
 ```sh
 bash sim/runtime/run.sh growth --self-test
-bash sim/runtime/run.sh growth --target 1000 --arrival-rate 60 --toggle .04 \\
+bash sim/runtime/run.sh growth --target 1000 --arrival-rate 60 --toggle .04 \
   --messages-csv /tmp/mesh-growth-messages.csv
 ```
 
-Starts empty. The next join is scheduled with an exponential interarrival
-time (rounded to milliseconds, minimum 1 ms); `--arrival-rate` is the input
-rate in joins per virtual second. A new node starts online and opens a new
-Mesh app profile. It samples up to `--parents` distinct existing users
-(default 2). The newcomer imports their contact links one-way through
-`Chat.add`; this creates potential network edges, not live links or learned
-UDP routes. Each tick (default 500 ms) flips the same `--toggle` coin for
-every joined node. It takes an online node offline or brings an offline node
-online with a fresh endpoint. Going offline removes incident links. Both
-endpoints must be online before a link can appear (`--link-up`, default .35);
-an active link can disappear independently (`--link-down`, default .15).
-This is the default `--link-model flapping` scenario. For a comparison,
-use `--link-model known`: an invited pair
-has a physical edge whenever both endpoints are online. The devices still
-need to rediscover their current endpoints and buffers still run through
-the real app; the simulator does not inject a UDP route into the app.
+It starts empty. New devices join at random moments, on average `--arrival-rate` per second, and add two existing users as contacts (`--parents`). Every 500 ms each device may go online or offline (`--toggle`), links appear and disappear (`--link-up`, `--link-down`), and devices write messages (`--send`). When the target number is reached, no more devices join, and the simulator watches for another 60 seconds.
 
-Each tick requests a send from each node with probability `--send` (default
-.10). The destination is chosen from that node's actual Mesh contacts; an
-offline sender can queue a message. The app builds its own routes from UDP
-discovery. By default the simulated network drops 20% of offered frames and
-adds 20–80 ms one-way latency. Within each tick, presence changes precede
-link changes and sends; app pumps and packet callbacks use the virtual clock
-as in the fixed-graph mode. Separate random streams drive arrivals, attachment,
-presence, link changes, sends and datagrams.
+**What is counted.** The simulator notes when the two devices of a message first have a working direct link that is long enough for one packet. The main number is how many messages arrive within 30 seconds from that moment. Messages that never had such a link are counted separately. So are messages whose link came less than 30 seconds before the end, because they did not get the full time.
 
-The cohort is frozen at the 1,000th join (offline nodes count). By default
-the simulator observes another 60 seconds with a fixed population. Background
-traffic, presence, link changes and packet callbacks continue. Only messages
-queued during growth are scored. Set `--observe-ms 0` for the historical
-cutoff immediately at the target join.
-
-**Primary score: delivery within 30 seconds of first usable direct contact.**
-The simulator records when a direct link between the two online devices is up.
-Starting at the send time, take the first overlap long enough to carry at least
-one packet at the configured minimum one-way latency. If it is already up when
-the message is sent and has sufficient time left, start the clock at send. This
-is a transport opportunity under the simulated LAN, independent of discovery
-success, the random loss draw, or whether the app used the opportunity. The
-deadline clock keeps running through subsequent disconnects.
-
-- No qualifying contact observed by cutoff is a separate count.
-- First contact less than the configured deadline before cutoff is **censored**, even if
-  the message is already observed delivered. All scored messages get a full
-  window. The actual delivery and ACK are still in the raw cutoff counts.
-- Among messages with a complete window, measure durable delivery and sender
-  confirmation separately. The optional message CSV includes the first
-  qualifying contact timestamp and delivery category. Send-relative latency
-  remains in secondary summary columns for comparability.
-
-`sim/runtime/growth-results.csv` preserves the old send-relative baseline.
-`sim/runtime/growth-contact-results.csv` records the historical five-second
-score at the growth cutoff, varying `--send .10` and `--send .50`.
-`sim/runtime/growth-30s-results.csv` compares the two link models over the
-same growth cohort. To rerun it:
+`--link-model known` keeps a link between two contacts whenever both are online. The default, `flapping`, lets links come and go. To compare the two on the same messages:
 
 ```sh
 bash sim/runtime/run.sh growth --send .50 --deadline-ms 5000 --observe-ms 0 --link-model flapping \
@@ -211,78 +115,14 @@ for model in flapping known; do
 done
 ```
 
-Replay preserves sender, receiver, original send time and per-pair
-sequence. If the alternate topology has not revealed one of these known
-contacts yet, replay imports that contact explicitly. Post-growth sends are
-background load and can differ because the address books evolve.
+With links that come and go, 5,520 of 7,432 messages arrived within 30 seconds of the first link. With lasting links, 6,780 of the same 7,432 did. The data are in `runtime/growth-30s-results.csv`. Older runs with a limit of 5 seconds are in `runtime/growth-results.csv` and `runtime/growth-contact-results.csv`.
 
-Seed 42, send probability .50: on the exact 2,383 messages scored in the
-original five-second comparison, 1,081 met the old deadline and 1,796 met
-30 seconds with the same flapping links. Of the 7,432 messages eligible
-under both 30-second models, 5,520 were delivered with flapping links and
-6,780 with known links. Another 329 messages were eligible only with known
-links. This measures a virtual UDP network and does not model HiveMQ or
-peer-mediated forwarding.
+### Copies on common contacts
 
-## Peer mailboxes
-
-`bash sim/runtime/run.sh --relay-self-test` exercises the same peer relay
-code as the Android and Windows field builds. Ordinary builds keep the
-experiment off. The growth benchmark above remains a comparable direct-only
-baseline.
-
-- A sends C up to two encrypted introductions to peers that announced relay
-  support. A signs each grant for the specific C, relay and expiry. The grant
-  only permits depositing ciphertext addressed to A.
-- C can send the ciphertext to B over an available local UDP link (or via
-  the existing MQTT transport when enabled). B saves it on disk, including
-  across restarts, then acknowledges storage. That acknowledgement does not
-  set the chat message to delivered.
-- B retries to A. A decrypts and saves the message once, then acknowledges
-  receipt to B. B deletes its copy; the sender's normal delivered indicator
-  still needs an end-to-end ACK. Introductions are independent of address
-  books, and a forwarded packet cannot install B's address as C's.
-- A grant expires after seven days; a relay holds a message for at most a
-  day. The mailbox is bounded to 64 messages total / 12 per recipient.
-  This first version handles one relay hop and keeps the existing
-  per-conversation send order.
-
-A sender's count of distinct storage receipts is message-level evidence of
-replication among locally known peers. It does not prove global
-k-vertex-connectivity, current liveness, independent failure domains or
-eventual delivery. A relay needs to meet the sender and then the recipient
-before the message expires. A local path certificate describes the paths
-whose edges are known within that view; an incomplete or stale view cannot
-certify connectivity for the whole graph. The simulation tests explicit
-physical B–C and B–A links. It does not turn a referral into a physical
-radio or internet link.
-
-For exploratory fixed-graph runs, pass `--peer-relay true`. The output adds
-`delivered_via_peer` for messages first saved through a peer mailbox. The
-environment schedule (including packet-link and node changes) can be held
-fixed by seed. The workload and realized packet-loss draws can still differ
-because the app learns contacts and sends additional packets.
-
-## 1,000-node relay traffic benchmark
-
-The 30-second primary metric is durable delivery from enqueue time over
-the **entire replayed cohort**, including never-connected pairs. Sender ACKs
-are reported separately. Contact-conditioned columns are secondary: a
-message can be relayed before any direct contact, or without one at all.
-
-Replay the same original sender, receiver, time and sequence across all
-policies. Use the same seed and physical candidate graph. With
-`--relay-underlay 2` the simulator samples at most two extra physical
-candidate neighbors per original parent (from that parent's attachment
-neighbors) without creating address-book contacts. These links can still
-flap. This models an opportunity for C to reach B independently of A; it
-does not assume that an introduction creates a live route. Set
-`--background false` to stop new messages at the 1,000th join while retaining
-60 seconds of churn and retries. Traffic counts are total UDP payload bytes
-on the simulated network, including broadcast fan-out and dropped
-datagrams. They exclude L2/IP/UDP headers, real WAN and broker traffic.
+This is an older idea than mailbox nodes. Alice allows a contact to keep mail for her. The permission is signed and valid for 7 days. Bob, who has no connection to Alice, can then leave an encrypted message with this contact, who passes it to Alice when they meet. A contact keeps a message for at most a day, 64 messages in total and 12 per recipient. The code is `PeerRelay.java`. Only the field test build of the app turns it on.
 
 ```sh
+bash sim/runtime/run.sh --relay-self-test
 bash sim/runtime/run.sh growth --send .50 --deadline-ms 5000 --observe-ms 0 \
   --link-model flapping --messages-csv /tmp/mesh-original-cohort.csv
 for policy in off eager paced compact packed; do
@@ -291,58 +131,51 @@ for policy in off eager paced compact packed; do
 done
 ```
 
-- `eager`: previous two-copy relay.
-- `paced`: give a recent direct path a short head start; back off when a
-  destination has no fresh reachability proof. A newer proof can trigger a
-  forward before the retry delay. The number of relay copies stays two.
-- `compact`: also avoid appending identical introductions more than once
-  every 3 s, and use authenticated fresh unicast opportunistically.
-  Disclosure still works across a broadcast-only link; normal UDP uses its
-  existing discovery and ACK behavior.
-- `packed`: preserve eager scheduling and encode technical introductions
-  in binary form. For a deposit, reuse the authenticated outer envelope's
-  sender key instead of sending a second copy as an invite link. This is
-  an experimental simulator policy, not enabled on installed devices.
+`off` means no copies, and `eager` two copies. `packed` is the same as `eager` with smaller packets. `paced` and `compact` send less often. The results are in [RESULTS.md](RESULTS.md#copies-on-common-contacts).
 
-`sim/runtime/relay-1000-results.csv` contains 1,000-node runs for seeds 42,
-43 and 44 (generate each replay with the corresponding seed). Across
-25,739 submitted messages, eager and packed delivered the same 14,905 by
-30 seconds and returned 14,145 sender ACKs by that deadline. A per-message
-comparison across all three seeds matched delivery and ACK timestamps,
-routes and the first direct contact exactly. Both issued 1,255,538 virtual
-UDP packet copies. Packed reduced measured payload size from 797.8 MB to
-696.8 MB (~12.7%); random signature lengths can vary the byte totals
-slightly. Baseline without relays delivered 14,527 on 161.9 MB. Pacing and
-compact retry variants change the schedule and did not preserve the exact
-quality baseline.
+## Random events without the app
 
-### Sparse topology and what can be guaranteed
+`events.cpp` is a small C++ program. In each step at most one thing happens: a link appears, a device goes offline or comes back, a link disappears, or somebody writes a message. A message arrives only over a direct link, now or later. The program also counts how often a chain of links would have connected the two people at the moment of writing.
 
-The growth simulator stores live edges as sparse adjacency lists: O(n+m)
-for n vertices and m currently live edges. The bounded-attachment formation
-model creates at most `parents * (1 + relay-underlay)` new candidate edges
-at each join. Contact-history and message logs are additional event storage;
-the benchmark still scans candidates at each simulated environment tick.
+```sh
+c++ -std=c++17 -O2 sim/events.cpp -o /tmp/mesh-events
+/tmp/mesh-events --self-test
+/tmp/mesh-events --nodes 1000 --ticks 100000 --seed 42 --ttl 1000 --trace /tmp/mesh-trace.csv
+```
 
-For a pair, a certificate is k distinct paths with no shared internal
-vertices, whose edges are certified in the same relevant epoch. Removing
-fewer than k internal vertices cannot hit every path, provided surviving
-edges still work. Incomplete views may provide a valid positive certificate
-but cannot disprove the property. Stale edge evidence needs renewal; the
-independently flapping edges in the stress test are outside a vertex-only
-failure guarantee. Two storage receipts have different semantics: two
-peers stored the same ciphertext; a peer must later reach the recipient.
+| Option | Default | Event |
+|---|---:|---|
+| `--p1` | .36 | A link appears between an online device and one of its neighbours, or with probability `--random-contact` (.15) any other device |
+| `--p2` | .10 | An online device goes offline |
+| `--p3` | .27 | An online device writes to one of its contacts |
+| `--p4` | .12 | An offline device comes back |
+| `--p5` | .10 | A link disappears |
 
-A possible sparse forwarding backbone is a single membership ring with
-bidirectional links to r predecessors and r successors. With one neighbor
-each way it tolerates one vertex failure. With three each way, fewer than
-six failures cannot form two gaps of at least three consecutive failed
-vertices: walking the surviving vertices encounters at most one gap the
-links cannot cross, so the remaining graph is connected. This gives
-k=5 or better at degree six if those links work. A pair of local neighbor
-lists does not establish that there is one global ring. Membership epochs
-need independent agreement, and insertions should establish the new links
-before retiring old ones. An ordered lookup index can use O(log n) state
-per node, O(n log n) aggregate, without storing a full graph per phone.
-This is a design target, not a feature or a measured complexity bound
-for lookup and repair in the current app.
+At the start a device is online with probability `--initial-online` (.70) and has 8 contacts, its neighbours on a ring (`--known-degree`). A message expires after `--ttl` steps. The trace has a line for each step, and `-1` for messages that did not arrive.
+
+To answer "are these two connected?" for every message quickly, the program first records the whole run. It then sorts links by the time they existed (a segment tree) and joins groups of devices with a structure that can undo joins (union-find with rollback). This takes O(T + (L log T + Q) log N) time for N devices, T steps, L links and Q messages. It works only for a run that is already recorded. Radio interference is not simulated.
+
+No results of this program are stored here.
+
+## The first experiment: couriers
+
+`mesh.cpp` asks whether a message reaches more people if strangers can carry it: a stranger takes a copy when they meet the sender and hands it over when they meet the recipient. It needs GCC on Linux.
+
+```sh
+bash sim/run.sh > results.csv
+```
+
+Each phone is opened 4, 8, 16 or 32 times a day at random moments, for two minutes. The sender writes once to one of 20 friends. Two phones that are online together can connect with a probability of 70%, which stays the same for the pair. At most three couriers take a copy, and each hands it straight to the recipient. There are no limits on traffic or storage.
+
+Of 20,000 messages in a population of a million phones, this many arrived within a day (`sim/results.csv`, the first of three runs; the others are close):
+
+| How | Arrived within a day |
+|---|---:|
+| Only directly | 5,660 (28%) |
+| 8 possible couriers | 8,841 (44%) |
+| 32 possible couriers | 12,212 (61%) |
+| The 8 most active of 32 | 11,630 (58%) |
+
+So couriers help a lot, and a few active ones are almost as good as many random ones. Mailbox nodes use the same idea, but the sender does not have to meet a courier by chance: open devices can be reached whenever they are online.
+
+In the file, `minute`, `hour` and `day` count messages that arrived within that time. `apart` counts pairs that were never online together, `rescued` those of them whose message still arrived. `deposits` counts copies, `no_deposit` messages without a copy. `p50`, `p95` and `p99` are minutes until arrival, only for messages that arrived.

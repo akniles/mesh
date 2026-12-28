@@ -1,27 +1,67 @@
 # Mesh
 
-What if we stop paying the hosting bill? Friends should still be able to talk.
+Mesh is a chat app for Android and Windows that has no servers of its own. A message goes straight from your device to your friend's device. If your friend is offline, the devices of a few other Mesh users keep the encrypted message and hand it over later.
 
-Mesh is an open, non-profit experiment in messaging without mandatory central services. **Start with [Mesh Direct 0.7](mobile/direct/README.md)** for the Android and Windows one-to-one chat. Use disposable test data. LAN mode works without a broker; optional Internet mode delivers directly or through other users' devices, and falls back to a public MQTT broker only to find a friend, never to carry messages. The volunteer relay described below is a research goal, not a feature of this client.
+An ordinary messenger sends every message through servers that one company owns and pays for. The company can close them, a state can block them, and more users mean higher costs, so the company needs subscriptions or ads. Mesh is an open, non-profit project that tries to find out whether a messenger can work without such servers.
 
-- [Functional requirements and field protocol](mobile/direct/REQUIREMENTS.md)
-- [Architecture and proposed experiments](mobile/direct/DESIGN.md)
-- [Known issues and acceptance criteria](mobile/direct/ISSUES.md)
-- [Synthetic delivery model](sim/) · [network probe](mobile/probe/) · [earlier prototypes](mobile/README.md)
-- [How it works — fictional example](https://akniles.github.io/mesh/how.html) · [Photo credits](PHOTOS.md)
+> **Mesh is a prototype. Use it only for test messages.**
+> Nobody outside the project has checked its security. The current version, 0.7, has not been run on real phones or Windows computers yet.
 
-## First experiment: the missing overlap
+## What works
 
-Alice sends while Bob is offline. A volunteer device accepts a sealed envelope with a size cap and expiry. Alice disconnects. Bob comes online later and requests the envelope. Measure the cases where delivery **fails**, including no reachable peer, sleep, churn, partitions, expired envelopes and full queues. Relays are untrusted; even if content stays secret, timing and network metadata can leak.
+These parts are written. They were checked only on a developer's computer, with several copies of the app talking to each other.
 
-Compare sender-only retries against 1, 3 and 5 copies under the same device traces. Count the fraction of all sends delivered within 60 seconds of the recipient's first reconnect, p95 delay, bytes per successful delivery and peak storage by device. Report never-reconnecting recipients separately. Include correlated outages. Turn off all project-controlled services, including discovery, during the test. Report cold start separately from existing contacts. No reliability figure is a result yet.
+- Private chats, groups of up to 100 people, and channels where one author writes for up to 10,000 readers.
+- Text, pictures and emoji reactions.
+- Two ways to connect: inside one local network without internet, or over the internet.
+- Delivery when the two people are never online at the same time.
+- Encryption of private chats and groups with keys that change with every message. Channels are not encrypted: anyone with the link can read them.
+- No phone number and no sign-up. You send a friend an invitation, and they write to you.
 
-## Contribute
+## What does not work, or is not known
 
-What resource budget would you volunteer on your own phone? Would charging-only uploads change that? Start by contributing a reproducible synthetic availability trace or a counterexample. Do not share real contacts, messages or device logs.
+- **Real networks.** We do not know how well devices find each other on real mobile and home networks. A [field test](field-test/README.md) with ten people is prepared to measure it.
+- **Enough helpers.** Only a device that can be reached from the internet can keep messages for others. Nobody has measured how many such devices there are.
+- **Full independence from servers.** When two devices cannot find each other in any other way, the app uses two public servers run by other organisations. Only the information needed to connect goes through them, never messages. These servers are meant for tests and must be replaced before a release.
+- **Hiding who talks to whom.** The text is encrypted, but the devices that keep your messages, and the networks you use, can see who writes to whom and when. [SECURITY.md](mobile/direct/SECURITY.md) lists what each of them sees.
+- **iPhone, voice and video calls, backups.** None of these exist in the current app.
+- **One person with several devices.** Your phone and your computer are two different contacts, and a new phone starts from nothing. There is a [proposal](mobile/direct/DEVICES.md) how to change this.
 
-Related work: [LXMF](https://github.com/markqvist/LXMF), [bitchat](https://github.com/permissionlesstech/bitchat), [Briar](https://briarproject.org/).
+The full list with priorities is in [ISSUES.md](mobile/direct/ISSUES.md).
 
-## Preview
+## How to try it
 
-Run `python3 build.py` from a clean checkout of main. Open `dist/index.html` directly or serve it with `python3 -m http.server 8000 --bind 127.0.0.1 --directory dist`. The standalone HTML embeds the public Git history so both download links work even offline. Only commit public files. Clone a downloaded bundle with `git clone mesh.bundle mesh`. No third-party scripts or analytics. `test.py` uses Python Playwright and an existing local Chrome CDP endpoint on port 9222; pass an optional preview URL.
+There is no ready file to download. You have to build the app yourself. [The app's README](mobile/direct/README.md) explains how to build it and how two people start a chat. The screens of the app are in Russian.
+
+## What is in this repository
+
+| Directory | What it is |
+|---|---|
+| [mobile/direct](mobile/direct/README.md) | The current app, called Mesh Direct, and the documents about how it works |
+| [field-test](field-test/README.md) | Everything needed to run a one-week test with real people |
+| [sim](sim/README.md) | Simulations and research: which way of delivering messages works best and what it costs |
+| [mobile](mobile/README.md) and [meet](meet/README.md) | Three older experiments, kept for history |
+| `docs` | The website, [akniles.github.io/mesh](https://akniles.github.io/mesh/), with an [illustration of the idea](https://akniles.github.io/mesh/how.html). [Photo credits](PHOTOS.md) |
+
+If you want to understand how the app works, start with [DESIGN.md](mobile/direct/DESIGN.md).
+
+## How to help
+
+[ISSUES.md](mobile/direct/ISSUES.md) lists open problems and says for each one what result would solve it. The most useful things now are tests on real phones and a review of the security design. Do not publish real contacts, messages or logs.
+
+The repository has no licence file yet, so it does not formally give anyone the right to reuse the code.
+
+Similar projects: [Briar](https://briarproject.org/), [bitchat](https://github.com/permissionlesstech/bitchat), [LXMF](https://github.com/markqvist/LXMF).
+
+## Building the website for offline use
+
+This is separate from the app. `build.py` packs the main page of the website, its photos and a copy of the Git history into one file. It needs a clean checkout of `main`, without uncommitted changes.
+
+```sh
+python3 build.py
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
+```
+
+You can also open `dist/index.html` directly. The page then offers the repository as a download, `mesh.bundle`. To unpack it, run `git clone mesh.bundle mesh`. The whole Git history is inside, so commit only what may be public.
+
+`test.py` checks the website in a browser. It needs Playwright for Python and a Chrome that accepts remote control on port 9222. It takes the address of the page as an optional argument.

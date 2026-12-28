@@ -1,18 +1,31 @@
-# Mesh 0.2-dev · протокол знакомства
+# Mesh 0.2-dev: a group chat over the internet with a small server
 
-Цель: Вася на LTE и Петя дома по Wi-Fi, без аккаунтов. Группа до 8 телефонов, приложение открыто. Интернет и локальный чат раздельны. Это общий чат, не личка: приглашение даёт всем доступ к последним 60 сообщениям. Только вымышленные данные.
+This is an old experiment from December 2026, kept for history. The current app, [Mesh Direct](../mobile/direct/README.md), does not use it: there, devices find each other without a server of our own.
 
-1. Вася генерирует случайный 128-битный токен. Делится адресом `wss://host/meet` и токеном через доверенный канал. Петя вводит оба значения. Они сохраняются на устройстве до выхода из комнаты. Токен — право войти, не доказательство личности. Смена IP не меняет комнату.
-2. Оба посылают по WSS `{"join":hex(SHA256(UTF8("mesh/2:"+token)))}`. Хеш сам достаточен для входа. Сервер держит в памяти список живых сокетов с временными ID, видит адреса и членство. Доверяем ему: он может подменить участника. Базы и очереди сообщений нет.
-3. Сервер возвращает `peers` — предыдущие сессии комнаты. Новичок каждому открывает RTCPeerConnection, создаёт канал `mesh/2` и шлёт `{to,type:offer,sdp}`. Сервер сам ставит `from`. Получатель возвращает answer. Без trickle: ICE-кандидаты внутри SDP, ожидание сбора до 6 с. После смены сети переоткрыть чат.
-4. ICE проверяет пары адресов. Android использует STUN Google, который видит публичный адрес. При несовместимом NAT соединение может не состояться. TURN пока выключен: для резервного маршрута нужны краткоживущие учётные данные, лимиты и бюджет трафика. TURN передаёт пакеты живой сессии, не хранит почту.
-5. Надёжный упорядоченный WebRTC DataChannel (SCTP/DTLS) передаёт JSON по одному сообщению `{id,author,name,at,text}`. При открытии связи и локальной отправке Android повторяет историю, дедупликация по UUID, новые записи пересылаются соседям. Порядок истории по часам отправителей. Нет подтверждения записи, аутентификации авторов или сквозной приватности от участников. В следующей версии: обмен списками ID и только недостающими записями.
-6. Для отдельного контакта в будущем: в QR закрепить публичный ключ Пети, сверить отпечаток вне Mesh, проверять подпись временного ключа соединения. Контакт переживает смену сети и сервера; IP и имя для этого не годятся. Личная доставка через третьих лиц требует адресованных зашифрованных конвертов.
+The experiment asked whether two phones in different networks, for example one on mobile data and one on home Wi-Fi, can talk directly if a small server only introduces them. The server is `server.py` here. The Android app is in [mobile/android](../mobile/README.md).
 
-## Проверка
+It is a common chat for up to 8 phones with the app open. Everyone who is invited sees the last 60 messages. Use it only with invented messages:
 
-В корне: `python3 meet/server.py` (aiohttp 3.x). В другом терминале `python3 mobile/tests/internet_test.py` (Playwright, Chrome CDP на loopback:9222). Проверяем доставку после отключения обоих сигнальных сокетов и изоляцию другой комнаты. Один хост, без STUN. Android: `bash mobile/android/build.sh`. Для закрытого стенда проксировать только `/meet` через TLS на 127.0.0.1:18468 с лимитами и ограничением доступа. Не публиковать как открытый сервис.
+- the server is trusted: it sees IP addresses and who is in a room, and could put a stranger in a room;
+- messages do not prove who wrote them, and every participant can read all of them;
+- the invitation is only a secret code. It does not show who has entered.
 
-Полевая проверка: на двух разных сетях считать долю всех попыток с получением уникального текста за 30 с, включая таймауты. Затем Васю отключить после получения третьим телефоном, Петю подключить позже. Измерять отдельно вклад TURN по выбранной паре ICE и байтам. Отказ сервера знакомства не должен разрывать прямую сессию, но новые связи без него не создаются.
+## How it works
 
-Спецификации: RFC 8445 ICE, RFC 8489 STUN, RFC 8656 TURN, RFC 8831 Data Channels.
+1. **The invitation.** One person creates a random 128-bit code and sends it, with the address of the server (`wss://host/meet`), over a channel they trust. The code stays on the phone until the person leaves the room. The room does not depend on IP addresses.
+2. **Meeting.** Each phone connects to the server and sends `{"join": …}` with the SHA-256 hash of `mesh/2:` and the code. Whoever has the hash can enter. The server keeps the list of connected phones only in memory. It has no database and stores no messages.
+3. **Connecting.** The server tells a new phone who is already there. The new phone offers a direct connection to each of them, and the server passes on the offers and answers. This is WebRTC, the technology browsers use for video calls. All possible addresses are collected first, for up to 6 seconds, and are sent at once. After a change of network the chat has to be opened again.
+4. **Finding a way.** WebRTC tries pairs of addresses. To learn its public address, the phone asks a STUN server of Google, which therefore sees the address. Some combinations of networks cannot connect directly. A server that forwards all traffic (TURN) would help, but it was not added: it needs temporary passwords, limits and money for traffic.
+5. **Chatting.** Messages go directly between the phones as JSON: `{id, author, name, at, text}`. When a connection opens, a phone sends its whole history, repeated messages are dropped by their id, and new ones are passed on to the others. Messages are sorted by the senders' clocks. There is no confirmation of delivery.
+
+If the server stops, open connections go on, but nobody new can join.
+
+## Trying it
+
+From the root of the repository run `python3 meet/server.py`. It needs the Python library aiohttp 3. In a second terminal run `python3 mobile/tests/internet_test.py`. It needs Playwright and a Chrome that accepts remote control on port 9222. The test checks that two participants go on exchanging data after both have left the server, and that a different room gets nothing. Everything runs on one computer, so this says nothing about real networks.
+
+To build the Android app, run `bash mobile/android/build.sh`. If you want phones to reach the server, put a proxy with TLS in front of `127.0.0.1:18468`, pass on only `/meet`, and limit who can connect and how often. Do not open it to the public.
+
+We planned to measure, on two different networks, how many messages arrive within 30 seconds, counting failed attempts too. There is no result in this repository.
+
+Standards: RFC 8445 (ICE), RFC 8489 (STUN), RFC 8656 (TURN), RFC 8831 (WebRTC Data Channels).
