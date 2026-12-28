@@ -1,157 +1,71 @@
-# Mesh acceptance plan: 8 billion accounts
+# Draft: tests for a very large network
 
-**Status:** proposed release gates, not measured capacity. Passing gives evidence
-inside a stated deployment and failure model. Claims outside that model require
-another test or proof. Keep the 1,000-node simulator for regressions; it exercises
-the application but currently omits WAN routing, contention, and phone sleep.
+**Question.** What would we have to show before we may say that Mesh works for billions of accounts?
 
-## 1. Product contract
+**Status.** This is a proposal from December 2026. Nobody has run these tests, and no number here is a result. The targets were written before mailbox nodes existed. For the research on mailbox nodes, the targets in [PROBLEM.md](PROBLEM.md#scorecard) are used instead. This draft is useful as a list of situations that a test must cover. What the app must do today is in [ACCEPTANCE.md](../mobile/direct/ACCEPTANCE.md).
 
-Two separate facts: **delivered** means durably stored once at the recipient;
-**confirmed** means a valid end-to-end ACK reached the sender. A relay storage
-receipt proves neither fact. Track user-visible display and notification latency
-on devices separately from durable receipt.
+Passing all tests would still say something only about the conditions of the tests.
 
-Start with these engineering targets for small one-to-one text messages at the
-declared load. Recalibrate on field traces without changing denominators mid-run.
+## 1. What to measure
 
-| Cohort | Start | Proposed gate |
+Three facts must never be mixed up:
+
+- **delivered:** the recipient's device has saved the message, once;
+- **confirmed:** the sender's device knows this;
+- **stored by another device:** somebody keeps a copy. This proves neither of the first two.
+
+The proposed targets, for short text messages between two people:
+
+| Situation | Count time from | Target |
 |---|---|---|
-| Warm: both foreground and a validated usable path at enqueue | Sender enqueue | ≥95% stored by 1 s; ≥99.9% by 5 s; report ACK at the same deadlines separately |
-| Cold: both foreground, known identity, no usable cached endpoint; supported physical access/rendezvous | Sender enqueue | ≥95% stored by 2 s; ≥99% by 5 s |
-| Handover: recipient or sender obtains working internet after a Wi-Fi/cellular change | Independent recovery probe, with both apps runnable | ≥95% of queued messages stored by 5 s, ≥99% by 15 s; also report full enqueue-to-save time and queue drainage |
-| Offline / background | Enqueue for product reporting; separate clock from first usable contact or supported wake | No false delivery; durable retention under the stated replica and queue contract. Report eventual delivery and first-contact delay; **30 s** is a recovery observation point, not the live-chat SLO. |
+| Both have the app open and already have a working connection | Sending | 95% delivered in 1 s, 99.9% in 5 s |
+| Both have the app open and know each other, but have no current address | Sending | 95% in 2 s, 99% in 5 s |
+| One of them has moved between Wi-Fi and mobile data | The moment the internet works again | 95% of waiting messages in 5 s, 99% in 15 s |
+| Offline or in the background | Sending, and separately the first moment when delivery is possible | No false "delivered", nothing lost within the promised time. Report how many arrive and when |
 
-Define cohort membership from fixture/independent network and OS observations,
-before inspecting Mesh results. Keep failures to discover a route in the
-denominator. All sends, including offline time, rejections and expiry, also
-appear in a separate product report. To assess a 0.1% tail, collect enough
-samples across independent devices/networks and time blocks. Report uncertainty
-by scenario, not by treating messages from one outage as independent.
+Rules for honest counting:
 
-## 2. Functional acceptance: deterministic event scripts
+- Decide which situation a message belongs to from the conditions of the test, before looking at the result.
+- A message for which no way was found counts as a failure. So do refused and expired messages.
+- Messages from one outage are not independent. Show the uncertainty for whole runs.
+- Compare two versions only on the same messages and the same network events. A version that needs less traffic is better only if it delivers at least as well.
+- For delays, report also how many messages missed the limit. Otherwise a version looks fast when it drops the difficult ones.
 
-Execute against the actual Mesh core with a virtual clock, real persistence and
-crypto, independent one-way links, explicit endpoint addresses and schedulable
-packet loss/reordering. Every script asserts durable state, sender state, time,
-control bytes, payload bytes and bounded outstanding work. Save the minimal
-seed and ordered events on failure.
+## 2. Situations to play through
 
-| Scenario | Expected behavior |
+Each one is a script for a few copies of the real app with a controlled clock and network. After each script check what is saved, what the sender believes, how long it took, and how much was sent.
+
+| Situation | What must happen |
 |---|---|
-| **Stale endpoint after handover.** A knows B at E1. B switches to E2. An old advertisement for E1 is delivered after E2. Queue a message before discovery and another during repair. | Resolve B by stable identity via an available bootstrap/discovery path, validate E2, deliver both once within the handover budget. Reject rollback to E1; unrelated chats progress. Run the reverse migration and all address changes across process restart. |
-| **ACK lost after durable save.** Drop recipient→sender traffic after save; retry; restart both sides before restoring the reverse path. | One durable record and one UI message per ID; sender stays unconfirmed during the outage. A retry or receipt exchange repairs sender status after reverse connectivity returns. A blocked chat cannot starve independent chats. |
-| **Sequential contact.** C contacts B, then C disappears; only later B contacts A. A previously authorized storage. | Deliver to A while C is still offline; optional later ACK to C after it returns. Reverse the order of contacts with no second opportunity: remain queued/expire explicitly. Run with B restarted after sending its storage receipt. |
-| **One failure, k=2.** Construct two independently usable internal vertex-disjoint paths between A and C; remove one internal vertex and keep surviving edges usable. Separately crash one replica after two durable receipts. | Route over the surviving path; bound time/traffic to rebuild redundancy once an admissible replacement exists. In the replica case, preserve one valid copy, then deliver after a usable contact. Missing links, sleeping endpoints, and two failed relays are a different failure envelope. |
-| **Partition and merge.** Two communities lose all crossing links; stale views and retries continue; then reconnect. | No false route/delivery guarantee, bounded retries and queues; merge safely and resume within the stated repair conditions. Test a graph with disconnected cycles that look valid in local neighbor tables. |
-| **Queue/retention.** Cold recipients return together; one sender is very hot; introduce sustained overload then stop it. | Accepted messages meet declared retention unless explicit expiry/failure is reported. Admission is bounded; no silently acknowledged loss, runaway retries or starvation of unrelated recipients. Check expiry/cleanup and behavior after restart. |
-| **Identity and isolation.** Reuse an endpoint for a different key; duplicate or replay old routes, receipts and messages; let a non-contact relay receive a ciphertext. | No false route or receipt confirmation, no duplicate durable save, no plaintext or unsolicited address-book contact at the relay. |
+| **An old address after a move.** Alice knows Bob's address. Bob moves to another network. A packet with the old address arrives after one with the new address | Alice finds the new address, and an old one never replaces a newer one. Both waiting messages arrive once. Other chats go on. Try it in both directions and with restarts |
+| **A lost confirmation.** Bob saves a message, but the confirmation is lost. Both restart | Bob has the message once. Alice does not see "delivered" until a later confirmation comes. Other chats do not wait for this one |
+| **People who meet one after another.** Carol gives Bob a message for Alice and disappears. Later only Bob meets Alice | Alice gets the message while Carol is offline. In the opposite order of meetings the message waits or expires, and the app says so |
+| **One failure.** There are two independent ways between Alice and Carol, or two copies of a message. One of them fails | The message uses the other one. After some time there are two again. Two failures at once are a different test |
+| **A split network.** Two groups lose all connections between them and later connect again | Nobody believes in deliveries that did not happen. Repeats and queues stay limited. After the groups meet, delivery goes on |
+| **Full queues.** Many recipients come back at once, or one sender writes very much | Accepted messages are kept for the promised time, or the app reports that they are lost. One busy sender does not stop the others |
+| **Mixed identities.** An address now belongs to another person. Old packets are sent again. A stranger keeps an encrypted message | No false delivery, nothing is saved twice, and the stranger can neither read the message nor become a contact |
 
-Use bounded exhaustive interleaving exploration for 3–4 nodes and two messages
-within explicit event budgets (drop, delay, duplicate, one crash/restart,
-partition/merge). Check invariants in every checked state; check liveness only
-when delivery/ACK links eventually offer enough service. Replay witness traces
-against the implementation. A passing model without correspondence to the
-implementation is insufficient.
+For three or four devices and two messages, a program can try all orders of events: loss, delay, repeats, one restart, one split. When it finds an error, save the shortest sequence that causes it.
 
-The reference for store-and-forward is a [time-respecting path](https://arxiv.org/abs/1012.0009):
-A→B and B→C need usable windows in that order. The existing optimistic oracle
-ignores loss and contention. Use it to classify misses, not to exclude them from
-the product metric. For exact small scripts, also compute earliest arrival under
-the scripted one-way schedule and per-hop transmission duration.
+A message can use different links at different times: Alice to Bob now, Bob to Carol an hour later. The [theory of such paths](https://arxiv.org/abs/1012.0009) tells whether delivery was possible at all. Use it to explain failures. Do not use it to leave them out of the result.
 
-## 3. Topology and algorithmic scaling gates
+## 3. Growth of the network
 
-Before scale runs, require a bound stated in terms of **n** (participating nodes
-in the claimed index scope), **k** (start 2), **d** (direct contacts on the phone),
-and admitted backlog. Name all placement/liveness assumptions and distinguish
-expected, amortized and worst-case costs. The required proof includes:
+Before large runs, a design must state how its costs grow. In the lines below, n is the number of devices, and k the number of independent ways that must exist between two devices, for a start 2.
 
-- Routing state at most O(k + log n) per node and O(n(k + log n)) in aggregate;
-  separate O(d) contacts, payload queues, dedup and pending receipt state with
-  their own retention/byte bounds. Include offline/recently removed nodes,
-  expired state and repeated handovers. Show what bounds hot owners/shards,
-  rather than hiding routing state in a rendezvous server or relay.
-- O(log n) expected lookup RPCs and O(k) overlay-neighbor changes in a stable,
-  reachable overlay for a join/isolated repair. Account for all fan-out,
-  retries, refresh and rebuild costs. Bound steady-state control traffic at
-  fixed per-node churn; partitions/merges have their own measured recovery
-  and peak traffic budgets. A sequential repair with fresh peers is a
-  different case from replacing many neighbors during correlated churn.
-- O(log n) admissible forwarding hops where the overlay is healthy.
-  k-connectivity alone does not imply short routes: a cycle is 2-connected
-  and can require linear hops. Provide conditions for usable short paths,
-  transport progress and return ACKs. An unrestricted physical graph can
-  itself force linear hops. No finite global deadline under arbitrary
-  partitions or unbounded loss.
+- **Memory.** Each device remembers at most O(k + log n) other devices for finding ways, besides its own contacts and its queue. Look at the largest value, not only the average.
+- **Joining, leaving, moving.** Finding a device takes O(log n) requests, and a change touches O(k) neighbours. No step may involve all devices.
+- **Length of the way.** O(log n) steps while the network is healthy. Two independent ways do not make a way short: in a ring there are always two, and they can be very long.
+- **Time.** If finding a way takes R, each of H steps takes B, and waiting in queues takes at most Q, a message needs at most R + B·H + Q. Without limits on failures there is no limit on time.
 
-Sweep actual-core runs at 100, 1,000 and 10,000 (expand the runner cap first);
-larger runs may use a lightweight model only after calibrating it against the
-same traces and counters on overlapping sizes. Hold per-node demand, churn
-and physical-degree model fixed; observe steady state for the same virtual
-duration and test ramp and drain separately. Also sweep cohort availability,
-average/maximum contact degree, size of failure domain and message mix. Report
-max per-node routing records/bytes and total, p95/p99/max touched nodes,
-RPCs/control bytes per graph update, hops per delivered message, idle bytes
-and wakeups per minute, and queue age. Flag budgets on the hottest node/shard
-and idle traffic; median alone does not pass.
+An idea that was not built: devices form a ring, and each keeps links to three neighbours on both sides. Then the ring stays connected if fewer than six devices fail, because a gap needs three failures in a row, and one gap does not break a ring. The difficult part is that all devices must agree on one ring while they come and go.
 
-Use chains and cycles as negative controls; add clustered regions, carrier/NAT
-domains, skewed contact degree and skewed traffic, and lost bridge nodes. Keep
-the social graph, physical reachability and a client's knowledge separate.
-Replay abrupt handovers, one-way paths, outage/restoration and synchronized
-reconnects. Then run seeded mean-reverting drift and geographically correlated
-outages with held-out seeds. Same traffic and network impairment schedule for
-each policy. Require equal or better declared delivery/ACK deadlines before
-minimizing all bytes per offered message. Also report bytes per success and
-background traffic per idle device. Worsening an outage cohort cannot be hidden
-by an average win.
+Then run the real app with 100, 1,000 and 10,000 devices, with the same number of messages and changes per device. The simulator now allows 2,000. Report the busiest device and the traffic of idle devices too. Include networks that are bad on purpose: chains, rings, separate regions, people with very many contacts, everyone coming back at once. Keep some random runs aside and use them only for the final check.
 
-## 4. Turn 8 billion accounts into a testable capacity envelope
+## 4. What billions of accounts would mean
 
-Example planning envelope, not user predictions: 8B registered, 800M daily
-active, 400M concurrent at peak (5% of all accounts), 20 texts per daily active
-user gives ~185k messages/s daily average, ~926k/s at 5× mean. Track 8B identity
-records if the architecture owns a global index; size active connections and
-per-hop/per-copy traffic separately. Sweep active share and one large domain
-reconnecting: 40M clients over 60 s is ~667k reconnects/s *before* retries. Add a
-flash burst rather than relying on a smooth mean. Even 100 bytes of total
-keepalive payload per active client per 30 s is ~1.33 GB/s aggregate at 400M online,
-before transport overhead. Set and test limits for the actual service and
-phone budgets, including wakeups, plus reserve for a shard/region failure.
+An example for planning, not a forecast. Of 8 billion accounts, 800 million are active each day, and 400 million at the same time. At 20 messages a day per active user this is about 185,000 messages per second on average, and 926,000 at a peak five times higher. If 40 million devices come back within a minute after an outage, this is about 667,000 per second, before any repeats. Keeping connections alive with only 100 bytes per device every 30 seconds is 1.33 GB per second for everybody together.
 
-For every shared service the design needs (bootstrap, rendezvous, relays,
-push, registry), measure throughput per correctly sized shard at the latency
-gate, state bytes, skew, regional failover, requests per client, and amplification
-on reconnects/retries. Demonstrate horizontal scaling with increasing shard
-counts and realistic skew, high-percentile utilization headroom, admission
-control and bounded backlogs during failures. Size to the observed bottleneck;
-multiplying a one-host result by the shard count is insufficient unless the
-measured shard scaling and dependencies support it.
+For everything that many devices share, measure how much one unit can do, how it behaves when others fail, and whether doubling the units doubles the capacity. Multiplying the result of one computer is not enough.
 
-Verify on actual phones over Wi-Fi/cellular across carriers, IPv4/IPv6 and NAT
-types, across regions, with app foreground/background/terminated and Doze.
-Include the case when a direct path cannot be established at all. [ICE](https://www.rfc-editor.org/rfc/rfc8445.html)
-documents direct connectivity checks and relayed candidates; [Android
-Doze](https://developer.android.com/training/monitoring-device-state/doze-standby)
-can defer network access. Neither is exercised by virtual LANs. Record separate
-spans for endpoint discovery/probe, waiting for a retry, relay queue/service,
-network transit, validation and durable save, and receipt return. For paths
-raced in parallel, attribute latency on the critical path. That distinguishes
-slow forwards from idle waiting; faster packet forwarding cannot fix a
-seconds-long discovery delay.
-
-**Evidence needed to make the capacity claim:** bounded-state and conditional
-delivery arguments, deterministic and randomized regression results, a calibrated
-scaling curve (including capacity/failover for shared dependencies), and
-multi-carrier phone measurements meeting the same latency contract. No claim
-of arbitrary worldwide reachability or eight billion simultaneously online.
-
-**First implementation:** (1) 3-node script with E1→E2 and a late E1 update,
-(2) ACK-loss/restart script with separate save and confirmation clocks,
-(3) sequential-contact script with exactly one surviving authorized copy.
-Fix failures before optimizing traffic; then run the first scale sweep.
-
-See [million-node simulator scaling](mesh-simulator-scale.md) for audited hot loops and scheduler results.
-
-Use the [fixed-load steady runner](mesh-steady-load.md) for scaling the real-core workload.
+Finally, test real phones: different operators, countries and kinds of NAT, IPv4 and IPv6, with the app open, in the background, closed, and in [deep sleep](https://developer.android.com/training/monitoring-device-state/doze-standby). Include pairs that cannot connect directly at all. Measure separately the time for finding an address, waiting for a repeat, waiting on another device, sending and saving. Otherwise one cannot see whether slow delivery comes from a slow network or from waiting.

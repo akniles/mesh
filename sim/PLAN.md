@@ -1,161 +1,100 @@
-# Plan: from the problem statement to a working protocol
+# Research plan: from the problem to an algorithm in the app
 
-The protocol has to be good at three things at once: delivery (UX), security
-and cost (traffic and battery). Improving one usually hurts another. So every
-algorithm gets one scorecard with all three, and we compare algorithms by
-which ones are not worse on every line.
+This is the plan for finding a way to deliver messages without servers. For each stage it says what has to be done and what is done. It is for people who continue this research.
 
-The problem statement is in [PROBLEM.md](PROBLEM.md).
+An algorithm must be good at three things at once: delivery, security, and cost in traffic and battery. Improving one usually makes another worse. So every algorithm gets the same table of measurements, the [scorecard](PROBLEM.md#scorecard), and we compare whole tables.
 
-## 0. Scorecard with fixed targets
+**State in December 2026.** The problem and the simulator are ready, the first algorithms are compared, and one attack is studied. No algorithm reaches the targets. We did not wait for the end of the plan: the app already has [mailbox nodes](../mobile/direct/MAILBOXES.md) based on the results so far.
 
-Defined in [PROBLEM.md, "Scorecard"](PROBLEM.md#scorecard). Done when the
-targets are written down and every metric has an exact definition.
-
-## 1. Problem statement, version 2
-
-Add to the model what changes the answer:
-
-- device states: offline, foreground, background, with different rules for
-  iOS, Android and desktops;
-- TCP to open nodes, whose NAT mapping lives much longer than UDP;
-- IPv6;
-- a node knows its own class and may act on it;
-- the adversary;
-- the radio energy model.
-
-Done when PROBLEM.md describes all of it and the success criteria are the
-scorecard targets, not asymptotics.
-
-## 2. Model simulator
-
-A new simulator for the model in PROBLEM.md. It runs in rounds, millions of
-runs are fine. It is separate from `runtime/MeshWan.java`, which runs the real
-client.
-
-- Scenario generator: classes, sessions, device states, friends, messages,
-  adversary nodes.
-- Flooding oracle: which messages are reachable.
-- Energy model: radio wakeups, seconds in high-power state, joules.
-- Output: the scorecard, and for every lost message the reason it was lost.
-
-Done when flooding scores 100% on its own scenarios, and small cases checked
-by hand match.
-
-## 3. Baselines without attacks
-
-All on the same scenarios:
-
-1. the current client (lower bound);
-2. flooding (ceiling);
-3. epidemic routing with a bounded cost (spray-and-wait is the same idea with
-   a copy limit and was not built separately);
-4. Kademlia over open nodes, mailboxes at the k open nodes closest to
-   hash(B), a relay for closed nodes;
-5. the same, but open nodes are chosen through the friend graph. Moved to
-   stage 5: without an adversary it can only do worse than 4, its point is
-   security.
-
-If baseline 4 meets every target without attacks, the hard part is battery
-and security, and the following stages focus on them.
-
-Done so far (December 2026), on 300 nodes with a daily rhythm: Kademlia 94.8%
-on time, the trusted variant 96.1%, at 3.3% and 2.6% of battery a day; at 10%
-Sybil nodes plain Kademlia falls to 30.6%, the trusted one holds at 97.2%.
-Neither meets the targets. Details in [model/README.md](model/README.md#results).
-
-## 4. Parameter sweep
-
-We do not measure parameters in the field. Instead we simulate every
-algorithm over the ranges from published measurements:
-
-| Parameter | Range |
+| Stage | State |
 |---|---|
-| Share of open nodes p_O | 0.01% to 5% |
-| Share of symmetric NAT | 10% to 60% |
-| Share of IPv6 | 0% to 60% |
-| UDP hole lifetime | 10 s to 200 s |
-| TCP mapping lifetime | 2 min to 2 h |
-| Time in foreground | from session data |
-| Network switches | 0 to 20 per day |
-| N | 10³ and up |
+| 1. Describe the problem | Done: [PROBLEM.md](PROBLEM.md) |
+| 2. Write the simulator | Done: [model](model/README.md) |
+| 3. Compare algorithms without an attacker | Done, targets not reached |
+| 4. Vary the conditions | Started: scripts exist, results for today's version are missing |
+| 5. Attacks | Two of the attacks are done |
+| 6. Check the simplifications | Not started |
+| 7. Our own algorithm | Started: variants of Kademlia |
+| 8. Proofs | Not started |
+| 9. Real devices | Started: the app has mailbox nodes, the [field test](../field-test/README.md) is prepared |
 
-Output: a map of where each algorithm meets the targets and where it fails,
-with a saved counterexample for every failing region.
+## 1. Describe the problem
+
+Done when PROBLEM.md has device states (open, in the background, offline) with different rules for iPhone, Android and computers; TCP connections to open nodes; IPv6; the attacker; the battery; and targets in numbers.
+
+The simulator does not have IPv6 yet.
+
+## 2. Write the simulator
+
+It must create random networks, find out which messages could be delivered at all, count battery use, and explain why a message was lost. It does not run the real app. That is what [`runtime`](runtime/WAN.md) is for.
+
+Done when sending everything to everybody (flooding) delivers 100% of the messages that are possible, and small cases agree with a calculation by hand.
+
+## 3. Compare algorithms without an attacker
+
+On the same networks:
+
+1. only direct connections, as the app did at that time;
+2. flooding, the upper limit;
+3. passing messages on to a few random devices (`gossip`);
+4. Kademlia with mailbox nodes;
+5. the same, but nodes are suggested only by friends.
+
+With 300 devices Kademlia delivers 94.8% of messages on time and uses 3.3% of the battery per day. With nodes suggested by friends it is 96.1% and 2.6%. The targets are 99.9% and 2%. With more mailbox nodes and more frequent copies, 99.0% to 99.7% arrive on time.
+
+## 4. Vary the conditions
+
+We do not know the real conditions. So every algorithm should be simulated over the ranges found in published measurements:
+
+| Condition | Range |
+|---|---|
+| Share of open nodes | 0.01% to 5% |
+| Share of symmetric NAT | 10% to 60% |
+| Share of devices with IPv6 | 0% to 60% |
+| Time until a NAT forgets a UDP address | 10 s to 200 s |
+| Time until a NAT forgets a TCP connection | 2 min to 2 h |
+| Time with the app open | from published data |
+| Changes of network | 0 to 20 per day |
+| Number of devices | 1,000 and more |
+
+The main results of the model use 9–21% of online devices as open nodes, far above this range. So this stage matters: with fewer open nodes the results may be worse.
+
+The result should be a map that shows where each algorithm reaches the targets, with an example for every region where it fails. The script `model/sweep.sh` varies five conditions, one at a time.
 
 ## 5. Attacks
 
-The adversary gets open nodes most cheaply: a rented server is an open node.
-And open nodes are what everything relies on. So the Sybil attack on open
-nodes is the main one.
+Everything depends on open nodes, and a rented server is an open node. So it is cheap for an attacker to offer many of them. This is the most important attack.
 
-| Attack | What it does | Measured |
+| Attack | What the attacker does | What we measure |
 |---|---|---|
-| Sybil | A share q of open nodes belongs to the adversary | score as a function of q |
-| Blackhole | Accepts messages and drops them | score(q) |
-| Eclipse | Surrounds hash(B) with its nodes | delivery to the chosen B |
-| False address | Announces a wrong address for someone else | share of wrong addresses used |
-| Replay | Repeats old packets | duplicates accepted |
-| Spam, DoS | Fills a mailbox or an open node's bandwidth | victim's disk and traffic, score |
-| Observer | Records who talks to whom | metadata leaked |
+| Sybil | Runs a share q of all open nodes | The scorecard for different q |
+| Blackhole | Accepts messages and drops them | The same |
+| Eclipse | Surrounds one victim with their own nodes | Delivery to this victim |
+| False address | Announces a wrong address for somebody | How often it is used |
+| Replay | Sends old packets again | How many are accepted twice |
+| Spam | Fills mailbox nodes or the connection of an open node | Space and traffic of the victim, and the scorecard |
+| Observer | Writes down who writes to whom | What becomes known |
 
-Defenses to test:
+Ideas for protection: nodes suggested by friends before random ones; copies on nodes that do not depend on each other; confirmations and a second attempt by another way; signed lists of addresses with a version number; a permission for each friendship, without which a mailbox node takes no message; limits on the rate.
 
-- choose open nodes through friends, then friends of friends, before random
-  DHT nodes;
-- mailbox copies on independent nodes;
-- delivery acknowledgements, and a retry by another path;
-- address records signed by the owner, with a version number;
-- a token per friendship, without which a mailbox does not accept a message;
-- rate limits.
+**Done:** Sybil and blackhole together, with and without friendships between the attacker and honest users. If anyone can offer to keep mail, 10% hostile devices reduce delivery on time to about 31%. If friends suggest the nodes, it stays at 97%, but only while the attacker has no friends ([results](model/README.md#with-an-attacker-who-has-friends)). The other attacks are not simulated, and neither is an honest friend whose device was taken over.
 
-In worst-case search, the adversary also chooses where its nodes are, not
-only which nodes go offline.
+## 6. Check the simplifications
 
-Done so far (December 2026): blackhole Sybil nodes that are open, always
-online and have no friends. Mailboxes by hash fall to 80% on time at q = 10%;
-mailboxes on open nodes chosen through friends stay at 99%. Left for later,
-since they do not change the architecture: an adversary that befriends honest
-users, a compromised friend, and the other attacks in the table.
-
-## 6. Checking the simplifications
-
-For every row in the table of simplifications, run the best algorithm with
-and without it: packet loss, varying latency, reused addresses, open nodes
-changing address, daily rhythm. If the scorecard moves noticeably, the
-simplification is removed from the model.
+PROBLEM.md has a table of simplifications. For each row, run the best algorithm with and without it: lost packets, changing delays, addresses used again by others, open nodes that move. If the result changes clearly, the simplification has to go.
 
 ## 7. Our own algorithm
 
-Look at what the best algorithm fails on, change it, rerun stages 3 to 6.
-Ideas to start with:
+Look at what the best algorithm fails on, change it, and repeat stages 3 to 6. The first ideas: nodes suggested by friends; one TCP connection to an open node instead of packets to every friend; a different rhythm for each kind of device; on iPhone, only asking for mail in the short moments when the system wakes the app.
 
-- open nodes chosen through the friend graph;
-- keepalive over TCP to one open node instead of UDP to every friend;
-- keepalive interval that depends on class and device state;
-- on iOS, only check the mailbox on each wakeup.
+The result is either an algorithm that reaches all targets, or a proof that this is impossible, and then a decision which target to lower.
 
-The result is either an algorithm that meets every target, or a proven
-trade-off and an explicit decision which target to relax.
+## 8. Proofs
 
-## 8. Formal part
+Write the model in the proof language Lean and prove two statements from PROBLEM.md: no algorithm can deliver more than flooding, and a node with a new address reaches only open nodes. For the final algorithm, prove what it guarantees against a share q of hostile nodes and what it costs at most.
 
-In Lean: the model, the flooding ceiling theorem, the fresh-address lemma.
-For the final algorithm: its security under an adversary share q and its cost
-bound.
+## 9. Real devices
 
-## 9. Moving to reality
-
-1. Put the algorithm into the real client, run `runtime/MeshWan.java`
-   with loss, latency and NAT, and compare the scorecard with the model.
-2. Calibrate the energy model once on 2–3 phones (Android Battery Historian,
-   iOS Energy Log): does the computed energy match the measured one.
-3. A pilot on dozens of real devices. A gap between pilot and model points to
-   a broken assumption, and we go back to stage 1.
-
-## Order
-
-0 → 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9.
-
-Attacks come after the baselines: first make sure things work without an
-adversary.
+1. Put the algorithm into the app and run the app in the simulated internet, `runtime/MeshWan.java`, with losses, delays and NAT. The first half is done. The second is not: this simulation runs the app without mailbox nodes.
+2. Compare the calculated battery use with two or three real phones.
+3. Test with dozens of people. If the result differs from the model, find the wrong assumption and go back to stage 1.

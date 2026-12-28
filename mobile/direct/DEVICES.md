@@ -10,15 +10,15 @@ In version 0.7 a contact is a device. This has three consequences:
 - When you buy a new phone, you start from nothing: no contacts, no history.
 - When you lose your phone, everything is lost.
 
-People will not stay with a messenger like that.
+Few people will stay with a messenger like that.
 
 ## Why we cannot simply copy the files
 
-Every message is encrypted with its own key, and the key is destroyed after use (see [SECURITY.md](SECURITY.md)). Both sides move from key to key in step.
+Every message is encrypted with its own key, and the key is destroyed after use (see [SECURITY.md](SECURITY.md#how-messages-are-encrypted)). Both sides move from key to key in step.
 
 If two devices had the same keys, both would use key 58 for different messages. A friend could read only one of them, and using one key twice weakens the encryption. So each device needs its own keys.
 
-There is a second obstacle. Messages are numbered per pair of contacts: "message 58 from Anna to Boris". If Anna writes from two devices, there are two messages 58. A reaction points at a message by this number, so it would point at the wrong one.
+There is a second obstacle. Messages are numbered per pair of contacts: "message 58 from Alice to Bob". If Alice writes from two devices, there are two messages 58. A reaction points at a message by this number, so it would point at the wrong one.
 
 ## The solution
 
@@ -26,12 +26,12 @@ There is a second obstacle. Messages are numbered per pair of contacts: "message
 
 ### What a friend sees
 
-One contact, as now. When Anna adds a laptop, Boris sees one line in the chat: "Anna has a new device". He does not have to do anything.
+One contact, as now. When Alice adds a laptop, Bob sees one line in the chat: "Alice has a new device". He does not have to do anything.
 
 ### Adding a device
 
-1. On the new phone: "I already use Mesh". It shows a QR code.
-2. On the old phone: "Add a device", scan the code, confirm.
+1. On the new phone Alice chooses "I already use Mesh". It shows a QR code.
+2. On the old phone she chooses "Add a device", scans the code and confirms.
 3. The old phone sends the new one the contacts, the groups and the whole history. Texts come first, pictures follow. If both are on the same Wi-Fi, nothing leaves it.
 4. From then on both work, each on its own. Neither needs the other to be online.
 
@@ -39,26 +39,26 @@ A computer shows the same QR code on its screen, and the phone scans it. Two dev
 
 ### Sending
 
-When Anna writes from her phone, the message goes to:
+When Alice writes from her phone, the message goes to:
 
-- each of Boris's devices;
-- Anna's other devices, so that they show it too.
+- each of Bob's devices;
+- Alice's other devices, so that they show it too.
 
-With two devices each this makes three copies instead of one. Pictures cost the same three times, which matters on mobile data. The mailbox nodes keep a copy per device until that device takes it.
+With two devices each this makes three copies instead of one. A picture then costs three times as much, which matters on mobile data. The [mailbox nodes](MAILBOXES.md), the devices of other users that keep mail, store a copy for each device until that device takes it.
 
 ### Keeping devices equal
 
-A device can miss something: it was switched off for a month, and the nodes keep mail for 7 days. So Anna's devices compare from time to time: "I have messages up to 412 from the laptop and up to 957 from the phone". What is missing is sent again. This also makes every device a backup of the others.
+A device can miss something. For example, it was switched off for a month, and mailbox nodes keep mail for 7 days. So Alice's devices compare from time to time: "I have messages up to 412 from the laptop and up to 957 from the phone". What is missing is sent again. This also makes every device a backup of the others.
 
 ### Removing a device
 
-On any remaining device: "Remove" next to the lost phone. Friends stop encrypting for it as soon as they hear about it. What was on the lost phone stays on it, protected by the phone's own lock.
+On any remaining device Alice chooses "Remove" next to the lost phone. Friends stop encrypting for it as soon as they hear about it. What was on the lost phone stays on it, protected by the phone's own lock.
 
 ## Who may change the list of devices
 
-This is the most important decision for security. Whoever can add a device to Anna's list can read everything sent to her from then on.
+This is the most important decision for security. Whoever can add a device to Alice's list can read everything sent to her from then on.
 
-Every change of the list is signed by a device that is already on it, and friends check the signatures. This leaves one hard case: a thief with Anna's unlocked phone removes her laptop from the list, while Anna removes the phone. Two rules solve it:
+Every change of the list is signed by a device that is already on it, and friends check the signatures. This leaves one hard case: a thief with Alice's unlocked phone removes her laptop from the list, while Alice removes the phone. Two rules solve it:
 
 - the device that was added earlier wins;
 - **a recovery phrase of 12 words wins over any device.** It also brings the account back when all devices are gone.
@@ -67,19 +67,19 @@ The 60 digits that friends compare will come from the person's main key and not 
 
 ## What stays impossible
 
-- **Losing the only device.** The recovery phrase brings your account back, so friends who write to you reach you again as the same person. The history and the list of contacts are gone if they were nowhere else. An encrypted backup file can fix this later.
+- **Losing the only device without loss.** The recovery phrase brings the account back, so friends who write to Alice reach her again as the same person. The history and the list of contacts are gone if they were nowhere else. An encrypted backup file can fix this later.
 - **Hiding how many devices you have.** Friends and mailbox nodes will see it.
 
 ## Order of work
 
 | Step | What the user gets | Changes the protocol |
 |---|---|---|
-| 1. Message ids that do not depend on the device; a contact holds a list of devices, for now with one entry | Nothing visible | Yes |
+| 1. Message ids that do not depend on the device. A contact holds a list of devices, for now with one entry | Nothing visible | Yes |
 | 2. Moving to a new phone: the old one hands everything over and stops | Contacts and history survive a new phone | No |
 | 3. Several devices at once | Phone and computer together | No, if step 1 is right |
 | 4. Recovery phrase and backup file | An account survives the loss of all devices | No |
 
-Step 1 comes first and before many people have the app. Later it would force everyone to start again, as the change from 0.6 to 0.7 did. Step 2 is the smallest thing that removes the worst pain, and step 3 uses its code: the QR code and the transfer are the same.
+Step 1 comes first and before many people have the app. Later it would force everyone to start again, as the change from 0.6 to 0.7 did. Step 2 is the smallest one that solves the biggest problem, losing everything with a new phone. Step 3 uses its code: the QR code and the transfer are the same.
 
 ## Other ways we considered
 
