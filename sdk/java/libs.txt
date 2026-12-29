@@ -1,0 +1,15 @@
+# Libraries Mesh is built with. libs.sh downloads them from Maven Central and
+# checks the hashes; the build scripts take the files from here.
+#
+# To update one: change the path, run libs.sh, put the hash it prints here.
+# What each library is for and why we trust it is in ENCRYPTION.md. The "windows" ones are
+# for the messenger, which keeps its key in Windows.
+#
+# used by          sha256                                                            path on Maven Central
+jvm                f95d5974ea2805eb428491ec4a425da4af85d08cdacd0204c7e8cdb620e6989c  de/connect2x/trixnity/trixnity-vodozemac-jvm/5.13.0/trixnity-vodozemac-jvm-5.13.0.jar
+jvm                df3034cc5867ce01409acc81f831331f176f64a8716a86021b4e9460b551c766  de/connect2x/trixnity/trixnity-vodozemac-binaries-jvm/5.13.0/trixnity-vodozemac-binaries-jvm-5.13.0.jar
+jvm,android        6f64eac736db9434dd6925b4a518b9d1d17177652320c37916cf9ba3ce7d7d7a  org/jetbrains/kotlin/kotlin-stdlib/2.3.21/kotlin-stdlib-2.3.21.jar
+windows            260c4b1e22b1db9e110ee441c4f13ce115f841fa48c41d78750986214b395557  net/java/dev/jna/jna/5.18.1/jna-5.18.1.jar
+windows            ad14c1b1ec4f43d396231219dfa635ebf828f738eac9f890ea1bc07795892d9a  net/java/dev/jna/jna-platform/5.18.1/jna-platform-5.18.1.jar
+android-package    f6bb3fc7a23853d063de5c6bd8a306c2dd82b851867bd6c46035a845f018437e  de/connect2x/trixnity/trixnity-vodozemac-android/5.13.0/trixnity-vodozemac-android-5.13.0.aar
+android-package    1fbf2a832e5b0d3040e8c91bfb0717b5cd218e3254383f99cb50f1e5e34b5c80  de/connect2x/trixnity/trixnity-vodozemac-binaries-android/5.13.0/trixnity-vodozemac-binaries-android-5.13.0.aar

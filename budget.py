@@ -1,11 +1,11 @@
-"""Limit test code relative to the code of the core and the apps, not the whole website."""
+"""Limit test code relative to the code of the SDK and the messenger, without the website."""
 import re
 from pathlib import Path
 
 
 def check():
     app = tests = 0
-    for path in [p for part in ('core', 'mobile') for p in Path(part).rglob('*')]:
+    for path in [p for part in ('sdk', 'messenger') for p in Path(part).rglob('*')]:
         if set(path.parts) & {'.git', 'vendor', 'dist', 'node_modules', '.venv', 'coverage'}:
             continue
         if path.suffix not in {'.java','.js', '.ts', '.mjs', '.tsx', '.jsx', '.html', '.css', '.py', '.swift', '.kt'}:
