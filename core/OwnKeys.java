@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import de.connect2x.trixnity.vodozemac.Curve25519PublicKey;
 import de.connect2x.trixnity.vodozemac.Curve25519SecretKey;

@@ -14,7 +14,7 @@ This document is for anyone who asks "who can read my messages, and what else ca
 | Anyone in the same local network | The same. A device looks for its contacts by broadcast, so everyone in the network can see its id and the ids of its contacts |
 | A mailbox node, a device that keeps mail for you | Who writes to you, when, how many messages and of what size; your IP address and the senders' addresses; when you are online. Not the text |
 | A device that stores a channel | The posts, the author's id, and the IP address and reading times of each reader. Not the readers' ids |
-| The owner of a broker, a public server used as the last way to find someone | Your IP address, when you connect, and about how many contacts you have. See [RENDEZVOUS.md](RENDEZVOUS.md#what-the-broker-sees) |
+| The owner of a broker, a public server used as the last way to find someone | Your IP address, when you connect, and about how many contacts you have. See [RENDEZVOUS.md](../../core/RENDEZVOUS.md#what-the-broker-sees) |
 | Your contacts and the members of your groups | Your name, your IP address, the addresses of your mailbox nodes, and when your device is online |
 | Someone who recorded your traffic and steals your keys today | Nothing from old messages. But the history on the stolen device is there, if it is unlocked |
 | Someone who replaced your invitation on its way | Everything, as long as you have not compared keys |
@@ -70,7 +70,7 @@ If somebody intercepts an invitation and uses it first, they become your contact
 
 - **A request.** You see the person's name. You also see their texts if they could leave them on one of your mailbox nodes. If the link has no mailbox nodes, the request comes without text: «Сообщение придёт, когда вы примете запрос.» (The message will come when you accept the request). Pictures stay hidden until you accept.
 - **No answer before you accept.** The app sends such a person nothing: no confirmation, no address, no greeting. They do not learn whether the request has arrived.
-- **What they can still learn.** They see the addresses in the link, and they can notice when your app connects to a public broker: see [RENDEZVOUS.md](RENDEZVOUS.md#what-the-broker-sees).
+- **What they can still learn.** They see the addresses in the link, and they can notice when your app connects to a public broker: see [RENDEZVOUS.md](../../core/RENDEZVOUS.md#what-the-broker-sees).
 - **Limits.** At most 32 requests wait at a time (`requestsMax`). A new one pushes out the oldest. The app of the person who was pushed out goes on trying, so they can come back later. Before you accept someone, you get at most 100 items from them (`requestItems`). The rest waits on their side.
 - **A leaked link.** When 8 requests are waiting (`requestsSuspicious`), the app offers «Отклонить все и заменить ссылку» (Reject all and replace the link).
 - **«Заменить» (Replace)** in the window of the public link changes the code. The old public link stops working for new people. Contacts and personal invitations are not affected.

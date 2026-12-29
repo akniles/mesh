@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -254,7 +254,7 @@ final class Broker implements Closeable {
         }
     }
 
-    private static byte[] packet(int header, Chat.Writer fields) {
+    private static byte[] packet(int header, ProfileFiles.Writer fields) {
         try {
             ByteArrayOutputStream body = new ByteArrayOutputStream();
             fields.save(new DataOutputStream(body));

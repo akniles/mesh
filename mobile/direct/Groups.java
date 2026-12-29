@@ -1,13 +1,13 @@
 package mesh.direct;
 
 import java.io.DataInputStream;
-import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import mesh.core.Identity;
 
 /**
  * Groups, built on private chats: a group post is an item in our private
@@ -90,24 +90,24 @@ final class Groups {
             throw new IOException("В группе от 2 до " + chat.settings.groupMaxMembers + " участников");
         }
         byte[] salt = Identity.random(16);
-        Group g = new Group(idFor(chat.me.id, salt));
+        Group g = new Group(idFor(chat.me().id, salt));
         g.salt = salt;
-        g.creator = chat.me.id;
+        g.creator = chat.me().id;
         g.title = title.trim();
-        g.members.add(chat.me.card());
+        g.members.add(chat.me().card());
         for (String id : peerIds) {
             g.members.add(chat.peers.get(id).who.card());
         }
         all.put(g.id, g);
         publish(g, g.members);
-        chat.log("GROUP_CREATE " + g.members.size());
+        chat.node.log("GROUP_CREATE " + g.members.size());
         return g.id;
     }
 
     /** Only the creator changes the member list. Former members get the new list too, so they know. */
     void setMembers(String groupId, List<String> links) throws Exception {
         Group g = all.get(groupId);
-        if (!g.creator.equals(chat.me.id) || links.size() > chat.settings.groupMaxMembers) {
+        if (!g.creator.equals(chat.me().id) || links.size() > chat.settings.groupMaxMembers) {
             throw new IOException("Состав меняет только создатель группы");
         }
         List<String> everyone = new ArrayList<>(g.members);
@@ -117,8 +117,8 @@ final class Groups {
             }
         }
         g.members = new ArrayList<>(links);
-        if (!g.members.contains(chat.me.card())) {
-            g.members.add(0, chat.me.card());
+        if (!g.members.contains(chat.me().card())) {
+            g.members.add(0, chat.me().card());
         }
         publish(g, everyone);
     }
@@ -129,7 +129,7 @@ final class Groups {
             throw new IOException("Вы не в этой группе");
         }
         int number = g.nextNumber++;
-        g.posts.add(new Post(chat.me.id, number, chat.timestamp(), inner));
+        g.posts.add(new Post(chat.me().id, number, chat.node.timestamp(), inner));
         g.read = g.posts.size();
         save(g);
         Content wrapped = Content.groupPost(g.id, number, inner);
@@ -160,12 +160,12 @@ final class Groups {
 
     /** An item from a peer's private stream that belongs to a group. Throws if it could not be saved. */
     void receive(String from, Content c, long time) throws Exception {
-        if (chat.unreadableFiles.contains(FILE_PREFIX + c.group)) {
+        if (chat.files.isUnreadable(FILE_PREFIX + c.group)) {
             // The item stays in the private stream, so a version that can read the group file can add it later.
             if (c.kind == Content.GROUP_POST) {
                 keepMediaPart(from, c.inner);
             }
-            chat.log("GROUP_UNREADABLE");
+            chat.node.log("GROUP_UNREADABLE");
             return;
         }
         switch (c.kind) {
@@ -177,7 +177,7 @@ final class Groups {
                 break;
             case Content.GROUP_LEAVE:
                 Group g = all.get(c.group);
-                if (g != null && g.creator.equals(chat.me.id) && isMember(g, from)) {
+                if (g != null && g.creator.equals(chat.me().id) && isMember(g, from)) {
                     List<String> rest = new ArrayList<>();
                     for (String link : g.members) {
                         if (!idOf(link).equals(from)) {
@@ -230,13 +230,13 @@ final class Groups {
             g.version = pendingVersion;
             g.title = pendingTitle.isEmpty() ? "Группа" : pendingTitle;
             g.members = new ArrayList<>(Arrays.asList(pending));
-            g.left = !g.members.contains(chat.me.card());
+            g.left = !g.members.contains(chat.me().card());
             g.pendingVersion = 0;
             g.pending = new String[0];
             if (first) {
                 // Posts that came before the first list, from someone who is not a member after all.
                 Group group = g;
-                g.posts.removeIf(p -> !p.author.equals(chat.me.id) && !isMember(group, p.author));
+                g.posts.removeIf(p -> !p.author.equals(chat.me().id) && !isMember(group, p.author));
             }
         } else {
             g.pendingVersion = pendingVersion;
@@ -255,10 +255,10 @@ final class Groups {
                 try {
                     peer(link); // so that we can reach every member
                 } catch (Exception e) {
-                    chat.log("GROUP_MEMBER_ERROR"); // a damaged conversation file; that member is skipped
+                    chat.node.log("GROUP_MEMBER_ERROR"); // a damaged conversation file; that member is skipped
                 }
             }
-            chat.log("GROUP_STATE v" + g.version + " " + g.members.size());
+            chat.node.log("GROUP_STATE v" + g.version + " " + g.members.size());
         }
     }
 
@@ -357,7 +357,7 @@ final class Groups {
     /** The peer for a member, added as hidden if new; null for ourselves. */
     private Chat.Peer peer(String link) throws Exception {
         String id = idOf(link);
-        if (id.equals(chat.me.id)) {
+        if (id.equals(chat.me().id)) {
             return null;
         }
         return chat.peer(Identity.fromCard(link), Chat.Status.HIDDEN);
@@ -381,7 +381,7 @@ final class Groups {
     }
 
     String nameOf(Group g, String id) {
-        if (id.equals(chat.me.id)) {
+        if (id.equals(chat.me().id)) {
             return "Вы";
         }
         Chat.Peer p = chat.peers.get(id);
@@ -391,7 +391,7 @@ final class Groups {
     // ---- On disk ------------------------------------------------------------------------
 
     void save(Group g) throws IOException {
-        chat.write(FILE_PREFIX + g.id, out -> {
+        chat.files.write(FILE_PREFIX + g.id, out -> {
             out.writeUTF(g.id);
             out.write(g.salt);
             out.writeUTF(g.creator);
@@ -422,13 +422,9 @@ final class Groups {
         });
     }
 
-    void load() {
-        File[] files = chat.root.listFiles((dir, name) -> name.startsWith(FILE_PREFIX) && !name.endsWith(".tmp"));
-        if (files == null) {
-            return;
-        }
-        for (File f : files) {
-            try (DataInputStream in = chat.input(f)) {
+    void load() throws IOException {
+        for (String name : chat.files.names(FILE_PREFIX, "")) {
+            try (DataInputStream in = chat.files.read(name)) {
                 Group g = new Group(in.readUTF());
                 in.readFully(g.salt);
                 g.creator = in.readUTF();
@@ -457,12 +453,12 @@ final class Groups {
                     in.readFully(content);
                     g.posts.add(new Post(author, number, time, Content.fromBytes(content)));
                 }
-                if (in.read() != -1 || !f.getName().equals(FILE_PREFIX + g.id)) {
+                if (in.read() != -1 || !name.equals(FILE_PREFIX + g.id)) {
                     throw new IOException("Bad group file");
                 }
                 all.put(g.id, g);
             } catch (Exception e) {
-                chat.unreadableFiles.add(f.getName());
+                chat.files.markUnreadable(name);
             }
         }
     }

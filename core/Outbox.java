@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.io.File;
 import java.io.IOException;
@@ -14,7 +14,7 @@ import java.util.TreeMap;
  * file each. Every key is used once, so when we send an item again, we send
  * the same bytes. They look the same here as on the network.
  *
- * A lost or damaged file is not a problem: Chat encrypts the item again with
+ * A lost or damaged file is not a problem: Node encrypts the item again with
  * the next key.
  */
 final class Outbox {

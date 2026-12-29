@@ -19,4 +19,4 @@ if [[ "${1:-}" == steady ]]; then entry=MeshGrowth; shift; set -- --population s
 if [[ "${1:-}" == load-audit ]]; then entry=MeshLoad; shift; fi
 if [[ "${1:-}" == benchmark ]]; then entry=MeshBenchmark; shift; fi
 if [[ "${1:-}" == wan ]]; then entry=MeshWan; shift; fi
-java -ea -cp "$out:$(class_path jvm)" "mesh.direct.$entry" "$@"
+java -ea -cp "$out:$(class_path jvm)" "mesh.core.$entry" "$@"

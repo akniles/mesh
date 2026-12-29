@@ -1,8 +1,7 @@
-package mesh.direct;
+package mesh.core;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
-import java.io.File;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
@@ -23,18 +22,16 @@ import java.util.concurrent.BlockingQueue;
  * Offline delivery through mailboxes on other users' devices. How it works
  * and why is in MAILBOXES.md.
  *
- * This layer does not know what the app sends. It moves numbered, sealed
+ * This layer moves numbered, sealed
  * items from a sender to a recipient's mailbox nodes and on to the
  * recipient; Host says which items are still unacknowledged and seals them.
- * So a new kind of content (pictures, reactions, group messages) is a new
- * kind of item in the app, not a change here.
  *
- * Every method runs on the Net thread under Chat's lock. TCP threads only put
+ * Every method runs on the Net thread under Node's lock. TCP threads only put
  * frames into a queue.
  */
-final class Mailboxes {
+public final class Mailboxes {
 
-    /** What the mailbox layer needs from the app. */
+    /** What the mailbox layer needs from the node. */
     interface Host {
         /** Null until the user has a profile. */
         Identity identity();
@@ -50,12 +47,6 @@ final class Mailboxes {
 
         /** Wall clock milliseconds, for anything other devices see. */
         long wall();
-
-        File root();
-
-        DataInputStream read(File file) throws IOException;
-
-        void write(String file, Chat.Writer writer) throws IOException;
 
         void log(String event);
 
@@ -89,6 +80,22 @@ final class Mailboxes {
         boolean talking(String friend);
     }
 
+    /**
+     * One more service on the same open nodes and connections, for example the
+     * channels of the messenger. It works between devices that both have it.
+     */
+    public interface Extension {
+        /** On every tick while we are in the Internet mode. `now` is Mailboxes.now(). */
+        void tick(long now) throws Exception;
+
+        /** A frame of a type that is not ours; its signature has been checked. `reply` goes back the way it came. */
+        void handle(OverlayPacket packet, String from, DataInputStream in, Reply reply) throws Exception;
+    }
+
+    public interface Reply {
+        void send(byte[] frame);
+    }
+
     static final class Unacknowledged {
         final int number;
         final long written; // wall clock
@@ -100,9 +107,9 @@ final class Mailboxes {
     }
 
     /** A mailbox node: ours, a friend's, or a former one of ours. */
-    static final class Box {
+    public static final class Box {
         final byte[] id;
-        final String name;
+        public final String name;
         InetSocketAddress address; // null for this device itself
         TcpLinks.Link link;
         long greetedAt; // when we last sent HELLO, monotonic
@@ -113,6 +120,11 @@ final class Mailboxes {
             this.id = id;
             this.name = Identity.b64(id);
             this.address = address;
+        }
+
+        /** Null for this device itself. */
+        public InetSocketAddress address() {
+            return address;
         }
 
         boolean waiting() {
@@ -166,6 +178,7 @@ final class Mailboxes {
 
     private final Host host;
     private final Settings settings;
+    private final ProfileFiles files;
     private final TcpLinks links;
     private final BlockingQueue<Incoming> queue = new ArrayBlockingQueue<>(512);
     private final Random random = new Random();
@@ -175,9 +188,8 @@ final class Mailboxes {
     /** Tests turn this on without the app's Internet mode, which also uses brokers. */
     volatile boolean forceOn;
 
-    /** Set by Chat; channel frames go there. */
-    Channels channels;
-    long lastGreet; // when we last greeted our mailbox nodes; channels poll at the same time to wake the radio once
+    private Extension extension; // or null
+    private long lastGreet; // when we last greeted our mailbox nodes
 
     // This device's own state.
     private boolean running;
@@ -219,11 +231,17 @@ final class Mailboxes {
     private final List<Runnable> promised = new ArrayList<>(); // STORED answers waiting for the save
     private long lastSave;
 
-    Mailboxes(Host host, Settings settings) {
+    Mailboxes(Host host, Settings settings, ProfileFiles files) {
         this.host = host;
+        this.files = files;
         this.settings = settings;
         this.store = new MailStore(settings);
         this.links = new TcpLinks((frame, link) -> queue.offer(new Incoming(frame, link)), host::now, settings);
+    }
+
+    /** Before the node starts. */
+    public void extend(Extension extension) {
+        this.extension = extension;
     }
 
     private Identity me() {
@@ -286,13 +304,13 @@ final class Mailboxes {
         return boxes == null ? 0 : boxes.size();
     }
 
-    /** The mailbox nodes friends know about, with addresses; ourselves included while open. Channels use them as channel nodes. */
-    List<Box> announcedNodes() {
+    /** The mailbox nodes friends know about, with addresses; ourselves included while open. */
+    public List<Box> announcedNodes() {
         return new ArrayList<>(announced);
     }
 
     /** True if this recipient keeps a connection to us as its mailbox node. */
-    boolean serves(String client) {
+    public boolean serves(String client) {
         Client c = clients.get(client);
         if (!open || c == null || host.now() - c.greetedAt >= settings.clientIdleMs) {
             return false;
@@ -305,15 +323,23 @@ final class Mailboxes {
         return false;
     }
 
-    boolean running() {
+    /** We are in the Internet mode, and there is a network. */
+    public boolean running() {
         return running;
     }
 
-    long now() {
+    /** Milliseconds that only go forward, for timers. */
+    public long now() {
         return host.now();
     }
 
-    long wall() {
+    /** We greeted our mailbox nodes within this time, so the radio is awake now. */
+    public boolean greetedWithin(long ms) {
+        return now() - lastGreet < ms;
+    }
+
+    /** Wall clock, for anything other devices see. */
+    public long wall() {
         return host.wall();
     }
 
@@ -380,8 +406,8 @@ final class Mailboxes {
             dirty = true;
         }
         closeIdle(now);
-        if (channels != null) {
-            channels.tick(now);
+        if (extension != null) {
+            extension.tick(now);
         }
         if (dirty && now - lastSave > SAVE_MS) {
             save();
@@ -440,7 +466,7 @@ final class Mailboxes {
      * first. We listen on TCP and ask an open node we know to connect back to
      * the address our connection came from and send PROBE. Without such a
      * node, friends we talk to directly do it: they see the request in our
-     * next Chat packet (see append).
+     * next packet (see append).
      */
     private void probe(long now) throws Exception {
         if (probeDeadline != 0 && now > probeDeadline) {
@@ -809,8 +835,8 @@ final class Mailboxes {
                     onProbe(in, link);
                     break;
                 default:
-                    if (channels != null) {
-                        channels.handle(p, from, in, link::send);
+                    if (extension != null && p.type >= OverlayPacket.FIRST_OF_EXTENSIONS) {
+                        extension.handle(p, from, in, link::send);
                     }
                     break;
             }
@@ -1106,7 +1132,7 @@ final class Mailboxes {
     // ---- What friends tell each other ---------------------------------------------
 
     /**
-     * Written into every Chat packet to a friend, after the address candidate:
+     * Written into every packet to a friend, after the address candidate:
      * our mailbox nodes, a few open nodes we know, ourselves if open, and a
      * request to check whether we are open.
      */
@@ -1234,7 +1260,7 @@ final class Mailboxes {
     }
 
     /** Sends a one-off request to an open node, reusing a recent connection to it. */
-    void request(InetSocketAddress to, byte[] frame) {
+    public void request(InetSocketAddress to, byte[] frame) {
         String key = to.toString();
         TcpLinks.Link link = requestLinks.get(key);
         if (link == null || link.isClosed()) {
@@ -1272,7 +1298,7 @@ final class Mailboxes {
         requestLinks.values().removeIf(TcpLinks.Link::isClosed);
     }
 
-    static void writeBoxes(DataOutputStream out, List<Box> boxes) throws IOException {
+    public static void writeBoxes(DataOutputStream out, List<Box> boxes) throws IOException {
         List<Box> withAddress = new ArrayList<>();
         for (Box b : boxes) {
             if (b.address != null && withAddress.size() < MAX_BOXES) {
@@ -1286,7 +1312,7 @@ final class Mailboxes {
         }
     }
 
-    static List<Box> readBoxes(DataInputStream in) throws IOException {
+    public static List<Box> readBoxes(DataInputStream in) throws IOException {
         int n = in.readUnsignedByte();
         if (n > MAX_BOXES) {
             throw new IOException("Too many boxes");
@@ -1309,11 +1335,10 @@ final class Mailboxes {
 
     private void load() {
         contacts = new Contacts(myId(), settings);
-        File file = new File(host.root(), FILE);
-        if (!file.isFile()) {
+        if (!files.has(FILE)) {
             return;
         }
-        try (DataInputStream in = host.read(file)) {
+        try (DataInputStream in = files.read(FILE)) {
             contacts.load(in);
             announcedVersion = in.readInt();
             announced.addAll(readBoxes(in));
@@ -1351,13 +1376,13 @@ final class Mailboxes {
             friendBoxes.clear();
             mine.clear();
             store.byRecipient.clear();
-            file.renameTo(new File(host.root(), FILE + ".bad"));
+            files.file(FILE).renameTo(files.file(FILE + ".bad"));
         }
     }
 
     private void save() {
         try {
-            host.write(FILE, out -> {
+            files.write(FILE, out -> {
                 contacts.save(out);
                 out.writeInt(announcedVersion);
                 writeBoxes(out, announced);

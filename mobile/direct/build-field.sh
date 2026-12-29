@@ -22,7 +22,7 @@ sed -e 's/chat\.mesh\.direct/chat.mesh.direct.field/g' -e 's/Личные чат
   "$direct/AndroidManifest.xml" > "$w/AndroidManifest.xml"
 if command -v javac >/dev/null; then compiler=(javac); else compiler=(java -m jdk.compiler/com.sun.tools.javac.Main); fi
 "${compiler[@]}" -encoding UTF-8 -source $java_release -target $java_release -Xlint:-options -cp "$ANDROID_JAR:$w/android-libs/*" -d "$w/classes" \
-  "${core[@]}" "${android_only[@]}"
+  "${app[@]}" "${android_only[@]}"
 python3 - "$w" <<'PY'
 from pathlib import Path
 import sys, zipfile

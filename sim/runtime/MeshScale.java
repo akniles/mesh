@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.util.Random;
 

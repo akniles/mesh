@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -54,7 +54,7 @@ final class ConnectivityTracker {
             if (!a.isOnline()) {
                 continue;
             }
-            for (String friendId : a.node.app.ids()) {
+            for (String friendId : a.node.app.node.ids()) {
                 WanInternet.Device b = devices.get(world.ids.get(friendId));
                 if (b.id <= a.id || !b.isOnline()) {
                     continue;
@@ -148,12 +148,12 @@ final class ConnectivityTracker {
     }
 
     private static boolean knowEachOther(WanInternet.Device a, WanInternet.Device b) {
-        return a.node.app.peers.containsKey(b.node.app.me.id) && b.node.app.peers.containsKey(a.node.app.me.id);
+        return a.node.app.peers.containsKey(b.node.app.me().id) && b.node.app.peers.containsKey(a.node.app.me().id);
     }
 
     private boolean haveLiveConnection(WanInternet.Device a, WanInternet.Device b) {
-        Net.Path aToB = a.node.app.net.paths.get(b.node.app.me.id);
-        Net.Path bToA = b.node.app.net.paths.get(a.node.app.me.id);
+        Net.Path aToB = a.node.app.net.paths.get(b.node.app.me().id);
+        Net.Path bToA = b.node.app.net.paths.get(a.node.app.me().id);
         if (aToB == null || bToA == null) {
             return false;
         }

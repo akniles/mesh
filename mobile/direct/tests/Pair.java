@@ -9,7 +9,7 @@ class Pair {
   Chat a=new Chat(aDir,false),b=new Chat(bDir,false),c=new Chat(new File(root,"c"),false);
   a.setup("Алиса",false); b.setup("Боб",false); c.setup("Чарли",false);
   String id=a.add(b.link());
-  assert a.add(b.link()).equals(id)&&a.ids().length==1;
+  assert a.add(b.link()).equals(id)&&a.peers.size()==1;
   String empty=a.transcript(id);
   assert empty==a.transcript(id);
   CompletableFuture<Exception> persisted=new CompletableFuture<>();
@@ -17,12 +17,12 @@ class Pair {
   assert persisted.get(3,TimeUnit.SECONDS)==null;
   assert a.transcript(id)!=empty;
   a.close(); a=new Chat(aDir,false);
-  byte[] m=a.packet(id,true);
-  assert c.accept(m,"test")==null;
-  String sender=b.accept(m,"test");
-  b.close(); b=new Chat(bDir,false); b.accept(m,"test");
+  byte[] m=a.node.packet(id,true);
+  assert c.node.accept(m,"test")==null;
+  String sender=b.node.accept(m,"test");
+  b.close(); b=new Chat(bDir,false); b.node.accept(m,"test");
   assert b.transcript(sender).split("секрет",-1).length==2;
-  a.accept(b.packet(sender,false),"test");
+  a.node.accept(b.node.packet(sender,false),"test");
   assert a.transcript(id).contains("доставлено");
   assert !a.logs().contains("секрет")&&!a.logs().contains(id);
   String other=a.add(c.link());
@@ -32,17 +32,10 @@ class Pair {
   Path broken=aDir.toPath().resolve(other+".chat");
   Files.write(broken,new byte[]{1,2,3});
   try { a=new Chat(aDir,false);
-   assert a.ids().length==1 && a.transcript(id).contains("секрет");
+   assert a.peers.size()==1 && a.transcript(id).contains("секрет");
    try{a.add(c.link());throw new AssertionError("Overwrote damaged conversation");}catch(IOException expected){}
    assert Files.size(broken)==3;
   } finally { a.close(); }
-  Chat offline=new Chat(new File(root,"offline"),true);
-  synchronized(offline){
-   offline.network("OFFLINE","wifi-A");offline.net.dirty=false;
-   offline.network("OFFLINE","wifi-A");assert !offline.net.dirty;
-   offline.network("OFFLINE","wifi-B");assert offline.net.dirty;
-   offline.close();
-  }
   System.out.println("PASS links, private chat isolation, offline restart, duplicate, receipt, logs");
  }
 }

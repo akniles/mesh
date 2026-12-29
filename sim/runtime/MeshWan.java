@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -176,14 +176,14 @@ public final class MeshWan {
     }
 
     private void rememberAddress(WanInternet.Device owner, WanInternet.Device friend, InetSocketAddress address) {
-        Net.Path path = owner.node.app.net.path(friend.node.app.me.id);
+        Net.Path path = owner.node.app.net.path(friend.node.app.me().id);
         path.direct = address;
         path.directAt = world.now;
     }
 
     List<WanInternet.Device> friendsOf(WanInternet.Device device) {
         List<WanInternet.Device> friends = new ArrayList<>();
-        for (String friendId : device.node.app.ids()) {
+        for (String friendId : device.node.app.node.ids()) {
             friends.add(devices.get(world.ids.get(friendId)));
         }
         return friends;

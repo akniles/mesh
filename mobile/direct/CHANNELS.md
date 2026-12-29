@@ -2,7 +2,7 @@
 
 A channel has one author and up to 10,000 readers (`channelMaxSubscribers`). This document explains how posts reach the readers without a server, why the limit is 10,000, and what can go wrong. It is for developers.
 
-The code is in `Channels.java` (author and reader) and `ChannelStore.java` (what a device keeps for other people's channels). Names like `channelPollMs` are settings in `Settings.java`.
+The code is in `Channels.java` (author and reader) and `ChannelStore.java` (what a device keeps for other people's channels). Names like `channelPollMs` are settings in `ChatSettings.java`.
 
 A group sends every post to each member separately. For 10,000 readers the author's phone would have to upload every post 10,000 times or more. So a channel works the other way round: the author puts a post in a few places, and the readers come and get it.
 
@@ -12,7 +12,7 @@ Channels were checked only with several clients inside one program, and the simu
 
 ## How it works
 
-**Where posts are stored.** The channel's nodes are the author's [mailbox nodes](MAILBOXES.md): devices of other users that the author's app is connected to anyway. A device accepts a channel only from someone who has chosen it as a mailbox node, and keeps at most 8 channels (`channelsHosted`). Each channel can take up to 2,000 posts and 16 MB. When there is no space, the oldest posts are removed.
+**Where posts are stored.** The channel's nodes are the author's [mailbox nodes](../../core/MAILBOXES.md): devices of other users that the author's app is connected to anyway. A device accepts a channel only from someone who has chosen it as a mailbox node, and keeps at most 8 channels (`channelsHosted`). Each channel can take up to 2,000 posts and 16 MB. When there is no space, the oldest posts are removed.
 
 **The channel key.** Every channel has its own key, separate from the author's personal key. All posts and the list of nodes are signed with it, and the id of the channel is a hash of its public part. So nobody can forge or change a post, including the devices that store it.
 

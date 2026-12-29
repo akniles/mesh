@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import de.connect2x.trixnity.vodozemac.Curve25519PublicKey;
 import de.connect2x.trixnity.vodozemac.olm.Account;
@@ -12,7 +12,7 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 /**
- * Encryption of the items in one private chat, with keys that change all the
+ * Encryption of the items between two peers, with keys that change all the
  * time: every item has its own key, and every reply brings a new secret. Keys
  * are destroyed after use. So someone who steals our keys today cannot read
  * what was sent before, and loses access after a few new messages each way.
@@ -27,7 +27,7 @@ import java.util.Arrays;
  * both sides end up writing in the one started by the side that leads: the one
  * with the smaller id.
  *
- * Breaking. If the peer cannot read an item, it says which one (Chat puts
+ * Breaking. If the peer cannot read an item, it says which one (Node puts
  * `unread` into its packets) together with a fresh start key, and we start
  * again. Nothing is lost: an item stays with the sender until it is read.
  *

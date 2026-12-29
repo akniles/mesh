@@ -1,6 +1,10 @@
 package mesh.direct;
 
-/** What the Android and the Windows screens say in the same words about strangers and keys. */
+import mesh.core.Identity;
+import mesh.core.LinkException;
+import mesh.core.Node;
+
+/** What the Android and the Windows screens say in the same words. */
 final class Texts {
     private static final long DAY_MS = 24 * 3600_000L;
 
@@ -43,7 +47,38 @@ final class Texts {
             + "мобильного оператора, с какими устройствами вы переписываетесь и дошли ли сообщения. Текста, имён и ключей в нём нет. "
             + "Выключить можно в «Диагностике теста». Ещё она хранит и пересылает зашифрованные письма для контактов.";
 
+    static final String BAD_NAME = "Имя от 1 до " + Identity.MAX_NAME + " символов";
+
     private Texts() {
+    }
+
+    /** How we reach a contact now. */
+    static String route(Node.Route route) {
+        switch (route) {
+            case NO_NETWORK:
+                return "Нет связи";
+            case SEARCHING_LOCALLY:
+                return "Поиск в локальной сети";
+            case MAILBOX:
+                return "Через почтовые узлы";
+            case DIRECT:
+                return "Напрямую · UDP";
+            default:
+                return "Ищем связь…";
+        }
+    }
+
+    static String badLink(LinkException.Reason reason) {
+        switch (reason) {
+            case OTHER_VERSION:
+                return "Эта ссылка от другой версии Mesh. Обновите приложение у обоих и попросите новую.";
+            case OUR_OWN:
+                return "Это твоя ссылка";
+            case BLOCKED:
+                return "Этот контакт заблокирован. Сначала разблокируйте его.";
+            default:
+                return "Скопируй ссылку mesh://contact/ целиком";
+        }
     }
 
     static String invitationAdvice(long worksMs) {

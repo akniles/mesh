@@ -1,6 +1,7 @@
 package mesh.direct;
 
 import com.sun.jna.platform.win32.Crypt32Util;
+import mesh.core.Vault;
 
 /**
  * Wraps the key of our files with Windows DPAPI: it can be unwrapped only by

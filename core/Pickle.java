@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import de.connect2x.trixnity.vodozemac.olm.Account;
 import de.connect2x.trixnity.vodozemac.olm.Session;

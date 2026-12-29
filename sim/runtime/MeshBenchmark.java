@@ -1,11 +1,11 @@
-package mesh.direct;
+package mesh.core;
 
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
 
-import static mesh.direct.MeshRuntime.require;
+import static mesh.core.MeshRuntime.require;
 
 /** Paired scorecard for the actual client core. No environment information is fed into routing. */
 public final class MeshBenchmark {
@@ -159,11 +159,11 @@ public final class MeshBenchmark {
             // Even non-default simulator settings must leave the app defaults intact.
             w.packedRelays=true;w.advertisedCopies=1;w.directGraceMs=99;
             w.join();
-            PeerRelay actual=w.nodes[0].app.relay;
-            Chat app=new Chat(w.root.resolve("reference-app").toFile(),false);
+            PeerRelay actual=w.nodes[0].app.node.relay;
+            SimApp app=new SimApp(w.root.resolve("reference-app").toFile(),null,new SimApp.Memory());
             try{
-                app.enableRelay();
-                PeerRelay ref=app.relay;
+                app.node.enableRelay();
+                PeerRelay ref=app.node.relay;
                 require(actual.advertisedCopies==ref.advertisedCopies&&actual.packed==ref.packed
                     &&actual.paced==ref.paced&&actual.compact==ref.compact&&actual.directGraceMs==ref.directGraceMs,
                     "field baseline must use the same relay defaults as the app");

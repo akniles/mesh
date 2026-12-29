@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -18,7 +18,8 @@ import java.util.List;
  * A node is named by the 16-byte id of its chat key, the same id that names a
  * contact. Distance between nodes is XOR of ids, as in Kademlia.
  *
- * Every entry remembers the friend it came from. Nobody else can put a node
+ * Every entry remembers the peer it came from: a contact, or a member of a
+ * common group. A stranger cannot add one. Nobody else can put a node
  * into this list: not strangers who write to us, and not nodes named by other
  * nodes. One friend can fill only a few entries (settings.contactsPerFriend),
  * so a friend who is the adversary, or was fooled by it, can spoil only that

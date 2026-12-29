@@ -27,7 +27,7 @@ Every version after 0.7 must open the chats of 0.7 and of all versions since the
 
 ### Rules for the code
 
-1. **Every file starts with the number of its format**, `FILE_VERSION` in `Chat.java`, now 1. If you change a format, raise the number and keep the code that reads all earlier ones. An old file is saved in the new format the next time it changes.
+1. **Every file starts with the number of its format**, `FORMAT` in `ProfileFiles.java`, now 2. Format 1 was never released. If you change a format, raise the number and keep the code that reads all earlier ones. An old file is saved in the new format the next time it changes.
 2. **Save the profile in the new format first.** Then an old version that is started with new files refuses to open and does no harm.
 3. **Never overwrite a file that cannot be read.** The chat is not shown, but its file stays, and a corrected version can read it. New messages for this chat wait at the sender. If it is a group file, posts are kept in the private chats with the members, and those chats go on.
 4. **Only add to packets.** New fields go to the end, and new kinds of content get a new number in `Content`. An older version then shows «Это сообщение видно в новой версии Mesh.» (This message can be seen in a newer version) and goes on working.

@@ -7,6 +7,10 @@ import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
+import mesh.core.Aead;
+import mesh.core.Identity;
+import mesh.core.ProfileFiles;
+import mesh.core.Vault;
 
 /**
  * Pictures on disk, one file per picture, named by its author and the
@@ -25,9 +29,9 @@ final class MediaFiles {
     private final File dir;
     private final Vault vault;
 
-    MediaFiles(File root, Vault vault) {
-        this.dir = new File(root, DIRECTORY);
-        this.vault = vault;
+    MediaFiles(ProfileFiles files) {
+        this.dir = files.file(DIRECTORY);
+        this.vault = files.vault;
     }
 
     File file(String author, byte[] mediaId) {

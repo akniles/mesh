@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.nio.ByteBuffer;
 import java.security.KeyPair;
@@ -34,7 +34,7 @@ import javax.crypto.KeyAgreement;
  * link writes to our invite topic, computed from the invite code in the link.
  * With a new link both the topic and the code change.
  *
- * Runs on the Net thread under Chat's lock. Broker threads only put messages
+ * Runs on the Net thread under Node's lock. Broker threads only put messages
  * into a queue.
  */
 final class Rendezvous {
@@ -84,7 +84,7 @@ final class Rendezvous {
         boolean heard; // it wrote to us, so it knows us and listens on our common topic
     }
 
-    private final Chat chat;
+    private final Node node;
     private final List<Broker> brokers = new ArrayList<>();
     private final Set<Broker> greeted = new HashSet<>();
     private final BlockingQueue<Message> incoming = new ArrayBlockingQueue<>(64);
@@ -96,8 +96,8 @@ final class Rendezvous {
     private long listenUntil = Long.MIN_VALUE;
     private long unreachableSince = Long.MAX_VALUE; // since when no mailbox node holds our mail
 
-    Rendezvous(Chat chat) {
-        this.chat = chat;
+    Rendezvous(Node node) {
+        this.node = node;
     }
 
     void forget(String friend) {
@@ -139,23 +139,23 @@ final class Rendezvous {
         nextLook = now + LOOK_MS;
 
         List<String> stuck = stuckFriends(now);
-        if (chat.mailboxes.reachable()) {
+        if (node.mailboxes.reachable()) {
             unreachableSince = Long.MAX_VALUE;
         } else {
             unreachableSince = Math.min(unreachableSince, now);
         }
         boolean needed = !stuck.isEmpty()
-                || unreachableSince != Long.MAX_VALUE && now - unreachableSince >= chat.settings.brokerAfterMs;
+                || unreachableSince != Long.MAX_VALUE && now - unreachableSince >= node.settings.brokerAfterMs;
         if (needed) {
             lastCheck = now;
-        } else if (now - lastCheck >= chat.settings.brokerCheckMs) {
+        } else if (now - lastCheck >= node.settings.brokerCheckMs) {
             lastCheck = now;
-            listenUntil = now + chat.settings.brokerListenMs;
+            listenUntil = now + node.settings.brokerListenMs;
         }
         if (!needed && now >= listenUntil) {
             if (!brokers.isEmpty()) {
                 close();
-                chat.log("BROKER unneeded");
+                node.log("BROKER unneeded");
             }
             return;
         }
@@ -176,7 +176,7 @@ final class Rendezvous {
         for (String friend : stuck) {
             Attempt a = attempt(friend);
             if (now >= a.next) {
-                a.pause = Math.min(chat.settings.brokerLongestMs, a.pause == 0 ? chat.settings.brokerFirstMs : a.pause * 2);
+                a.pause = Math.min(node.settings.brokerLongestMs, a.pause == 0 ? node.settings.brokerFirstMs : a.pause * 2);
                 a.next = now + a.pause;
                 sendHello(friend, true, now);
             }
@@ -188,16 +188,16 @@ final class Rendezvous {
     /** Friends with a message waiting that no other way delivers. */
     private List<String> stuckFriends(long now) {
         List<String> out = new ArrayList<>();
-        for (Chat.Peer p : chat.peers.values()) {
+        for (Node.Peer p : node.peers.values()) {
             String id = p.who.id;
-            boolean waiting = p.ack < p.sent.size() && p.status != Chat.Status.BLOCKED;
-            Net.Path path = chat.net.paths.get(id);
+            boolean waiting = node.waiting(p) && p.access != Node.Access.BLOCKED;
+            Net.Path path = node.net.paths.get(id);
             if (waiting && (path == null || !path.directFresh(now))) {
-                Chat.Msg oldest = p.sent.get(p.ack);
+                int oldest = p.ack + 1;
                 // A mailbox node has it: the friend is most likely just offline.
-                boolean stored = chat.mailboxes.isStored(id, oldest.seq);
-                long patience = stored ? chat.settings.brokerAfterStoredMs : chat.settings.brokerAfterMs;
-                if (chat.timestamp() - oldest.time >= patience) {
+                boolean stored = node.mailboxes.isStored(id, oldest);
+                long patience = stored ? node.settings.brokerAfterStoredMs : node.settings.brokerAfterMs;
+                if (node.timestamp() - node.app.writtenAt(p, oldest) >= patience) {
                     out.add(id);
                     continue;
                 }
@@ -215,27 +215,27 @@ final class Rendezvous {
     }
 
     /** True if the friend may not know us yet: we have only its link. Members of one group know each other. */
-    private boolean isStrangerTo(Chat.Peer p) {
-        return p.invite != null && !p.ratchet.confirmed && !attempt(p.who.id).heard;
+    private boolean isStrangerTo(Node.Peer p) {
+        return p.unanswered() && !attempt(p.who.id).heard;
     }
 
     // ---- Topics --------------------------------------------------------------------------
 
     private void listen(List<String> stuck) throws Exception {
-        long wall = chat.timestamp();
+        long wall = node.timestamp();
         long period = wall / TOPIC_PERIOD_MS;
         Set<Long> periods = new HashSet<>(Arrays.asList(
                 (wall - CLOCK_ERROR_MS) / TOPIC_PERIOD_MS, period, (wall + CLOCK_ERROR_MS) / TOPIC_PERIOD_MS));
         Map<String, Topic> wanted = new HashMap<>();
         for (long t : periods) {
-            for (byte[] code : chat.codes()) {
-                wanted.put(inviteTopic(chat.me, code, t), new Topic(Kind.INVITE, null, code, t));
+            for (byte[] code : node.codes()) {
+                wanted.put(inviteTopic(node.me, code, t), new Topic(Kind.INVITE, null, code, t));
             }
-            for (String friend : chat.ids()) {
-                wanted.put(friendTopic(chat.peers.get(friend).who, chat.me, t), new Topic(Kind.FRIEND, friend, null, t));
+            for (String friend : node.ids()) {
+                wanted.put(friendTopic(node.peers.get(friend).who, node.me, t), new Topic(Kind.FRIEND, friend, null, t));
             }
             for (String friend : stuck) {
-                Chat.Peer p = chat.peers.get(friend);
+                Node.Peer p = node.peers.get(friend);
                 if (isStrangerTo(p)) {
                     wanted.put(hereTopic(p.who, p.invite, t), new Topic(Kind.HERE, friend, null, t));
                 }
@@ -254,10 +254,10 @@ final class Rendezvous {
     /** To all brokers in the list at once: a friend may be able to reach only one of them. */
     private void connect(Set<String> names) {
         int number = 0;
-        for (Settings.HostPort at : chat.settings.brokerList()) {
+        for (Settings.HostPort at : node.settings.brokerList()) {
             String label = "BROKER " + ++number + " ";
             brokers.add(new Broker(at.host, at.port, names,
-                    (topic, payload) -> incoming.offer(new Message(topic, payload)), s -> chat.log(label + s)));
+                    (topic, payload) -> incoming.offer(new Message(topic, payload)), s -> node.log(label + s)));
         }
     }
 
@@ -285,10 +285,10 @@ final class Rendezvous {
 
     /** The secret of a pair; one of the two is us. */
     private byte[] secretWith(Identity a, Identity b) throws Exception {
-        Identity friend = a.id.equals(chat.me.id) ? b : a;
+        Identity friend = a.id.equals(node.me.id) ? b : a;
         byte[] secret = secrets.get(friend.id);
         if (secret == null) {
-            secret = chat.me.agree(friend.key);
+            secret = node.me.agree(friend.key);
             secrets.put(friend.id, secret);
         }
         return secret;
@@ -298,28 +298,28 @@ final class Rendezvous {
 
     /** Tells those who look for us that we are on this broker now. The payload means nothing. */
     private void announce(Broker b) throws Exception {
-        long period = chat.timestamp() / TOPIC_PERIOD_MS;
-        for (byte[] code : chat.codes()) {
-            b.publish(hereTopic(chat.me, code, period), Identity.random(HERE));
+        long period = node.timestamp() / TOPIC_PERIOD_MS;
+        for (byte[] code : node.codes()) {
+            b.publish(hereTopic(node.me, code, period), Identity.random(HERE));
         }
-        for (String friend : chat.ids()) {
-            b.publish(friendTopic(chat.me, chat.peers.get(friend).who, period), Identity.random(HERE));
+        for (String friend : node.ids()) {
+            b.publish(friendTopic(node.me, node.peers.get(friend).who, period), Identity.random(HERE));
         }
     }
 
     private void sendHello(String friend, boolean answerPlease, long now) throws Exception {
-        Chat.Peer p = chat.peers.get(friend);
+        Node.Peer p = node.peers.get(friend);
         attempt(friend).sentAt = now;
-        byte[] hello = chat.packet(friend, false); // never with a message
+        byte[] hello = node.packet(friend, false); // never with a message
         byte[] padded = pad(answerPlease ? ANSWER_PLEASE : NO_ANSWER, hello);
-        long period = chat.timestamp() / TOPIC_PERIOD_MS;
+        long period = node.timestamp() / TOPIC_PERIOD_MS;
         boolean known = !isStrangerTo(p);
-        String topic = known ? friendTopic(chat.me, p.who, period) : inviteTopic(p.who, p.invite, period);
-        byte[] sealed = known ? encrypt(friendKey(chat.me, p.who, period), padded) : sealInvite(p.who, p.invite, period, padded);
+        String topic = known ? friendTopic(node.me, p.who, period) : inviteTopic(p.who, p.invite, period);
+        byte[] sealed = known ? encrypt(friendKey(node.me, p.who, period), padded) : sealInvite(p.who, p.invite, period, padded);
         for (Broker b : brokers) {
             b.publish(topic, sealed);
         }
-        chat.log("BROKER_HELLO p" + chat.index(friend) + (known ? "" : " invite"));
+        node.log("BROKER_HELLO " + p.label() + (known ? "" : " invite"));
     }
 
     private static byte[] pad(int flag, byte[] hello) {
@@ -340,13 +340,13 @@ final class Rendezvous {
             return;
         }
         byte[] padded = topic.kind == Kind.INVITE ? openInvite(topic.code, topic.period, m.payload)
-                : decrypt(friendKey(chat.peers.get(topic.friend).who, chat.me, topic.period), m.payload);
+                : decrypt(friendKey(node.peers.get(topic.friend).who, node.me, topic.period), m.payload);
         ByteBuffer b = ByteBuffer.wrap(padded);
         boolean answer = b.get() == ANSWER_PLEASE;
         byte[] hello = new byte[b.getShort() & 0xffff];
         b.get(hello);
-        String from = chat.accept(hello, "BROKER");
-        if (from == null || !Chat.answers(chat.peers.get(from))) {
+        String from = node.accept(hello, "BROKER");
+        if (from == null || !Node.answers(node.peers.get(from))) {
             return;
         }
         Attempt a = attempt(from);
@@ -358,7 +358,7 @@ final class Rendezvous {
 
     // ---- Encryption ----------------------------------------------------------------------------
 
-    // A Chat packet has the sender's public key in the open. Here it goes inside one more layer, so the broker does not see it.
+    // A packet has the sender's public key in the open. Here it goes inside one more layer, so the broker does not see it.
 
     private byte[] friendKey(Identity from, Identity to, long period) throws Exception {
         return Identity.hash(Identity.utf("mesh friend key 1"), secretWith(from, to), from.pub, to.pub, number(period));
@@ -378,10 +378,10 @@ final class Rendezvous {
 
     private byte[] openInvite(byte[] code, long period, byte[] payload) throws Exception {
         byte[] point = Arrays.copyOf(payload, POINT);
-        byte[] encoded = Arrays.copyOf(chat.me.pub, chat.me.pub.length); // the header of our own key fits any P-256 key
+        byte[] encoded = Arrays.copyOf(node.me.pub, node.me.pub.length); // the header of our own key fits any P-256 key
         System.arraycopy(point, 0, encoded, encoded.length - POINT, POINT);
         PublicKey once = Identity.publicKey(encoded);
-        return decrypt(inviteKey(chat.me.agree(once), point, chat.me, code, period), Arrays.copyOfRange(payload, POINT, payload.length));
+        return decrypt(inviteKey(node.me.agree(once), point, node.me, code, period), Arrays.copyOfRange(payload, POINT, payload.length));
     }
 
     private static byte[] inviteKey(byte[] secret, byte[] point, Identity to, byte[] code, long period) throws Exception {

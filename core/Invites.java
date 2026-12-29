@@ -1,7 +1,6 @@
-package mesh.direct;
+package mesh.core;
 
 import java.io.DataInputStream;
-import java.io.File;
 import java.io.IOException;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -9,11 +8,11 @@ import java.util.List;
 
 /**
  * Personal invitations. Each is a contact link with its own code, meant for
- * one person. The first one to come with the code becomes a contact at once,
- * because the user has already agreed by inviting them; for anyone else the
+ * one person. The first one to come with the code is let in at once, because
+ * the user has already agreed by inviting them; for anyone else the
  * code is worthless from then on.
  *
- * The link everyone can have (Chat.link) has another code and works in
+ * The link everyone can have (Node.link) has another code and works in
  * another way: it only lets people ask.
  */
 final class Invites {
@@ -31,24 +30,24 @@ final class Invites {
         }
     }
 
-    private final Chat chat;
+    private final Node node;
     private final List<Invite> all = new ArrayList<>(); // oldest first
 
-    Invites(Chat chat) {
-        this.chat = chat;
+    Invites(Node node) {
+        this.node = node;
     }
 
     /** A new code. If there are too many unused ones, the oldest stops working. */
     byte[] create() throws IOException {
         List<Invite> before = new ArrayList<>(all);
         dropOld();
-        while (all.size() >= chat.settings.invitesMax) {
+        while (all.size() >= node.settings.invitesMax) {
             all.remove(0);
         }
-        Invite made = new Invite(Identity.random(ContactLink.INVITE), chat.timestamp());
+        Invite made = new Invite(Identity.random(ContactLink.INVITE), node.timestamp());
         all.add(made);
         saveOr(before);
-        chat.log("INVITE_CREATED");
+        node.log("INVITE_CREATED");
         return made.code;
     }
 
@@ -63,14 +62,14 @@ final class Invites {
             }
             if (i.usedBy.isEmpty()) {
                 i.usedBy = peer;
-                i.usedAt = chat.timestamp();
+                i.usedAt = node.timestamp();
                 try {
                     save();
                 } catch (IOException e) {
                     i.usedBy = "";
                     throw e;
                 }
-                chat.log("INVITE_USED");
+                node.log("INVITE_USED");
             }
             return i.usedBy.equals(peer);
         }
@@ -90,8 +89,8 @@ final class Invites {
 
     private boolean isOld(Invite i) {
         long since = i.usedBy.isEmpty() ? i.created : i.usedAt;
-        long keep = i.usedBy.isEmpty() ? chat.settings.inviteMs : chat.settings.inviteUsedMs;
-        return chat.timestamp() - since >= keep;
+        long keep = i.usedBy.isEmpty() ? node.settings.inviteMs : node.settings.inviteUsedMs;
+        return node.timestamp() - since >= keep;
     }
 
     private void dropOld() {
@@ -111,7 +110,7 @@ final class Invites {
     }
 
     private void save() throws IOException {
-        chat.write(FILE, d -> {
+        node.files.write(FILE, d -> {
             d.writeShort(all.size());
             for (Invite i : all) {
                 d.write(i.code);
@@ -123,11 +122,10 @@ final class Invites {
     }
 
     void load() {
-        File file = new File(chat.root, FILE);
-        if (!file.isFile()) {
+        if (!node.files.has(FILE)) {
             return;
         }
-        try (DataInputStream d = chat.input(file)) {
+        try (DataInputStream d = node.files.read(FILE)) {
             int n = d.readUnsignedShort();
             for (int k = 0; k < n; k++) {
                 byte[] code = new byte[ContactLink.INVITE];
@@ -139,7 +137,7 @@ final class Invites {
             }
         } catch (IOException e) {
             all.clear();
-            chat.unreadableFiles.add(FILE);
+            node.files.markUnreadable(FILE);
         }
     }
 }

@@ -21,6 +21,7 @@ import android.os.SystemClock;
 import android.telephony.TelephonyManager;
 import java.util.ArrayList;
 import java.util.List;
+import mesh.core.Net;
 
 /**
  * Keeps the messenger running when no screen is open.

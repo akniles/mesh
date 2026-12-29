@@ -8,6 +8,8 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.SecretKeyFactory;
+import mesh.core.Aead;
+import mesh.core.Vault;
 
 /**
  * Wraps the key of our files with a key from Android Keystore. That key never

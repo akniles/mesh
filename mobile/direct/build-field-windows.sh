@@ -15,7 +15,7 @@ unpack_windows_libs "$w/classes"
 if command -v javac >/dev/null; then compiler=(javac --release $java_release)
 else compiler=(java -m jdk.compiler/com.sun.tools.javac.Main -source $java_release -target $java_release -Xlint:-options)
 fi
-"${compiler[@]}" -encoding UTF-8 -cp "$w/classes" -d "$w/classes" "${core[@]}" "${desktop_only[@]}"
+"${compiler[@]}" -encoding UTF-8 -cp "$w/classes" -d "$w/classes" "${app[@]}" "${desktop_only[@]}"
 cp "$MESH_FIELD_CA" "$w/classes/mesh-field-ca.pem"
 field_url > "$w/classes/mesh-field-url.txt"
 echo "$MESH_FIELD_CODE" > "$w/classes/mesh-field-code.txt"

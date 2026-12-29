@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -62,7 +62,7 @@ final class UdpAddress {
         return out;
     }
 
-    // ---- In Chat packets ------------------------------------------------------------
+    // ---- In packets to peers ------------------------------------------------------------
 
     /** Addresses a friend told us, and when it did. */
     static final class Told {

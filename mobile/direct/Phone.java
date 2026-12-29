@@ -24,6 +24,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import mesh.core.Vault;
 
 public final class Phone extends Activity {
     private static final int PAPER = 0xfff2f6f7, WHITE = 0xffffffff, INK = 0xff142e3b,
@@ -89,7 +90,7 @@ public final class Phone extends Activity {
         label(box, "Новая версия шифрует иначе", 24, INK, true);
         label(box, Texts.OLD_PROFILE, 16, MUTED, false);
         action(box, "Удалить и начать заново", true, v -> {
-            try { Vault.deleteOldProfile(getFilesDir()); }
+            try { OldProfile.delete(getFilesDir()); }
             catch (IOException e) { toast("Не удалось удалить старые файлы"); return; }
             recreate();
         });
@@ -550,7 +551,7 @@ public final class Phone extends Activity {
             if (!FieldLogs.validEndpoint(address)) { url.setError("Нужен HTTPS-адрес /mesh/logs"); return; }
             if (!token.matches("[A-Za-z0-9_-]{24,128}")) { code.setError("Проверьте код теста"); return; }
             fieldLogs.configure(address, token);
-            fieldLogs.event("NETWORK " + chat.type);
+            fieldLogs.event("NETWORK " + chat.network());
             dialog.dismiss();
         });
     }

@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.io.*;
 import java.nio.file.*;
@@ -245,7 +245,7 @@ public final class MeshGrowth {
         }
         void offer(int id,int pick)throws Exception {
             ++sendAttempts;
-            String[] ids=w.nodes[id].app.ids();
+            String[] ids=w.nodes[id].app.node.ids();
             if(ids.length!=0)submit(id,w.ids.get(ids[pick%ids.length]));
         }
         void environment()throws Exception {
@@ -296,10 +296,10 @@ public final class MeshGrowth {
                 boolean available=w.connected(a,b);
                 if(c.pathHint.equals("wake")&&!available)lastProbeLive[from][i]=false;
                 if(!available)continue;
-                Net.Path p=a.app.net.path(b.app.me.id);
+                Net.Path p=a.app.net.path(b.app.me().id);
                 if(c.pathHint.equals("wake")){
-                    Chat.Peer peer=a.app.peers.get(b.app.me.id);
-                    int head=peer.sent.size()>peer.ack?peer.ack+1:0;
+                    mesh.core.Node.Peer peer=a.app.peers.get(b.app.me().id);
+                    int head=a.app.node.waiting(peer)?peer.ack+1:0;
                     // One immediate attempt when the current route or queue head changes,
                     // not a retry on each pump after a random packet loss.
                     if(head!=0&&(!lastProbeLive[from][i]||lastKickHead[from][i]!=head||!b.address.equals(p.direct)))
@@ -323,8 +323,8 @@ public final class MeshGrowth {
             if(!c.profile.equals("legacy")||c.oracle){
                 long total=0;
                 for(int i=0;i<w.joined;i++){
-                    Chat app=w.nodes[i].app;
-                    PeerRelay r=app.relay;
+                    SimApp app=w.nodes[i].app;
+                    PeerRelay r=app.node.relay;
                     long routes=app.net.paths.size();
                     if(r!=null){
                         routes+=r.capable.size()+r.issued.size()+
@@ -550,7 +550,7 @@ public final class MeshGrowth {
         try(MeshRuntime.World w=new MeshRuntime.World(3,42,0,20,20)){
             Growth g=new Growth(hintCase,w);g.seedSteady();g.pumpHints();
             int peer=g.steadyContacts[0][0];
-            Net.Path path=w.nodes[0].app.net.paths.get(w.nodes[peer].app.me.id);
+            Net.Path path=w.nodes[0].app.net.paths.get(w.nodes[peer].app.me().id);
             MeshRuntime.require(path.direct==null,"no address hint on disconnected edge");
             w.now=3000;g.setLink(0,peer,true);MeshRuntime.Message sent=w.message(0,peer);
             g.pumpHints();

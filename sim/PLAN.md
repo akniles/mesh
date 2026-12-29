@@ -4,7 +4,7 @@ This is the plan for finding a way to deliver messages without servers. For each
 
 An algorithm must be good at three things at once: delivery, security, and cost in traffic and battery. Improving one usually makes another worse. So every algorithm gets the same table of measurements, the [scorecard](PROBLEM.md#scorecard), and we compare whole tables.
 
-**State in December 2026.** The problem and the simulator are ready, the first algorithms are compared, and one attack is studied. No algorithm reaches the targets. We did not wait for the end of the plan: the app already has [mailbox nodes](../mobile/direct/MAILBOXES.md) based on the results so far.
+**State in December 2026.** The problem and the simulator are ready, the first algorithms are compared, and one attack is studied. No algorithm reaches the targets. We did not wait for the end of the plan: the app already has [mailbox nodes](../core/MAILBOXES.md) based on the results so far.
 
 | Stage | State |
 |---|---|

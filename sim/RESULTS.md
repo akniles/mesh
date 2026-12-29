@@ -4,7 +4,7 @@
 
 **Answers.** Traffic per device stayed the same from 100 to 1,000 devices. Copies delivered 1.5% more messages in time and needed more than four times the traffic, so they were not turned on in the ordinary app.
 
-**Does it still apply?** Partly. The runs used version 0.4, before mailbox nodes and before the change in [mesh-route-readiness.md](mesh-route-readiness.md) that sends messages sooner. The conclusion about copies on contacts is still the reason why the app uses [mailbox nodes](../mobile/direct/MAILBOXES.md) instead. The numbers for delivery are outdated.
+**Does it still apply?** Partly. The runs used version 0.4, before mailbox nodes and before the change in [mesh-route-readiness.md](mesh-route-readiness.md) that sends messages sooner. The conclusion about copies on contacts is still the reason why the app uses [mailbox nodes](../core/MAILBOXES.md) instead. The numbers for delivery are outdated.
 
 **What the runs do not show.** They used the real app with its files and encryption, but the network was simulated: a local network without internet, mobile operators or phones that sleep. Many devices were offline on purpose. The numbers are not a forecast for real use.
 

@@ -14,7 +14,7 @@ Mesh has no servers, so it is not clear in advance how many messages arrive, how
 | `events.cpp`, [below](#random-events-without-the-app) | How often is there a chain of connected devices between two people? | No | Early experiment |
 | `mesh.cpp`, [below](#the-first-experiment-couriers) | How much do strangers who carry messages help? | No | Early experiment |
 
-**None of these runs the mailbox nodes of the real app.** The model tests similar algorithms. The app's own code for mailbox nodes was checked only by the runs listed in [RENDEZVOUS.md](../mobile/direct/RENDEZVOUS.md#what-was-checked) and [SECURITY.md](../mobile/direct/SECURITY.md#what-was-checked).
+**None of these runs the mailbox nodes of the real app.** The model tests similar algorithms. The app's own code for mailbox nodes was checked only by the runs listed in [RENDEZVOUS.md](../core/RENDEZVOUS.md#what-was-checked) and [SECURITY.md](../mobile/direct/SECURITY.md#what-was-checked).
 
 ## What we learned
 
@@ -45,7 +45,7 @@ Older reports about the app in a simulated local network:
 
 ## The app in a simulated local network
 
-`runtime/` starts many copies of the real app (`Chat`, `Identity`, `Net`) in one program, each with its own keys and files. Only the clock and the network are replaced. The simulator decides which devices can hear each other. The apps have to find each other themselves, by the same broadcasts as in a real local network.
+`runtime/` starts many copies of the real [core](../core/README.md) in one program, each with its own keys and files. In place of the messenger there is a tiny app, `SimApp`, that only sends lines of text. Only the clock and the network are replaced. The simulator decides which devices can hear each other. The apps have to find each other themselves, by the same broadcasts as in a real local network.
 
 It works in the app's local mode: no internet, no public servers and no mailbox nodes. All these runs were made with version 0.4, but the simulator still works with the code of 0.7.
 

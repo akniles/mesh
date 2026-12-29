@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.io.IOException;
 import java.net.DatagramPacket;
@@ -17,16 +17,16 @@ import java.util.function.LongSupplier;
 
 /**
  * The network thread: direct UDP paths to peers, and the clock that drives
- * mailboxes, channels, the relay and the brokers.
+ * mailboxes, the relay and the brokers.
  *
  * In a local network peers find each other by broadcast. Over the Internet
  * each side needs the other's outside UDP address; both then send to each
  * other at once, which opens a way through most NATs. We learn our own
  * address from an open node (see UdpAddress) and tell it to friends inside
- * Chat packets, which travel through mailbox nodes or, as a last resort,
+ * packets, which travel through mailbox nodes or, as a last resort,
  * brokers (see Rendezvous).
  */
-final class Net extends Thread {
+public final class Net extends Thread {
     static final int PORT = 42187; // broadcast in the local network
     private static final InetAddress BROADCAST = broadcastAddress();
     private static final long DIRECT_FRESH_MS = 9_000; // a path is live if a packet came this recently
@@ -37,7 +37,7 @@ final class Net extends Thread {
     private static final long KEEPALIVE_MS = 2_700; // on a live path with nothing to send
 
     /** Only time and datagram I/O are replaced in the virtual run. */
-    interface Datagrams {
+    public interface Datagrams {
         void send(byte[] payload, InetSocketAddress destination);
     }
 
@@ -79,7 +79,7 @@ final class Net extends Thread {
         }
     }
 
-    final Chat chat;
+    final Node node;
     private final LongSupplier clock;
     private final Datagrams virtual;
     private final Rendezvous rendezvous;
@@ -91,16 +91,17 @@ final class Net extends Thread {
     private Outside[] outside = {};
     private List<InetSocketAddress> local = new ArrayList<>(); // public addresses of our own interfaces
 
-    Net(Chat c) {
-        this(c, () -> System.nanoTime() / 1000000, null);
+    public Net(Node node) {
+        this(node, () -> System.nanoTime() / 1000000, null);
     }
 
-    Net(Chat c, LongSupplier clock, Datagrams virtual) {
+    /** With another clock; and with another carrier than UDP, for simulators, or null. */
+    public Net(Node node, LongSupplier clock, Datagrams virtual) {
         super("mesh-network");
-        chat = c;
+        this.node = node;
         this.clock = clock;
         this.virtual = virtual;
-        rendezvous = virtual == null ? new Rendezvous(c) : null;
+        rendezvous = virtual == null ? new Rendezvous(node) : null;
         setDaemon(true);
     }
 
@@ -155,18 +156,18 @@ final class Net extends Thread {
     private void open() throws Exception {
         cleanup();
         dirty = false;
-        chat.mailboxes.networkChanged();
-        for (Chat.Peer p : chat.peers.values()) {
-            p.state = "Нет связи";
+        node.mailboxes.networkChanged();
+        for (Node.Peer p : node.peers.values()) {
+            p.route = Node.Route.NO_NETWORK;
         }
-        if (chat.me == null || chat.type.equals("OFFLINE")) {
+        if (node.me == null || node.type.equals("OFFLINE")) {
             return;
         }
         if (virtual != null) {
-            if (chat.web) {
+            if (node.web) {
                 throw new IllegalStateException("Virtual transport is LAN-only");
             }
-            chat.log("UDP_OPEN");
+            node.log("UDP_OPEN");
             return;
         }
         udp = new DatagramSocket();
@@ -182,9 +183,9 @@ final class Net extends Thread {
                 lan.close();
             }
             lan = null;
-            chat.log("LAN_BIND_ERROR");
+            node.log("LAN_BIND_ERROR");
         }
-        if (chat.web) {
+        if (node.web) {
             local = UdpAddress.local(udp.getLocalPort());
             for (Map.Entry<String, Conversation> c : conversations.entrySet()) {
                 if (talking(c.getKey()) && isRecent(c.getValue().told)) {
@@ -192,7 +193,7 @@ final class Net extends Thread {
                 }
             }
         }
-        chat.log("UDP_OPEN");
+        node.log("UDP_OPEN");
     }
 
     // ---- Our own address ------------------------------------------------------------------
@@ -209,7 +210,7 @@ final class Net extends Thread {
         return out;
     }
 
-    /** For a Chat packet: our addresses and the time, or "". */
+    /** For a packet to a peer: our addresses and the time, or "". */
     String addressesToTell() {
         return UdpAddress.write(addresses(), timestamp());
     }
@@ -222,7 +223,7 @@ final class Net extends Thread {
     /** Asks one open node. Asking often also keeps our NAT mapping open. */
     private void askAddress(Outside o) {
         List<InetSocketAddress> family = new ArrayList<>();
-        for (InetSocketAddress node : chat.mailboxes.addressNodes()) {
+        for (InetSocketAddress node : node.mailboxes.addressNodes()) {
             if (node.getAddress().getAddress().length == o.addressLength) {
                 family.add(node);
             }
@@ -232,7 +233,7 @@ final class Net extends Thread {
             o.silent++;
         }
         // Go through a few nodes quickly, then slow down: this family may not work here at all.
-        o.askAt = now() + (o.silent < MAX_QUICK_QUESTIONS ? HELLO_MS : chat.settings.addressEveryMs);
+        o.askAt = now() + (o.silent < MAX_QUICK_QUESTIONS ? HELLO_MS : node.settings.addressEveryMs);
         if (family.isEmpty()) {
             return;
         }
@@ -247,11 +248,11 @@ final class Net extends Thread {
             }
             o.transaction = null;
             o.silent = 0;
-            o.askAt = now() + chat.settings.addressEveryMs;
+            o.askAt = now() + node.settings.addressEveryMs;
             InetSocketAddress seen = UdpAddress.addressIn(answer);
             if (seen != null && UdpAddress.isPublic(seen.getAddress()) && !seen.equals(o.address)) {
                 o.address = seen;
-                chat.log("ADDRESS_CHANGED v" + (seen.getAddress().getAddress().length == 4 ? 4 : 6));
+                node.log("ADDRESS_CHANGED v" + (seen.getAddress().getAddress().length == 4 ? 4 : 6));
             }
         }
     }
@@ -268,7 +269,7 @@ final class Net extends Thread {
         if (data) {
             p.reply = true;
         }
-        if (!chat.web || told.isEmpty()) {
+        if (!node.web || told.isEmpty()) {
             return;
         }
         UdpAddress.Told t = UdpAddress.read(told);
@@ -283,7 +284,7 @@ final class Net extends Thread {
     }
 
     private boolean isRecent(UdpAddress.Told t) {
-        return Math.abs(timestamp() - t.time) < chat.settings.addressFreshMs;
+        return Math.abs(timestamp() - t.time) < node.settings.addressFreshMs;
     }
 
     private void probe(Path p, UdpAddress.Told t) {
@@ -291,7 +292,7 @@ final class Net extends Thread {
             p.discovery = 0; // try at once: the other side is likely trying right now
         }
         p.probes = t.addresses;
-        p.probeUntil = now() + chat.settings.punchMs;
+        p.probeUntil = now() + node.settings.punchMs;
     }
 
     private Conversation conversation(String id) {
@@ -313,7 +314,7 @@ final class Net extends Thread {
 
     boolean talking(String id) {
         Conversation c = conversations.get(id);
-        return c != null && now() - c.talkedAt < chat.settings.talkingMs;
+        return c != null && now() - c.talkedAt < node.settings.talkingMs;
     }
 
     // ---- Datagrams ------------------------------------------------------------------------------
@@ -323,7 +324,7 @@ final class Net extends Thread {
             return;
         }
         try {
-            DatagramPacket packet = new DatagramPacket(new byte[Chat.MAX_PACKET + 1], Chat.MAX_PACKET + 1);
+            DatagramPacket packet = new DatagramPacket(new byte[Node.MAX_PACKET + 1], Node.MAX_PACKET + 1);
             socket.receive(packet);
             byte[] b = Arrays.copyOf(packet.getData(), packet.getLength());
             onDatagram(b, (InetSocketAddress) packet.getSocketAddress(), socket == lan);
@@ -333,15 +334,15 @@ final class Net extends Thread {
     }
 
     String onDatagram(byte[] bytes, InetSocketAddress from, boolean broadcast) throws Exception {
-        synchronized (chat) {
-            if (dirty || stop || chat.me == null || chat.type.equals("OFFLINE")) {
+        synchronized (node.lock) {
+            if (dirty || stop || node.me == null || node.type.equals("OFFLINE")) {
                 return null;
             }
             if (UdpAddress.isAnswer(bytes)) {
                 learnAddress(bytes);
                 return null;
             }
-            String id = chat.accept(bytes, broadcast ? "LAN" : "UDP");
+            String id = node.accept(bytes, broadcast ? "LAN" : "UDP");
             if (id == null) {
                 return null;
             }
@@ -377,11 +378,11 @@ final class Net extends Thread {
 
     /** For PeerRelay: on the live path, or by broadcast. */
     void relaySend(Identity to, byte[] bytes) throws Exception {
-        if (bytes.length > Chat.MAX_PACKET) {
+        if (bytes.length > Node.MAX_PACKET) {
             throw new IOException("Relay packet too large");
         }
         Path familiar = paths.get(to.id);
-        if (chat.relay != null && chat.relay.compact && familiar != null && familiar.direct != null
+        if (node.relay != null && node.relay.compact && familiar != null && familiar.direct != null
                 && now() - familiar.directAt < 1600) {
             send(bytes, familiar.direct);
         } else {
@@ -392,12 +393,12 @@ final class Net extends Thread {
     // ---- The clock --------------------------------------------------------------------------------
 
     private void tick(String id) throws Exception {
-        Chat.Peer peer = chat.peers.get(id);
+        Node.Peer peer = node.peers.get(id);
         Path p = path(id);
         long t = now();
         boolean direct = p.directFresh(t);
-        boolean waiting = peer.sent.size() > peer.ack;
-        showState(peer, direct);
+        boolean waiting = node.waiting(peer);
+        showRoute(peer, direct);
         if (t >= p.discovery) {
             if (!direct) {
                 sayHello(id, p, t);
@@ -412,7 +413,7 @@ final class Net extends Thread {
             return;
         }
         if (direct) {
-            send(chat.packet(id, true), p.direct);
+            send(node.packet(id, true), p.direct);
             p.lastDirectHead = head;
             p.routeChanged = false;
             if (waiting) {
@@ -424,7 +425,7 @@ final class Net extends Thread {
     }
 
     private void sayHello(String id, Path p, long t) throws Exception {
-        byte[] hello = chat.packet(id, false);
+        byte[] hello = node.packet(id, false);
         send(hello, new InetSocketAddress(BROADCAST, PORT));
         if (t < p.probeUntil) {
             for (InetSocketAddress probe : p.probes) {
@@ -436,14 +437,13 @@ final class Net extends Thread {
         }
     }
 
-    private void showState(Chat.Peer peer, boolean direct) {
-        String id = peer.who.id;
-        String state = direct ? "Напрямую · UDP"
-                : chat.mailboxes.knowsMailboxOf(id) ? "Через почтовые узлы"
-                : chat.web ? "Ищем связь…" : "Поиск в локальной сети";
-        if (!peer.state.equals(state)) {
-            peer.state = state;
-            chat.log("PATH p" + chat.index(id) + " " + state);
+    private void showRoute(Node.Peer peer, boolean direct) {
+        Node.Route route = direct ? Node.Route.DIRECT
+                : node.mailboxes.knowsMailboxOf(peer.who.id) ? Node.Route.MAILBOX
+                : node.web ? Node.Route.SEARCHING : Node.Route.SEARCHING_LOCALLY;
+        if (peer.route != route) {
+            peer.route = route;
+            node.log("PATH " + peer.label() + " " + route);
         }
     }
 
@@ -452,24 +452,24 @@ final class Net extends Thread {
             return;
         }
         for (Outside o : outside) {
-            if (chat.web && now() >= o.askAt) {
+            if (node.web && now() >= o.askAt) {
                 askAddress(o);
             }
         }
-        for (String id : chat.ids()) {
+        for (String id : node.ids()) {
             tick(id);
         }
-        chat.renewKeys();
-        chat.mailboxes.tick();
-        if (chat.web && rendezvous != null) {
+        node.renewKeys();
+        node.mailboxes.tick();
+        if (node.web && rendezvous != null) {
             rendezvous.tick(now()); // after mailboxes: they say whether we need the brokers
         }
-        if (chat.relay != null) {
-            chat.relay.tick();
+        if (node.relay != null) {
+            node.relay.tick();
         }
     }
 
-    void pump() throws Exception {
+    public void pump() throws Exception {
         pump(null);
     }
 
@@ -478,14 +478,14 @@ final class Net extends Thread {
         if (virtual == null) {
             throw new IllegalStateException("Production transport is threaded");
         }
-        synchronized (chat) {
+        synchronized (node.lock) {
             if (stop) {
                 return;
             }
             if (dirty) {
                 open();
             }
-            if (chat.me != null && !chat.type.equals("OFFLINE")) {
+            if (node.me != null && !node.type.equals("OFFLINE")) {
                 if (beforeTick != null) {
                     beforeTick.run();
                 }
@@ -499,7 +499,7 @@ final class Net extends Thread {
         try {
             while (!stop) {
                 try {
-                    synchronized (chat) {
+                    synchronized (node.lock) {
                         if (dirty) {
                             open();
                         }
@@ -510,13 +510,13 @@ final class Net extends Thread {
                     }
                     receive(udp);
                     receive(lan);
-                    synchronized (chat) {
+                    synchronized (node.lock) {
                         tickAll();
                     }
                 } catch (InterruptedException e) {
                     return;
                 } catch (Exception e) {
-                    chat.log("RETRY " + e.getClass().getSimpleName());
+                    node.log("RETRY " + e.getClass().getSimpleName());
                     dirty = true;
                     Thread.sleep(1500);
                 }
@@ -525,8 +525,8 @@ final class Net extends Thread {
             // stopped
         } finally {
             cleanup();
-            synchronized (chat) {
-                chat.mailboxes.stop();
+            synchronized (node.lock) {
+                node.mailboxes.stop();
             }
         }
     }

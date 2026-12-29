@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -135,7 +135,7 @@ final class WanInternet {
 
         // The app sees a network change and starts over on its new address.
         String networkType = device.permanentAddress || addressRandom.nextBoolean() ? "WIFI" : "CELL";
-        device.node.app.network(networkType, device.node.address);
+        device.node.app.node.network(networkType, device.node.address);
     }
 
     void disconnect(Device device) {
@@ -146,7 +146,7 @@ final class WanInternet {
         if (!device.permanentAddress) {
             forgetAddress(device);
         }
-        device.node.app.network("OFFLINE", null);
+        device.node.app.node.network("OFFLINE", null);
     }
 
     /** Adds the time online so far, for devices still online at the end. */
@@ -308,7 +308,7 @@ final class WanInternet {
         if (senderIndex == null) {
             return;
         }
-        boolean cameThroughRelay = !senderId.equals(from.node.app.me.id);
+        boolean cameThroughRelay = !senderId.equals(from.node.app.me().id);
         world.observe(world.nodes[senderIndex], to.node, cameThroughRelay);
     }
 

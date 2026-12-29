@@ -13,12 +13,15 @@ windows_native=win32-x86-64 # as the libraries name the directory with their Win
 android_only=("$direct"/{Phone,Background,BackgroundRights,AndroidKeys,Logs,FieldLogs}.java)
 desktop_only=("$direct"/{Desktop,DesktopField,WindowsKeys}.java)
 
-# Everything else is the core: it runs on both and in the simulator.
-core=()
+# The protocol. It knows nothing of the messenger, see core/README.md; the simulator runs it alone.
+core=(core/*.java)
+
+# What the Android and the Windows app share.
+app=("${core[@]}")
 for file in "$direct"/*.java; do
   case " ${android_only[*]} ${desktop_only[*]} " in
     *" $file "*) ;;
-    *) core+=("$file") ;;
+    *) app+=("$file") ;;
   esac
 done
 

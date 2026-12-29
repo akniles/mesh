@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -13,14 +13,14 @@ import java.util.Arrays;
 
 /**
  * A packet between Mesh nodes that are not necessarily friends: mailbox
- * deposits and greetings, and channel posts. It is signed by the sender's chat key but
- * not encrypted. Messages inside deposits are encrypted end to end by Chat.
+ * deposits and greetings, and what extensions add. It is signed by the sender
+ * but not encrypted. Items inside deposits are encrypted end to end by Node.
  *
  * Layout: "MOv1", type, sender's public key (91 bytes), time, body, signature.
- * Chat packets start with a 16-byte recipient id and are told apart by the
+ * Packets between peers start with a 16-byte recipient id and are told apart by the
  * first four bytes.
  */
-final class OverlayPacket {
+public final class OverlayPacket {
     static final byte[] MAGIC = {'M', 'O', 'v', '1'};
     static final int MAX_SIZE = TcpLinks.MAX_FRAME;
 
@@ -35,23 +35,17 @@ final class OverlayPacket {
     // 9 was DIAL; do not reuse.
     static final int PROBE = 10; // if this reached you, you are open
 
-    // Channels, see Channels.java.
-    static final int CHANNEL_POST = 11; // a post, signed by the channel key
-    static final int CHANNEL_NODES = 12; // the channel's title and nodes, signed by the channel key
-    static final int CHANNEL_PUT = 13; // the author puts posts and nodes on its mailbox node
-    static final int CHANNEL_HELD = 14; // the node has the channel up to this post
-    static final int CHANNEL_GET = 15; // a subscriber asks for posts after a number
-    static final int CHANNEL_POSTS = 16; // posts, nodes and reaction counts
-    static final int CHANNEL_REACT = 17; // a subscriber reacts to a post
+    /** Types from here on belong to extensions, see Mailboxes.Extension. The channels of the messenger have 11 to 17. */
+    static final int FIRST_OF_EXTENSIONS = 11;
 
-    interface Body {
+    public interface Body {
         void write(DataOutputStream out) throws IOException;
     }
 
-    final int type;
+    public final int type;
     final byte[] senderKey;
-    final byte[] senderId;
-    final long time;
+    public final byte[] senderId;
+    public final long time;
     final byte[] body;
 
     private OverlayPacket(int type, byte[] senderKey, long time, byte[] body) throws Exception {
@@ -62,7 +56,7 @@ final class OverlayPacket {
         this.body = body;
     }
 
-    DataInputStream read() {
+    public DataInputStream read() {
         return new DataInputStream(new ByteArrayInputStream(body));
     }
 
@@ -70,7 +64,7 @@ final class OverlayPacket {
         return bytes.length > MAGIC.length && Arrays.equals(Arrays.copyOf(bytes, MAGIC.length), MAGIC);
     }
 
-    static byte[] make(Identity me, int type, long time, Body body) throws Exception {
+    public static byte[] make(Identity me, int type, long time, Body body) throws Exception {
         ByteArrayOutputStream bodyBytes = new ByteArrayOutputStream();
         body.write(new DataOutputStream(bodyBytes));
 
@@ -97,7 +91,7 @@ final class OverlayPacket {
     }
 
     /** Checks the signature. Returns null for anything malformed or forged. */
-    static OverlayPacket parse(byte[] bytes) {
+    public static OverlayPacket parse(byte[] bytes) {
         try {
             if (!looksLikeOne(bytes) || bytes.length > MAX_SIZE) {
                 return null;

@@ -2,7 +2,7 @@
 
 This simulator compares algorithms for delivering messages between friends when there are no servers. Phones sleep, change networks and are often offline, and someone hostile may take part. It is for people who choose or improve the way Mesh delivers messages.
 
-**The answer so far.** Leaving a message on several devices that can be reached from the internet works best. With five such devices about 99% of messages arrive on time, and all arrive in the end. No algorithm reaches our targets yet: 99.9% on time and at most 2% of a phone's battery per day. The [mailbox nodes](../../mobile/direct/MAILBOXES.md) of the app are based on these results.
+**The answer so far.** Leaving a message on several devices that can be reached from the internet works best. With five such devices about 99% of messages arrive on time, and all arrive in the end. No algorithm reaches our targets yet: 99.9% on time and at most 2% of a phone's battery per day. The [mailbox nodes](../../core/MAILBOXES.md) of the app are based on these results.
 
 **Does it still apply?** Yes, this is the current research. But the conditions are invented, and the model does not run the real app. A simulation with the real app is described in [WAN.md](../runtime/WAN.md).
 
@@ -161,7 +161,7 @@ Three networks, 8,722 reachable messages (`replicas.csv`, `replicas-local.csv`, 
 | `kademlia-local`, R = 5, 20 min | 99.3% | 4146 | 8.2% | 13.1 / 24.2 kbit/s |
 | `kademlia-local`, R = 8, 20 min | 99.3% | 4324 | 8.4% | 13.8 / 25.7 kbit/s |
 
-More nodes and more frequent copies help, and both cost traffic. The app uses R = 5: see [MAILBOXES.md](../../mobile/direct/MAILBOXES.md#how-many-mailbox-nodes).
+More nodes and more frequent copies help, and both cost traffic. The app uses R = 5: see [MAILBOXES.md](../../core/MAILBOXES.md#how-many-mailbox-nodes).
 
 `kademlia-local` needs many packets for two things that the app does not do. About 1,400 per device and hour are searches (`FIND`, `FOUND`), and about 900 store the lists of mailbox nodes in the network (`RECORD_*`). In the app, friends send each other these lists directly. So no variant here is exactly the app.
 

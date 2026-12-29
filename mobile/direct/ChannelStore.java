@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import mesh.core.OverlayPacket;
 
 /**
  * Channels this device hosts as a mailbox node of their author: the posts
@@ -53,10 +54,10 @@ final class ChannelStore {
         }
     }
 
-    private final Settings settings;
+    private final ChatSettings settings;
     final Map<String, Hosted> byId = new LinkedHashMap<>();
 
-    ChannelStore(Settings settings) {
+    ChannelStore(ChatSettings settings) {
         this.settings = settings;
     }
 
@@ -73,7 +74,7 @@ final class ChannelStore {
         h.author = author;
         h.lastPut = wall;
         DataInputStream in = inner.read();
-        if (inner.type == OverlayPacket.CHANNEL_NODES) {
+        if (inner.type == Channels.NODES) {
             in.readUTF(); // title
             int version = in.readInt();
             if (version > h.nodesVersion) {

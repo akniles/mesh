@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -11,16 +11,18 @@ import java.util.List;
 import java.util.Properties;
 
 /**
- * Every number the app can be tuned by without a new build. The defaults are
- * explained in MAILBOXES.md, RENDEZVOUS.md, SECURITY.md and CONTENT.md. A field test
+ * Every number a node can be tuned by without a new build. The defaults are
+ * explained in MAILBOXES.md, RENDEZVOUS.md and SECURITY.md. A field test
  * changes any of them by putting `name=value` lines into `mesh.properties` in
  * the profile directory. Unknown names are an error, so a typo does not go
  * unnoticed.
  *
- * Limits that two clients must agree on are not here: they are protocol
- * constants in Content, Channels and Rendezvous.
+ * An app adds its own numbers to the same file in a public subclass.
+ *
+ * Limits that two devices must agree on are not here: they are constants next
+ * to the code that uses them.
  */
-final class Settings {
+public class Settings {
     // Direct paths over the Internet.
     public long addressEveryMs = 25_000; // ask an open node for our address; also keeps the NAT mapping open
     public long addressFreshMs = 10 * 60_000; // an address told longer ago than this is not tried
@@ -40,16 +42,14 @@ final class Settings {
     // Keys and strangers, see SECURITY.md.
     public long startKeyMs = 7 * 24 * 3600_000L; // how often the start key in our links and packets changes
     public int requestsMax = 32; // strangers waiting for the user's answer at once; a new one pushes out the oldest
-    public int requestsSuspicious = 8; // so many at once mean that the link has leaked; we offer to replace it
     public int invitesMax = 64; // personal invitations not used yet
     public long inviteMs = 30 * 24 * 3600_000L; // how long an invitation works
     public long inviteUsedMs = 7 * 24 * 3600_000L; // how long whoever used it may still show its code
-    public int requestItems = 100; // items from one stranger before the user accepts them; the rest wait on their side
     public int sealAhead = 32; // items encrypted at once, so that the session is saved once for all of them
     public long sessionRestartGapMs = 5_000; // between two new sessions with one peer
 
     // Our mailbox.
-    public int replicas = 5; // mailbox nodes per user; see MAILBOXES.md, "Сколько почтовых узлов"
+    public int replicas = 5; // mailbox nodes per user; see MAILBOXES.md, "How many mailbox nodes"
     public long greetMs = 9 * 60_000; // keepalive on the connection to each; a NAT keeps TCP 15 minutes or more
     public long answerMs = 10_000; // a mailbox node that does not answer a greeting in this time is replaced
     public long formerKeepMs = 24 * 3600_000L; // keep checking nodes friends may still know about
@@ -93,31 +93,8 @@ final class Settings {
     public int linkQueueBytes = 4 << 20; // a connection that does not take its data this fast is closed
     public long redepositMs = 6 * 3600_000L; // deposit again what a mailbox confirmed: it may have dropped it since
 
-    // What we send.
-    public int mediaMaxBytes = 120_000; // pictures are scaled and compressed to fit
-    public int mediaMaxSide = 1280; // pixels
-    public int groupMaxMembers = 100; // every group post is sent to each member separately
-
-    // Channels we follow.
-    public long channelPollMs = 9 * 60_000; // in the background, together with the mailbox keepalive
-    public long channelPollOpenMs = 15_000; // while the channel is on screen
-    public long channelJoinAllMs = 24 * 3600_000L; // ask every channel node, so each counts us
-
-    // Channels we host as a mailbox node of their author.
-    public int channelMaxSubscribers = 10_000;
-    public int channelsHosted = 8;
-    public int channelPosts = 2_000;
-    public int channelBytes = 16 << 20;
-    public long channelTtlMs = 30 * 24 * 3600_000L;
-    public long channelSubscriberTtlMs = 7 * 24 * 3600_000L; // a subscriber not seen this long stops counting
-    public long channelGetGapMs = 5_000; // one subscriber can ask no more often than this
-    public int channelReplyBytes = 48_000;
-    public int channelReactionPosts = 20; // reaction counts are sent for this many latest posts
-    public int channelFirstPosts = 200; // a new subscriber gets this many latest posts, not the whole history
-
-    /** Defaults, changed by `mesh.properties` in dir if it exists. */
-    static Settings load(File dir) throws IOException {
-        Settings s = new Settings();
+    /** The defaults, changed by `mesh.properties` in dir if it exists. */
+    public static <S extends Settings> S load(File dir, S defaults) throws IOException {
         File file = new File(dir, "mesh.properties");
         if (file.isFile()) {
             Properties p = new Properties();
@@ -125,15 +102,15 @@ final class Settings {
                 p.load(in);
             }
             for (String name : p.stringPropertyNames()) {
-                s.set(name, p.getProperty(name).trim());
+                defaults.set(name, p.getProperty(name).trim());
             }
         }
-        return s;
+        return defaults;
     }
 
     void set(String name, String value) throws IOException {
         try {
-            Field f = Settings.class.getField(name);
+            Field f = getClass().getField(name);
             if (Modifier.isStatic(f.getModifiers())) {
                 throw new NoSuchFieldException(name);
             }

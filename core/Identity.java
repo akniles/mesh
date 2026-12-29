@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -25,10 +25,10 @@ import javax.crypto.KeyAgreement;
  * addresses. It never changes, so it does not protect the items themselves:
  * they are encrypted inside with keys that do change, see Ratchet.
  */
-final class Identity {
+public final class Identity {
     static final int PUBLIC_KEY = 91; // bytes, X.509 encoding
     static final int POINT = 64; // the part of it that differs between keys
-    static final int MAX_NAME = 32;
+    public static final int MAX_NAME = 32;
     private static final String CARD_PREFIX = "mesh://person/1/";
     static final int ID = 16; // bytes of the hash
     static final int ENVELOPE = ID + PUBLIC_KEY; // the open part of a packet: recipient id and sender key
@@ -37,15 +37,15 @@ final class Identity {
     private static final String LAYER_LABEL = "mesh outer layer 7"; // a new number for each incompatible version
     private static final SecureRandom random = new SecureRandom();
 
-    final byte[] pub;
-    final String id;
-    final String display;
-    final PrivateKey secret; // null for a peer
+    public final byte[] pub;
+    public final String id;
+    public final String display;
+    public final PrivateKey secret; // null for a peer
     final PublicKey key;
 
     Identity(byte[] pub, String name, PrivateKey secret) throws Exception {
         if (pub.length != PUBLIC_KEY || !validName(name)) {
-            throw new IOException("Проверь имя и ссылку");
+            throw new IOException("Bad key or name");
         }
         key = publicKey(pub);
         if (!Arrays.equals(pub, key.getEncoded())) {
@@ -57,11 +57,11 @@ final class Identity {
         this.id = idOf(pub);
     }
 
-    private static boolean validName(String name) {
+    public static boolean validName(String name) {
         return !name.isEmpty() && name.length() <= MAX_NAME && !name.matches("(?s).*[\\p{Cc}\\p{Cf}].*");
     }
 
-    static Identity make(String name) throws Exception {
+    public static Identity make(String name) throws Exception {
         KeyPair pair = newKeyPair();
         return new Identity(pair.getPublic().getEncoded(), name, pair.getPrivate());
     }
@@ -76,14 +76,14 @@ final class Identity {
         return KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(encoded));
     }
 
-    static String idOf(byte[] pub) throws Exception {
+    public static String idOf(byte[] pub) throws Exception {
         return b64(Arrays.copyOf(hash(pub), ID));
     }
 
     // ---- Card -----------------------------------------------------------------------------
 
     /** The public part as text, for packets, files and group member lists. Not a link: it does not let anyone in. */
-    String card() {
+    public String card() {
         return card(display);
     }
 
@@ -96,11 +96,11 @@ final class Identity {
         return CARD_PREFIX + b64(pub) + "." + b64(utf(name));
     }
 
-    static Identity fromCard(String card) throws Exception {
+    public static Identity fromCard(String card) throws Exception {
         return fromCard(card, null);
     }
 
-    static Identity fromCard(String card, PrivateKey secret) throws Exception {
+    public static Identity fromCard(String card, PrivateKey secret) throws Exception {
         int dot = card.lastIndexOf('.');
         if (!card.startsWith(CARD_PREFIX) || card.length() > MAX_CARD || dot < CARD_PREFIX.length()) {
             throw new IOException("Damaged card");
@@ -152,13 +152,13 @@ final class Identity {
 
     // ---- Small things everyone needs --------------------------------------------------------------
 
-    static byte[] random(int n) {
+    public static byte[] random(int n) {
         byte[] bytes = new byte[n];
         random.nextBytes(bytes);
         return bytes;
     }
 
-    static byte[] hash(byte[]... parts) throws Exception {
+    public static byte[] hash(byte[]... parts) throws Exception {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         for (byte[] part : parts) {
             digest.update(part);
@@ -166,15 +166,15 @@ final class Identity {
         return digest.digest();
     }
 
-    static String b64(byte[] bytes) {
+    public static String b64(byte[] bytes) {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
-    static byte[] decode(String text) {
+    public static byte[] decode(String text) {
         return Base64.getUrlDecoder().decode(text);
     }
 
-    static byte[] utf(String text) {
+    public static byte[] utf(String text) {
         return text.getBytes(StandardCharsets.UTF_8);
     }
 }

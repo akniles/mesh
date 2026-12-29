@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;

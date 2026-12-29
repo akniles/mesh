@@ -3,7 +3,6 @@ package mesh.direct;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
-import java.io.File;
 import java.io.IOException;
 import java.security.KeyFactory;
 import java.security.PrivateKey;
@@ -15,6 +14,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
+import mesh.core.Identity;
+import mesh.core.Mailboxes;
+import mesh.core.OverlayPacket;
 
 /**
  * Channels: one author, up to Settings.channelMaxSubscribers readers. How it
@@ -33,11 +35,21 @@ import java.util.TreeMap;
  *
  * Every method runs under Chat's lock, on the Net thread or a screen's.
  */
-final class Channels {
+final class Channels implements Mailboxes.Extension {
     static final String LINK_PREFIX = "mesh://channel/1/";
     private static final String FILE_PREFIX = "channel-";
     private static final String HOSTED_FILE = "channels-hosted-v1";
-    private static final int OK = 0, UNKNOWN = 1, FULL = 2; // answers to CHANNEL_GET
+
+    // Types of frames, see OverlayPacket.
+    static final int POST = 11; // a post, signed by the channel key
+    static final int NODES = 12; // the channel's title and nodes, signed by the channel key
+    static final int PUT = 13; // the author puts posts and nodes on its mailbox node
+    static final int HELD = 14; // the node has the channel up to this post
+    static final int GET = 15; // a subscriber asks for posts after a number
+    static final int POSTS = 16; // posts, nodes and reaction counts
+    static final int REACT = 17; // a subscriber reacts to a post
+    private static final int OK = 0, UNKNOWN = 1, FULL = 2; // answers to GET
+
     private static final long SAVE_MS = 5_000;
     static final int MAX_EMOJI_KINDS = 8; // different reactions counted per post; more would let reactions fill the answer
 
@@ -85,14 +97,9 @@ final class Channels {
         }
     }
 
-    /** Where an answer goes: back over the TCP link it came on, or straight to us. */
-    interface Reply {
-        void send(byte[] frame);
-    }
-
     private final Chat chat;
     private final Mailboxes mailboxes;
-    private final Settings settings;
+    private final ChatSettings settings;
     private final ChannelStore hosted;
     private final Map<String, Channel> all = new LinkedHashMap<>();
     private final Random random = new Random();
@@ -101,12 +108,12 @@ final class Channels {
     private long hostedSaved;
     private long lastExpire = Long.MIN_VALUE / 2;
 
-    Channels(Chat chat, Mailboxes mailboxes, Settings settings) {
+    Channels(Chat chat, Mailboxes mailboxes, ChatSettings settings) {
         this.chat = chat;
         this.mailboxes = mailboxes;
         this.settings = settings;
         this.hosted = new ChannelStore(settings);
-        mailboxes.channels = this;
+        mailboxes.extend(this);
     }
 
     // ---- What the screens ask -------------------------------------------------------------
@@ -214,7 +221,7 @@ final class Channels {
         c.pseudonym = Identity.make("-");
         all.put(c.id, c);
         save(c);
-        chat.log("CHANNEL_CREATE");
+        chat.node.log("CHANNEL_CREATE");
         return c.id;
     }
 
@@ -248,14 +255,14 @@ final class Channels {
         c.pseudonym = Identity.make("-");
         all.put(id, c);
         save(c);
-        chat.log("CHANNEL_FOLLOW " + nodes.size());
+        chat.node.log("CHANNEL_FOLLOW " + nodes.size());
         return id;
     }
 
     void unfollow(String id) {
         Channel c = all.remove(id);
         if (c != null) {
-            new File(chat.root, FILE_PREFIX + id).delete();
+            chat.files.file(FILE_PREFIX + id).delete();
         }
     }
 
@@ -268,7 +275,7 @@ final class Channels {
         if (!content.standsAlone() && content.kind != Content.MEDIA) {
             throw new IOException("В канал можно писать текст и картинки");
         }
-        c.posts.add(new Post(c.highest() + 1, chat.timestamp(), content));
+        c.posts.add(new Post(c.highest() + 1, chat.node.timestamp(), content));
         c.read = c.posts.size();
         c.nextPut.clear(); // push now
         save(c);
@@ -309,8 +316,9 @@ final class Channels {
 
     // ---- Timers ----------------------------------------------------------------------------------
 
-    /** Called by Mailboxes on every tick while the Internet mode is on. */
-    void tick(long now) throws Exception {
+    /** While the Internet mode is on. */
+    @Override
+    public void tick(long now) throws Exception {
         for (Channel c : all.values()) {
             try {
                 if (c.owned()) {
@@ -319,7 +327,7 @@ final class Channels {
                 }
                 poll(c, now);
             } catch (Exception e) {
-                chat.log("CHANNEL_ERROR " + e.getClass().getSimpleName()); // one channel must not stop the others or the network
+                chat.node.log("CHANNEL_ERROR " + e.getClass().getSimpleName()); // one channel must not stop the others or the network
             }
         }
         if (now - lastExpire > 60_000) {
@@ -342,7 +350,7 @@ final class Channels {
         c.nodesVersion++;
         c.nextPut.clear();
         save(c);
-        chat.log("CHANNEL_NODES " + now.size());
+        chat.node.log("CHANNEL_NODES " + now.size());
     }
 
     /** Gives every channel node the latest node list and the posts it lacks. */
@@ -373,7 +381,7 @@ final class Channels {
                 inner.add(signed);
                 size += signed.length;
             }
-            send(node, OverlayPacket.make(chat.me, OverlayPacket.CHANNEL_PUT, mailboxes.wall(), out -> {
+            send(node, OverlayPacket.make(chat.me(), PUT, mailboxes.wall(), out -> {
                 out.writeShort(inner.size());
                 for (byte[] packet : inner) {
                     out.writeShort(packet.length);
@@ -395,7 +403,7 @@ final class Channels {
         }
         boolean shown = c.id.equals(onScreen);
         long interval = shown ? settings.channelPollOpenMs : settings.channelPollMs;
-        boolean withGreeting = now - mailboxes.lastGreet < 5_000;
+        boolean withGreeting = mailboxes.greetedWithin(5_000);
         if (now - c.lastPoll < interval || (!shown && !withGreeting && now - c.lastPoll < 2 * interval)) {
             return;
         }
@@ -417,21 +425,22 @@ final class Channels {
 
     // ---- Frames ------------------------------------------------------------------------------------
 
-    void handle(OverlayPacket p, String from, DataInputStream in, Reply reply) throws Exception {
+    @Override
+    public void handle(OverlayPacket p, String from, DataInputStream in, Mailboxes.Reply reply) throws Exception {
         switch (p.type) {
-            case OverlayPacket.CHANNEL_PUT:
+            case PUT:
                 onPut(from, in, reply);
                 break;
-            case OverlayPacket.CHANNEL_HELD:
+            case HELD:
                 onHeld(from, in);
                 break;
-            case OverlayPacket.CHANNEL_GET:
+            case GET:
                 onGet(from, in, reply);
                 break;
-            case OverlayPacket.CHANNEL_POSTS:
+            case POSTS:
                 onPosts(from, in);
                 break;
-            case OverlayPacket.CHANNEL_REACT:
+            case REACT:
                 onReact(from, in);
                 break;
             default:
@@ -440,8 +449,8 @@ final class Channels {
     }
 
     /** As a node: the author puts its channel here. Only our own mailbox clients may, so strangers cannot use our disk. */
-    private void onPut(String author, DataInputStream in, Reply reply) throws Exception {
-        if (!mailboxes.serves(author) && !author.equals(chat.me.id)) {
+    private void onPut(String author, DataInputStream in, Mailboxes.Reply reply) throws Exception {
+        if (!mailboxes.serves(author) && !author.equals(chat.me().id)) {
             return;
         }
         int n = in.readUnsignedShort();
@@ -450,7 +459,7 @@ final class Channels {
             byte[] raw = new byte[in.readUnsignedShort()];
             in.readFully(raw);
             OverlayPacket inner = OverlayPacket.parse(raw);
-            if (inner == null || (inner.type != OverlayPacket.CHANNEL_POST && inner.type != OverlayPacket.CHANNEL_NODES)) {
+            if (inner == null || (inner.type != POST && inner.type != NODES)) {
                 return;
             }
             String id = Identity.b64(inner.senderId);
@@ -469,7 +478,7 @@ final class Channels {
         ChannelStore.Hosted h = hosted.byId.get(channel);
         String id = channel;
         int subscribers = h.subscriberCount(mailboxes.wall(), settings.channelSubscriberTtlMs);
-        reply.send(OverlayPacket.make(chat.me, OverlayPacket.CHANNEL_HELD, mailboxes.wall(), out -> {
+        reply.send(OverlayPacket.make(chat.me(), HELD, mailboxes.wall(), out -> {
             out.write(Identity.decode(id));
             out.writeInt(h.highest());
             out.writeInt(h.nodesVersion);
@@ -497,7 +506,7 @@ final class Channels {
     }
 
     /** As a node: a subscriber asks for posts. */
-    private void onGet(String pseudonym, DataInputStream in, Reply reply) throws Exception {
+    private void onGet(String pseudonym, DataInputStream in, Mailboxes.Reply reply) throws Exception {
         byte[] idBytes = new byte[16];
         in.readFully(idBytes);
         int after = in.readInt();
@@ -525,7 +534,7 @@ final class Channels {
         List<byte[]> posts = answer == OK ? hosted.postsAfter(h, after, settings.channelReplyBytes) : new ArrayList<byte[]>();
         Map<Integer, Map<String, Integer>> counts = answer == OK ? hosted.counts(h) : new TreeMap<Integer, Map<String, Integer>>();
         int subscribers = h == null ? 0 : h.subscriberCount(wall, settings.channelSubscriberTtlMs);
-        reply.send(OverlayPacket.make(chat.me, OverlayPacket.CHANNEL_POSTS, wall, out -> {
+        reply.send(OverlayPacket.make(chat.me(), POSTS, wall, out -> {
             out.write(idBytes);
             out.writeByte(answer);
             out.writeInt(subscribers);
@@ -577,7 +586,7 @@ final class Channels {
         byte[] nodes = new byte[in.readUnsignedShort()];
         in.readFully(nodes);
         OverlayPacket list = nodes.length == 0 ? null : OverlayPacket.parse(nodes);
-        if (list != null && list.type == OverlayPacket.CHANNEL_NODES && c.id.equals(Identity.b64(list.senderId))) {
+        if (list != null && list.type == NODES && c.id.equals(Identity.b64(list.senderId))) {
             DataInputStream d = list.read();
             String title = d.readUTF();
             int version = d.readInt();
@@ -594,7 +603,7 @@ final class Channels {
             byte[] raw = new byte[in.readUnsignedShort()];
             in.readFully(raw);
             OverlayPacket post = OverlayPacket.parse(raw);
-            if (post == null || post.type != OverlayPacket.CHANNEL_POST || !c.id.equals(Identity.b64(post.senderId))) {
+            if (post == null || post.type != POST || !c.id.equals(Identity.b64(post.senderId))) {
                 continue;
             }
             DataInputStream d = post.read();
@@ -631,7 +640,7 @@ final class Channels {
         }
         if (added > 0) {
             c.lastPoll = Long.MIN_VALUE / 2; // there may be more
-            chat.log("CHANNEL_POSTS " + added);
+            chat.node.log("CHANNEL_POSTS " + added);
         }
         save(c);
         chat.changed(c.id);
@@ -653,14 +662,14 @@ final class Channels {
 
     private byte[] get(Channel c) throws Exception {
         int after = c.owned() ? Integer.MAX_VALUE - 1 : c.highest(); // the author asks only for counts
-        return OverlayPacket.make(c.pseudonym, OverlayPacket.CHANNEL_GET, mailboxes.wall(), out -> {
+        return OverlayPacket.make(c.pseudonym, GET, mailboxes.wall(), out -> {
             out.write(Identity.decode(c.id));
             out.writeInt(after);
         });
     }
 
     private byte[] react(Channel c, int number, String emoji) throws Exception {
-        return OverlayPacket.make(c.pseudonym, OverlayPacket.CHANNEL_REACT, mailboxes.wall(), out -> {
+        return OverlayPacket.make(c.pseudonym, REACT, mailboxes.wall(), out -> {
             out.write(Identity.decode(c.id));
             out.writeInt(number);
             out.writeUTF(emoji);
@@ -673,13 +682,13 @@ final class Channels {
             try {
                 content = chat.media.withData(c.id, content);
             } catch (IOException e) {
-                chat.log("MEDIA_MISSING"); // zeros, so the channel goes on
+                chat.node.log("MEDIA_MISSING"); // zeros, so the channel goes on
                 content = Content.mediaData(p.content.mediaId, p.content.offset, p.content.length);
                 content.data = new byte[p.content.length];
             }
         }
         byte[] bytes = content.toBytes(true);
-        return OverlayPacket.make(c.key, OverlayPacket.CHANNEL_POST, p.time, out -> {
+        return OverlayPacket.make(c.key, POST, p.time, out -> {
             out.writeInt(p.number);
             out.writeShort(bytes.length);
             out.write(bytes);
@@ -687,7 +696,7 @@ final class Channels {
     }
 
     private byte[] signedNodes(Channel c) throws Exception {
-        return OverlayPacket.make(c.key, OverlayPacket.CHANNEL_NODES, mailboxes.wall(), out -> {
+        return OverlayPacket.make(c.key, NODES, mailboxes.wall(), out -> {
             out.writeUTF(c.title);
             out.writeInt(c.nodesVersion);
             Mailboxes.writeBoxes(out, c.nodes);
@@ -696,15 +705,15 @@ final class Channels {
 
     /** To a node over TCP, or straight into our own handler if the node is this device. */
     private void send(Mailboxes.Box node, byte[] frame) {
-        if (node.name.equals(chat.me.id)) {
+        if (node.name.equals(chat.me().id)) {
             OverlayPacket p = OverlayPacket.parse(frame);
             try {
                 handle(p, Identity.b64(p.senderId), p.read(), this::local);
             } catch (Exception e) {
-                chat.log("CHANNEL_ERROR " + e.getClass().getSimpleName());
+                chat.node.log("CHANNEL_ERROR " + e.getClass().getSimpleName());
             }
-        } else if (node.address != null) {
-            mailboxes.request(node.address, frame);
+        } else if (node.address() != null) {
+            mailboxes.request(node.address(), frame);
         }
     }
 
@@ -714,7 +723,7 @@ final class Channels {
         try {
             handle(p, Identity.b64(p.senderId), p.read(), f -> { });
         } catch (Exception e) {
-            chat.log("CHANNEL_ERROR " + e.getClass().getSimpleName());
+            chat.node.log("CHANNEL_ERROR " + e.getClass().getSimpleName());
         }
     }
 
@@ -744,7 +753,7 @@ final class Channels {
             return false;
         }
         for (int i = 0; i < a.size(); i++) {
-            if (!a.get(i).name.equals(b.get(i).name) || !a.get(i).address.equals(b.get(i).address)) {
+            if (!a.get(i).name.equals(b.get(i).name) || !a.get(i).address().equals(b.get(i).address())) {
                 return false;
             }
         }
@@ -755,7 +764,7 @@ final class Channels {
 
     private void save(Channel c) {
         try {
-            chat.write(FILE_PREFIX + c.id, out -> {
+            chat.files.write(FILE_PREFIX + c.id, out -> {
                 out.writeUTF(c.id);
                 out.writeBoolean(c.owned());
                 if (c.owned()) {
@@ -784,23 +793,22 @@ final class Channels {
                 }
             });
         } catch (IOException e) {
-            chat.log("CHANNEL_WRITE_ERROR");
+            chat.node.log("CHANNEL_WRITE_ERROR");
         }
     }
 
     private void saveHosted() {
         try {
-            chat.write(HOSTED_FILE, hosted::save);
+            chat.files.write(HOSTED_FILE, hosted::save);
             hostedDirty = false;
         } catch (IOException e) {
-            chat.log("CHANNEL_WRITE_ERROR");
+            chat.node.log("CHANNEL_WRITE_ERROR");
         }
     }
 
-    void load() {
-        File[] files = chat.root.listFiles((dir, name) -> name.startsWith(FILE_PREFIX) && !name.endsWith(".tmp"));
-        for (File f : files == null ? new File[0] : files) {
-            try (DataInputStream in = chat.input(f)) {
+    void load() throws IOException {
+        for (String name : chat.files.names(FILE_PREFIX, "")) {
+            try (DataInputStream in = chat.files.read(name)) {
                 Channel c = new Channel(in.readUTF());
                 if (in.readBoolean()) {
                     c.key = identity(in.readUTF(), in.readUTF());
@@ -823,20 +831,19 @@ final class Channels {
                 for (int i = 0; i < mine; i++) {
                     c.mine.put(in.readInt(), in.readUTF());
                 }
-                if (in.read() != -1 || !f.getName().equals(FILE_PREFIX + c.id)) {
+                if (in.read() != -1 || !name.equals(FILE_PREFIX + c.id)) {
                     throw new IOException("Bad channel file");
                 }
                 all.put(c.id, c);
             } catch (Exception e) {
-                chat.unreadableFiles.add(f.getName());
+                chat.files.markUnreadable(name);
             }
         }
-        File file = new File(chat.root, HOSTED_FILE);
-        if (file.isFile()) {
-            try (DataInputStream in = chat.input(file)) {
+        if (chat.files.has(HOSTED_FILE)) {
+            try (DataInputStream in = chat.files.read(HOSTED_FILE)) {
                 hosted.load(in);
             } catch (Exception e) {
-                chat.log("CHANNEL_LOAD_ERROR");
+                chat.node.log("CHANNEL_LOAD_ERROR");
             }
         }
     }

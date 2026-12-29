@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -58,9 +58,9 @@ final class ContactLink {
     }
 
     /** `me` is any identity: only the constant header of its public key is used. */
-    static ContactLink parse(String link, Identity me) throws Exception {
+    static ContactLink parse(String link, Identity me) throws LinkException {
         if (link.startsWith(ANY_VERSION) && !link.startsWith(PREFIX)) {
-            throw new IOException("Эта ссылка от другой версии Mesh. Обновите приложение у обоих и попросите новую.");
+            throw new LinkException(LinkException.Reason.OTHER_VERSION);
         }
         try {
             if (!link.startsWith(PREFIX) || link.length() > MAX_LENGTH) {
@@ -81,7 +81,7 @@ final class ContactLink {
             nodes.removeIf(node -> !UdpAddress.isPublic(node.address.getAddress())); // a link must not aim us at our own network
             return new ContactLink(who, invite, sessionIdentity, startKey, nodes);
         } catch (Exception e) {
-            throw new IOException("Скопируй ссылку mesh://contact/ целиком");
+            throw new LinkException(LinkException.Reason.DAMAGED);
         }
     }
 }

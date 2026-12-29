@@ -37,7 +37,8 @@ There is no ready file to download. You have to build the app yourself. [The app
 
 | Directory | What it is |
 |---|---|
-| [mobile/direct](mobile/direct/README.md) | The current app, called Mesh Direct, and the documents about how it works |
+| [core](core/README.md) | Delivery between devices without servers. It knows nothing of chats, and other apps can use it |
+| [mobile/direct](mobile/direct/README.md) | The current app, called Mesh Direct, on top of the core, and the documents about how it works |
 | [field-test](field-test/README.md) | Everything needed to run a one-week test with real people |
 | [sim](sim/README.md) | Simulations and research: which way of delivering messages works best and what it costs |
 | [mobile](mobile/README.md) and [meet](meet/README.md) | Three older experiments, kept for history |

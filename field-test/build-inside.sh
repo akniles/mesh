@@ -17,6 +17,7 @@ ANDROID_BUILD_TOOLS=$(echo "$sdk"/tools/*)
 ANDROID_DEXER=$downloads/android-dexer.jar
 MESH_WINDOWS_JRE=$downloads/windows-java.zip
 set +a
+bash core/build.sh
 for version in "$@"; do
   MESH_VERSION=$version bash mobile/direct/build-field.sh
   MESH_VERSION=$version bash mobile/direct/build-field-windows.sh

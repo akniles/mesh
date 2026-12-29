@@ -23,6 +23,8 @@ import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.*;
 import javax.swing.filechooser.FileNameExtensionFilter;
+import mesh.core.Net;
+import mesh.core.Vault;
 
 public final class Desktop {
     private static final Color INK = new Color(0x192F45), BLUE = new Color(0x1261AC),
@@ -109,7 +111,7 @@ public final class Desktop {
             } catch (Vault.OldProfile e) {
                 if (JOptionPane.showConfirmDialog(null, wrapped(Texts.OLD_PROFILE), "Mesh",
                         JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return null;
-                Vault.deleteOldProfile(dir);
+                OldProfile.delete(dir);
             }
         }
     }
@@ -211,7 +213,7 @@ public final class Desktop {
             return;
         }
         try {
-            synchronized (chat) { field.configure(code, chat.type); }
+            synchronized (chat) { field.configure(code, chat.network()); }
         } catch (java.io.IOException ex) {
             error("Не удалось сохранить настройки диагностики.");
         }

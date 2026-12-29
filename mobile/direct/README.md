@@ -32,9 +32,10 @@ If internet use is off, both devices must be in the same local network, and the 
 | Your question | Document |
 |---|---|
 | How does the app work, and which file does what? | [DESIGN.md](DESIGN.md), start here |
+| How does delivery work without the messenger, and can I build another app on it? | [core/README.md](../../core/README.md) |
 | Who can see what about me? | [SECURITY.md](SECURITY.md) |
-| How do two devices find each other? | [RENDEZVOUS.md](RENDEZVOUS.md) |
-| Who keeps a message while the recipient is offline? | [MAILBOXES.md](MAILBOXES.md) |
+| How do two devices find each other? | [RENDEZVOUS.md](../../core/RENDEZVOUS.md) |
+| Who keeps a message while the recipient is offline? | [MAILBOXES.md](../../core/MAILBOXES.md) |
 | How do pictures, reactions and groups work? | [CONTENT.md](CONTENT.md) |
 | How do channels work, and why 10,000 readers? | [CHANNELS.md](CHANNELS.md) |
 | What is broken, missing or unknown? | [ISSUES.md](ISSUES.md) |
@@ -50,13 +51,13 @@ python3 budget.py
 . mobile/direct/build-env.sh
 bash mobile/direct/libs.sh
 out=$(mktemp -d)
-javac -encoding UTF-8 --release $java_release -cp "$(class_path jvm windows)" -d "$out" "${core[@]}" "${desktop_only[@]}" mobile/direct/tests/*.java
+javac -encoding UTF-8 --release $java_release -cp "$(class_path jvm windows)" -d "$out" "${app[@]}" "${desktop_only[@]}" mobile/direct/tests/*.java
 java -ea -cp "$out:$(class_path jvm)" mesh.direct.Pair
 java -ea -cp "$out:$(class_path jvm)" mesh.direct.Wire
 java -cp "$out:$(class_path jvm windows)" mesh.direct.Desktop
 ```
 
-- `budget.py` counts lines of code in `mobile/` and fails if more than 10% of them are tests. This is a rule of the project.
+- `budget.py` counts lines of code in `core/` and `mobile/` and fails if more than 10% of them are tests. This is a rule of the project.
 - `libs.sh` downloads the libraries listed in [libs.txt](libs.txt) and checks their hashes.
 - `Pair` is a test without a network: chats stay separate, survive a restart, and a repeated packet is not shown twice.
 - `Wire` is a test with two clients in one process. One of them is offline while the other writes five messages, then all five must arrive. It sends UDP broadcasts into your local network, so run it only in a network you trust. It was checked on Linux.

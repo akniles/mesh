@@ -4,9 +4,9 @@
 
 **Answer.** No. In a typical run, after two minutes only 31 of 92 online devices still had a connected friend, although 50 could have had one.
 
-**Does it still apply?** Yes, for direct connections alone. We repeated the run below with the code of version 0.7 and got the same numbers. The app now has two more ways, [mailbox nodes](../../mobile/direct/MAILBOXES.md) and [public brokers](../../mobile/direct/RENDEZVOUS.md), which exist to solve this problem. **This simulation does not use them:** it runs the app in local mode, where they are off.
+**Does it still apply?** Yes, for direct connections alone. We repeated the run below with the code of version 0.7 and got the same numbers. The app now has two more ways, [mailbox nodes](../../core/MAILBOXES.md) and [public brokers](../../core/RENDEZVOUS.md), which exist to solve this problem. **This simulation does not use them:** it runs the app in local mode, where they are off.
 
-The simulation runs the real code of the app (`Chat`, `Net`, `Identity`). Only the clock and the network are replaced. Each device has its own keys and files.
+The simulation runs the real [core](../../core/README.md) of the app, with a tiny app, `SimApp`, in place of the messenger. Only the clock and the network are replaced. Each device has its own keys and files.
 
 ## How the simulated internet works
 

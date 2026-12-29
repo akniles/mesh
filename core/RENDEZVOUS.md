@@ -18,7 +18,7 @@ Code: `ContactLink.java`, `Invites.java`.
 
 A link, `mesh://contact/3/…`, says who its owner is and lists the owner's mailbox nodes with their addresses. Whoever adds the link can leave the first message on these nodes at once, even if the owner is offline.
 
-There are two kinds, and they differ only in the secret code inside. A **personal invitation** («Пригласить друга», Invite a friend) has a new code each time and lets one person in. The **public link** («Общая ссылка») has the same code for everyone and only lets people ask. What this means for safety is explained in [SECURITY.md](SECURITY.md#strangers).
+There are two kinds, and they differ only in the secret code inside. A **personal invitation** («Пригласить друга», Invite a friend) has a new code each time and lets one person in. The **public link** («Общая ссылка») has the same code for everyone and only lets people ask. What this means for safety is explained in [SECURITY.md](../mobile/direct/SECURITY.md#strangers).
 
 - **Length.** About 220 characters without mailbox nodes and about 370 with five nodes that have IPv4 addresses, for a short name.
 - **It gets old.** Mailbox nodes change. If all nodes in a link are gone, the first message has to wait for the third way. People who already write to each other do not need a new link: the current list comes with every packet.
@@ -119,7 +119,7 @@ Each situation was run between one and five times. This checks the logic. It say
 ## Known limits
 
 - **The first users.** While there is no open node at all, people can meet only in a local network or through a broker.
-- **The number of open nodes is unknown.** If there are too few, there will not be enough mailbox nodes, and apps will stay connected to a broker all the time. The [model](../../sim/model/README.md) has 9–21% of online devices open, but this follows from parameters we made up. It is the first thing to measure.
+- **The number of open nodes is unknown.** If there are too few, there will not be enough mailbox nodes, and apps will stay connected to a broker all the time. The [model](../sim/model/README.md) has 9–21% of online devices open, but this follows from parameters we made up. It is the first thing to measure.
 - **UDP at an open node.** A device checks only that it can be reached over TCP. If its router does not let UDP in, it cannot tell others their addresses, and they have to ask another node.
 
 ## Log events

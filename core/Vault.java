@@ -1,4 +1,4 @@
-package mesh.direct;
+package mesh.core;
 
 import java.io.BufferedOutputStream;
 import java.io.File;
@@ -7,7 +7,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
-import java.util.regex.Pattern;
 
 /**
  * Encrypts everything the app keeps on disk: keys, conversations, pictures,
@@ -17,21 +16,18 @@ import java.util.regex.Pattern;
  * in the file `vault.key`, wrapped by the operating system (KeyProtector), so
  * a copy of the directory is useless on another device.
  */
-final class Vault {
-    static final String KEY_FILE = "vault.key";
-    /** What version 0.6 and older kept, unencrypted. The profile is not here: see deleteOldProfile. */
-    private static final Pattern OLD_FILES = Pattern.compile(
-            ".*\\.(chat|tmp|bad)|(group|channel|channels-hosted|mailboxes|peer-relay)-.*|events\\.txt");
+public final class Vault {
+    private static final String KEY_FILE = "vault.key";
 
     /** Wraps the file key with a key that the operating system keeps. */
-    interface KeyProtector {
+    public interface KeyProtector {
         byte[] wrap(byte[] key) throws Exception;
 
         byte[] unwrap(byte[] wrapped) throws Exception;
     }
 
     /** For systems without a protected key store, and for tests: the key lies next to the files. */
-    static final KeyProtector UNPROTECTED = new KeyProtector() {
+    public static final KeyProtector UNPROTECTED = new KeyProtector() {
         public byte[] wrap(byte[] key) {
             return key;
         }
@@ -42,9 +38,9 @@ final class Vault {
     };
 
     /** The directory has a profile written by version 0.6 or older, which this version cannot use. */
-    static final class OldProfile extends IOException {
+    public static final class OldProfile extends IOException {
         OldProfile() {
-            super("Профиль от старой версии Mesh");
+            super("A profile of an old version");
         }
     }
 
@@ -60,7 +56,7 @@ final class Vault {
             // If this fails, the error goes up to the screen. A new key here would make all files unreadable for good.
             return new Vault(protector.unwrap(Files.readAllBytes(file.toPath())));
         }
-        if (new File(dir, Chat.PROFILE_FILE).exists()) {
+        if (isOldProfile(dir)) {
             throw new OldProfile();
         }
         byte[] key = Identity.random(Aead.KEY);
@@ -68,26 +64,22 @@ final class Vault {
         return new Vault(key);
     }
 
-    /** Deletes what version 0.6 or older left, unencrypted. Only after the user agreed. */
-    static void deleteOldProfile(File dir) throws IOException {
-        if (new File(dir, KEY_FILE).exists()) {
-            throw new IOException("Not an old profile");
+    /** The directory has a profile without a key: it was written before files were encrypted. */
+    public static boolean isOldProfile(File dir) {
+        return !new File(dir, KEY_FILE).exists() && new File(dir, Node.PROFILE_FILE).exists();
+    }
+
+    /** The last step of deleting an old profile: while this file is here, the user is asked again. */
+    public static void forgetOldProfile(File dir) throws IOException {
+        if (isOldProfile(dir)) {
+            Files.delete(new File(dir, Node.PROFILE_FILE).toPath());
         }
-        File[] files = dir.listFiles((d, name) -> OLD_FILES.matcher(name).matches());
-        for (File f : files == null ? new File[0] : files) {
-            Files.deleteIfExists(f.toPath());
-        }
-        File[] pictures = new File(dir, MediaFiles.DIRECTORY).listFiles();
-        for (File f : pictures == null ? new File[0] : pictures) {
-            Files.deleteIfExists(f.toPath());
-        }
-        Files.deleteIfExists(new File(dir, Chat.PROFILE_FILE).toPath()); // last: while it is here, we ask again
     }
 
     // ---- Bytes ------------------------------------------------------------------------------
 
     /** `place` is where the bytes belong. They cannot be read back as if they were from another place. */
-    byte[] seal(String place, byte[] plain) throws IOException {
+    public byte[] seal(String place, byte[] plain) throws IOException {
         try {
             return Aead.seal(key, plain, Identity.utf(place));
         } catch (GeneralSecurityException e) {
@@ -95,7 +87,7 @@ final class Vault {
         }
     }
 
-    byte[] open(String place, byte[] sealed) throws IOException {
+    public byte[] open(String place, byte[] sealed) throws IOException {
         try {
             return Aead.open(key, sealed, Identity.utf(place));
         } catch (GeneralSecurityException e) {

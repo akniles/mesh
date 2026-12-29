@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 MINUTE_MS = 60_000
 PAIR = re.compile(r"PAIR (p\d+) (\S+) sent=(\d+) received=(\d+)")
-ITEM = re.compile(r"(QUEUE|RX|ACK) (p\d+) #(\d+)(?: (LAN|UDP|MAILBOX|RELAY))?( part)?")
+ITEM = re.compile(r"(QUEUE|RX|ACK) (p\d+) #(\d+)(?: (LAN|UDP|MAILBOX|RELAY|BROKER))?( part)?")
 START = re.compile(r"START contacts=\d+ unreadable=(\d+) pairs=(\d+)")
 ABOUT_PEER = re.compile(r"(BLOCK|UNREADABLE|SESSION_RESTART|KEYS_REFUSED) (p\d+)")
 

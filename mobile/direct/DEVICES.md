@@ -44,7 +44,7 @@ When Alice writes from her phone, the message goes to:
 - each of Bob's devices;
 - Alice's other devices, so that they show it too.
 
-With two devices each this makes three copies instead of one. A picture then costs three times as much, which matters on mobile data. The [mailbox nodes](MAILBOXES.md), the devices of other users that keep mail, store a copy for each device until that device takes it.
+With two devices each this makes three copies instead of one. A picture then costs three times as much, which matters on mobile data. The [mailbox nodes](../../core/MAILBOXES.md), the devices of other users that keep mail, store a copy for each device until that device takes it.
 
 ### Keeping devices equal
 

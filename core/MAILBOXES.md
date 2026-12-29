@@ -4,7 +4,7 @@ Alice writes to Bob, but he is offline. When he comes back, she may be offline h
 
 So Alice leaves the encrypted message on the devices of a few other Mesh users, and Bob collects it from them later. This document explains how these devices are chosen, how a message gets there and back, what they can see, and what can go wrong. It is for developers and for anyone who wants to check the design.
 
-The code is in `Mailboxes.java` (the logic), `Contacts.java` (which open nodes we know), `MailStore.java` (what we keep for others), `TcpLinks.java` (connections) and `OverlayPacket.java` (signed packets). All numbers are in `Settings.java`. Names like `replicas` below are settings. The decisions were tested in a [model](../../sim/model/README.md).
+The code is in `Mailboxes.java` (the logic), `Contacts.java` (which open nodes we know), `MailStore.java` (what we keep for others), `TcpLinks.java` (connections) and `OverlayPacket.java` (signed packets). All numbers are in `Settings.java`. Names like `replicas` below are settings. The decisions were tested in a [model](../sim/model/README.md).
 
 ## The words used here
 
@@ -44,7 +44,7 @@ The code is in `Mailboxes.java` (the logic), `Contacts.java` (which open nodes w
 
 A message is late if all mailbox nodes of the recipient are unreachable at once. More nodes make this less likely, but the cost grows with each of them: the sender uploads more copies, and open nodes store and send more.
 
-We chose 5 with the help of the [model](../../sim/model/README.md#how-many-mailbox-nodes-and-how-often-to-copy). It simulated 300 devices for 48 hours, three times, with 8,722 messages. A message is on time if it comes at most 5 seconds later than the best delivery that was possible. In the end every message arrived, with any number of nodes.
+We chose 5 with the help of the [model](../sim/model/README.md#how-many-mailbox-nodes-and-how-often-to-copy). It simulated 300 devices for 48 hours, three times, with 8,722 messages. A message is on time if it comes at most 5 seconds later than the best delivery that was possible. In the end every message arrived, with any number of nodes.
 
 | Mailbox nodes | On time, variant A | On time, variant B | Battery per day, Android in background (A) | Traffic of an open node, in / out (A) |
 |---|---|---|---|---|
@@ -68,7 +68,7 @@ It cannot read messages. It can see:
 - the IP addresses of the recipient and of the sender;
 - which users keep a connection to it, when they are online, and the addresses of their other mailbox nodes.
 
-This is enough to learn a part of who writes to whom. Connections to mailbox nodes are signed but not encrypted, so an internet provider or the owner of a Wi-Fi network on the way sees the same things. We do not know how to hide this without servers and at a reasonable cost. It is part of P0-3 in [ISSUES.md](ISSUES.md).
+This is enough to learn a part of who writes to whom. Connections to mailbox nodes are signed but not encrypted, so an internet provider or the owner of a Wi-Fi network on the way sees the same things. We do not know how to hide this without servers and at a reasonable cost. It is part of P0-3 in [ISSUES.md](../mobile/direct/ISSUES.md).
 
 There is also a price for being an open node: your id and IP address are passed from contact to contact, to people you do not know.
 
@@ -88,9 +88,9 @@ There is also a price for being an open node: your id and IP address are passed 
 
 ## Adding a new kind of content
 
-This layer does not know what an item contains. The app tells it through the interface `Mailboxes.Host` which items are not confirmed yet, and encrypts them. A new kind of content therefore needs no change here: see [CONTENT.md](CONTENT.md#adding-a-new-kind). An item can be at most 3,500 bytes when it is encrypted (`storeItemBytes`), which is why pictures are cut into parts.
+This layer does not know what an item contains. The app tells it through the interface `Mailboxes.Host` which items are not confirmed yet, and encrypts them. A new kind of content therefore needs no change here: see [CONTENT.md](../mobile/direct/CONTENT.md#adding-a-new-kind). An item can be at most 3,500 bytes when it is encrypted (`storeItemBytes`), which is why pictures are cut into parts.
 
-Channels work differently, because 5 copies for each of 10,000 readers would be too many: see [CHANNELS.md](CHANNELS.md).
+Channels work differently, because 5 copies for each of 10,000 readers would be too many: see [CHANNELS.md](../mobile/direct/CHANNELS.md).
 
 ## Log events
 

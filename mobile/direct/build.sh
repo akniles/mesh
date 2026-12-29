@@ -11,12 +11,13 @@ s=$direct
 check_libs
 w=$(mktemp -d)
 trap 'rm -rf "$w"' EXIT
+bash core/build.sh
 mkdir -p $w/{dex,classes,pc} dist
 unpack_android_libs $w
-javac --release $java_release -cp "$(class_path jvm)" -d $w/test "${core[@]}" $s/tests/*.java
+javac --release $java_release -cp "$(class_path jvm)" -d $w/test "${app[@]}" $s/tests/*.java
 java -ea -cp "$w/test:$(class_path jvm)" mesh.direct.Pair
 java -ea -cp "$w/test:$(class_path jvm)" mesh.direct.Wire
-javac --release $java_release -cp "$api:$w/android-libs/*" -d $w/classes "${core[@]}" "${android_only[@]}"
+javac --release $java_release -cp "$api:$w/android-libs/*" -d $w/classes "${app[@]}" "${android_only[@]}"
 jar cf $w/src.jar -C $w/classes .
 $bt/aapt2 compile --dir mobile/android/res -o $w/res.zip
 $bt/aapt2 link --version-code $version_code -I "$api" --manifest $s/AndroidManifest.xml -o $w/base.apk $w/res.zip
@@ -31,7 +32,7 @@ $bt/apksigner sign --ks $k/android.p12 --ks-pass file:$k/pass --out $apk $w/alig
 $bt/apksigner verify --verbose $apk
 $bt/zipalign -c 4 $apk
 $bt/aapt2 dump badging $apk | head -15
-javac --release $java_release -cp "$(class_path jvm windows)" -d $w/pc "${core[@]}" "${desktop_only[@]}"
+javac --release $java_release -cp "$(class_path jvm windows)" -d $w/pc "${app[@]}" "${desktop_only[@]}"
 unpack_windows_libs $w/pc
 write_version $w/pc
 jar cfe $w/mesh.jar mesh.direct.Desktop -C $w/pc .

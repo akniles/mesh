@@ -6,11 +6,11 @@ This is the list of what is broken, missing or unknown, for people who want to h
 - **P1** is for the next tests with real devices.
 - **P2** can come later.
 
-When you solve a problem, add the commit and a result that others can repeat. The requirements F1–F6 mentioned below are in [ACCEPTANCE.md](ACCEPTANCE.md#what-the-app-must-do). Smaller problems of single features are at the end of [MAILBOXES.md](MAILBOXES.md#known-problems), [CONTENT.md](CONTENT.md#known-problems) and [CHANNELS.md](CHANNELS.md#known-problems).
+When you solve a problem, add the commit and a result that others can repeat. The requirements F1–F6 mentioned below are in [ACCEPTANCE.md](ACCEPTANCE.md#what-the-app-must-do). Smaller problems of single features are at the end of [MAILBOXES.md](../../core/MAILBOXES.md#known-problems), [CONTENT.md](CONTENT.md#known-problems) and [CHANNELS.md](CHANNELS.md#known-problems).
 
 ## P0-1. The app still needs public servers in some cases
 
-If two people have no mailbox nodes yet, or all nodes from a link are gone, the app looks for the other person through public brokers. The default brokers are meant for tests and cannot be used in a release. If only a few devices can be reached from the internet, almost everyone will need a broker. We do not know the real share of such devices. The logic was checked in Docker with imitated NAT ([what was checked](RENDEZVOUS.md#what-was-checked)), but not in real networks.
+If two people have no mailbox nodes yet, or all nodes from a link are gone, the app looks for the other person through public brokers. The default brokers are meant for tests and cannot be used in a release. If only a few devices can be reached from the internet, almost everyone will need a broker. We do not know the real share of such devices. The logic was checked in Docker with imitated NAT ([what was checked](../../core/RENDEZVOUS.md#what-was-checked)), but not in real networks.
 
 **Solved when:** the share of open nodes is measured; in different real networks people can meet by a link and connect again with brokers turned off (`brokers=`), and we know how often this fails; brokers for a release are chosen.
 
@@ -45,7 +45,7 @@ If two people cannot connect directly, and there are no mailbox nodes and no bro
 
 ## P1-3. Mail through other devices is not tested on real devices
 
-[Mailbox nodes](MAILBOXES.md) deliver a message to someone who is never online together with the sender. This was checked only on one computer.
+[Mailbox nodes](../../core/MAILBOXES.md) deliver a message to someone who is never online together with the sender. This was checked only on one computer.
 
 **Solved when:** on real devices A leaves a message on C and switches off; C restarts; B comes online. B has the message once, and A gets the confirmation later. The 7-day limit and a full disk are checked too.
 
