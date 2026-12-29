@@ -3,19 +3,22 @@ import MeshProtocol.Graph
 /-!
 # Robust graphs exist
 
-Statement 3 of the README. Divide the nodes into groups of at least `2k + 1`,
-and link every node with its whole group and with all nodes of the neighbouring
-groups. Such a graph is robust, and with a tree of groups the number of links
-of one node depends only on `k`.
+Statement 3 of the README. Divide the nodes into groups. Every group has a core of
+at least `2k + 1` nodes. Link every node with the core of its group, and the core
+with the cores of the neighbouring groups. Such a graph is robust. If everybody
+is in the core and the groups form a tree, the number of links of one node
+depends only on `k`.
 -/
 
 namespace Mesh
 
-/-- Links inside every group and between neighbouring groups. -/
-def groupGraph (group : Node → Group) (Near : Group → Group → Prop)
+/-- Every node is linked with the core of its group, and the cores of neighbouring
+groups are linked with each other. -/
+def groupGraph (group : Node → Group) (Core : Node → Prop) (Near : Group → Group → Prop)
     (symm : ∀ {i j}, Near i j → Near j i) : Graph Node where
-  Linked a b := a ≠ b ∧ (group a = group b ∨ Near (group a) (group b))
-  symm h := ⟨h.1.symm, h.2.imp Eq.symm symm⟩
+  Linked a b := a ≠ b ∧ ((group a = group b ∧ (Core a ∨ Core b)) ∨
+    (Near (group a) (group b) ∧ Core a ∧ Core b))
+  symm h := ⟨h.1.symm, h.2.imp (fun h => ⟨h.1.symm, h.2.symm⟩) fun h => ⟨symm h.1, h.2.symm⟩⟩
   irrefl _ h := h.1 rfl
 
 /-- The nodes that `a` can no longer reach by one step: at most `k` of them. -/
@@ -31,11 +34,18 @@ theorem Loss.Permitted.few_unreachable {G : Graph Node} {loss : Loss G} (h : los
     · simpa [hx] using (show loss.Near a (.inl x) from ⟨hx, near⟩)
     · simpa [hx] using (show loss.Near a (.inr x) from lost.resolve_left hx)
 
-/-- If every group has `2k + 1` nodes and the groups are connected, the graph is robust. -/
-theorem groupGraph_robust (group : Node → Group) (Near : Group → Group → Prop)
+/-- A node outside the core has links only with the core of its group. -/
+theorem groupGraph_outside {group : Node → Group} {Core : Node → Prop}
+    {Near : Group → Group → Prop} {symm : ∀ {i j}, Near i j → Near j i} (ha : ¬ Core a)
+    (linked : (groupGraph group Core Near symm).Linked a b) : group a = group b ∧ Core b :=
+  linked.2.elim (fun h => ⟨h.1, h.2.resolve_left ha⟩) fun h => absurd h.2.1 ha
+
+/-- If every core has `2k + 1` nodes and the groups are connected, the graph is robust. -/
+theorem groupGraph_robust (group : Node → Group) (Core : Node → Prop) (Near : Group → Group → Prop)
     (symm : ∀ {i j}, Near i j → Near j i) (connected : ∀ i j, Path Near i j)
-    (members : ∀ i, ∃ l : List Node, l.Nodup ∧ (∀ x ∈ l, group x = i) ∧ 2 * k + 1 ≤ l.length) :
-    (groupGraph group Near symm).Robust k := by
+    (members : ∀ i, ∃ l : List Node, l.Nodup ∧ (∀ x ∈ l, group x = i ∧ Core x) ∧
+      2 * k + 1 ≤ l.length) :
+    (groupGraph group Core Near symm).Robust k := by
   intro loss permitted a b ha hb
   -- Two nodes of one group still have a link or a common neighbour.
   have same : ∀ a b, ¬ loss.Offline a → ¬ loss.Offline b → group a = group b →
@@ -46,11 +56,12 @@ theorem groupGraph_robust (group : Node → Group) (Near : Group → Group → P
     obtain ⟨l, distinct, inside, long⟩ := members (group a)
     obtain ⟨x, hx, okA, okB⟩ := (permitted.few_unreachable a).exists_neither
       (permitted.few_unreachable b) distinct (by omega)
-    have xa : group a = group x := (inside x hx).symm
-    have nearA : x = a ∨ (groupGraph group Near symm).Linked a x :=
-      (Classical.em (x = a)).imp id fun ne => ⟨fun e => ne e.symm, .inl xa⟩
-    have nearB : x = b ∨ (groupGraph group Near symm).Linked b x :=
-      (Classical.em (x = b)).imp id fun ne => ⟨fun e => ne e.symm, .inl (eq ▸ xa)⟩
+    have xa : group a = group x := (inside x hx).1.symm
+    have core := (inside x hx).2
+    have nearA : x = a ∨ (groupGraph group Core Near symm).Linked a x :=
+      (Classical.em (x = a)).imp id fun ne => ⟨fun e => ne e.symm, .inl ⟨xa, .inr core⟩⟩
+    have nearB : x = b ∨ (groupGraph group Core Near symm).Linked b x :=
+      (Classical.em (x = b)).imp id fun ne => ⟨fun e => ne e.symm, .inl ⟨eq ▸ xa, .inr core⟩⟩
     have okA := not_or.mp fun h => okA ⟨nearA, h⟩
     have okB := not_or.mp fun h => okB ⟨nearB, h⟩
     have fromA : Path loss.Left a x := nearA.elim (fun e => by rw [e]; exact .here a)
@@ -58,23 +69,30 @@ theorem groupGraph_robust (group : Node → Group) (Near : Group → Group → P
     have toB : Path loss.Left x b := nearB.elim (fun e => by rw [e]; exact .here b)
       fun linked => .single ⟨Graph.symm _ linked, fun h => okB.2 (loss.symm h), okA.1, hb⟩
     exact fromA.trans toB
-  -- So it is enough to reach some node of the group of `b`, one group after another.
+  -- So it is enough to reach some core node of the group of `b`, one group after another.
   have reach : ∀ j, Path Near (group a) j →
-      ∃ x, group x = j ∧ ¬ loss.Offline x ∧ Path loss.Left a x := by
+      ∃ x, group x = j ∧ Core x ∧ ¬ loss.Offline x ∧ Path loss.Left a x := by
     intro j path
     induction path with
-    | here => exact ⟨a, rfl, ha, .here a⟩
+    | here =>
+      obtain ⟨l, distinct, inside, long⟩ := members (group a)
+      obtain ⟨x, hx, ok⟩ := (permitted.few_unreachable a).exists_not distinct (by omega)
+      have eq := (inside x hx).1
+      have online : ¬ loss.Offline x := fun off => ok
+        ⟨(Classical.em (x = a)).imp id fun ne =>
+          ⟨fun e => ne e.symm, .inl ⟨eq.symm, .inr (inside x hx).2⟩⟩, .inl off⟩
+      exact ⟨x, eq, (inside x hx).2, online, same a x ha online eq.symm⟩
     | @next i j _ near ih =>
-      obtain ⟨y, rfl, hy, path⟩ := ih
+      obtain ⟨y, rfl, core, hy, path⟩ := ih
       obtain ⟨l, distinct, inside, long⟩ := members j
       obtain ⟨x, hx, ok⟩ := (permitted.few_unreachable y).exists_not distinct (by omega)
       by_cases xy : x = y
-      · exact ⟨x, inside x hx, xy ▸ hy, xy ▸ path⟩
-      have linked : (groupGraph group Near symm).Linked y x :=
-        ⟨fun e => xy e.symm, .inr (by rw [inside x hx]; exact near)⟩
+      · exact ⟨x, (inside x hx).1, (inside x hx).2, xy ▸ hy, xy ▸ path⟩
+      have linked : (groupGraph group Core Near symm).Linked y x :=
+        ⟨fun e => xy e.symm, .inr ⟨by rw [(inside x hx).1]; exact near, core, (inside x hx).2⟩⟩
       have ok := not_or.mp fun h => ok ⟨.inr linked, h⟩
-      exact ⟨x, inside x hx, ok.1, path.next ⟨linked, ok.2, hy, ok.1⟩⟩
-  obtain ⟨x, eq, hx, path⟩ := reach (group b) (connected _ _)
+      exact ⟨x, (inside x hx).1, (inside x hx).2, ok.1, path.next ⟨linked, ok.2, hy, ok.1⟩⟩
+  obtain ⟨x, eq, _, hx, path⟩ := reach (group b) (connected _ _)
   exact path.trans (same x b hx hb eq)
 
 /-! ## A tree of groups for any number of nodes -/
@@ -112,7 +130,7 @@ theorem robust_graph_exists (k n : Nat) (enough : 2 * k + 1 ≤ n) :
         rw [← Nat.succ_mul]; congr 1; omega
       have := v.isLt
       omega
-  refine ⟨groupGraph group Near symm, groupGraph_robust group Near symm ?_ ?_, ?_⟩
+  refine ⟨groupGraph group (fun _ => True) Near symm, groupGraph_robust group _ Near symm ?_ ?_, ?_⟩
   · -- Every group is connected with the root.
     have root : ∀ i (h : i < count), Path Near ⟨0, hcount⟩ ⟨i, h⟩ := by
       intro i
@@ -138,7 +156,7 @@ theorem robust_graph_exists (k n : Nat) (enough : 2 * k + 1 ≤ n) :
       exact ne (Fin.ext (by omega))
     · intro x hx
       obtain ⟨r, _, rfl⟩ := List.mem_map.mp hx
-      apply Fin.ext
+      refine ⟨Fin.ext ?_, trivial⟩
       show min ((i.val * size + r.val) / size) (count - 1) = i.val
       rw [Nat.mul_comm, Nat.mul_add_div (by omega), Nat.div_eq_of_lt r.isLt]
       omega
@@ -156,7 +174,7 @@ theorem robust_graph_exists (k n : Nat) (enough : 2 * k + 1 ≤ n) :
         exact List.mem_range'_1.mpr this
       have cases : (group x).val = g ∨ (group x).val = (g - 1) / 2 ∨ (group x).val = 2 * g + 1 ∨
           (group x).val = 2 * g + 2 := by
-        rcases h with eq | ⟨pos, eq⟩ | ⟨pos, eq⟩
+        rcases h with ⟨eq, _⟩ | ⟨⟨pos, eq⟩ | ⟨pos, eq⟩, _⟩
         · exact .inl (congrArg Fin.val eq).symm
         · have : g = ((group x).val - 1) / 2 := eq
           omega
