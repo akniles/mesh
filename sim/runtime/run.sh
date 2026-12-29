@@ -17,6 +17,5 @@ if [[ "${1:-}" == growth ]]; then entry=MeshGrowth; shift; fi
 if [[ "${1:-}" == scale ]]; then entry=MeshScale; shift; fi
 if [[ "${1:-}" == steady ]]; then entry=MeshGrowth; shift; set -- --population steady "$@"; fi
 if [[ "${1:-}" == load-audit ]]; then entry=MeshLoad; shift; fi
-if [[ "${1:-}" == benchmark ]]; then entry=MeshBenchmark; shift; fi
 if [[ "${1:-}" == wan ]]; then entry=MeshWan; shift; fi
 java -ea -cp "$out:$(class_path jvm)" "mesh.core.$entry" "$@"

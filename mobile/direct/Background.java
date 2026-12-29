@@ -80,7 +80,6 @@ public final class Background extends Service {
             chat = new Chat(app.getFilesDir(), c -> new Net(c, SystemClock::elapsedRealtime, null), true,
                     logs == null ? null : logs::event, new AndroidKeys());
             if (logs != null) {
-                chat.enableRelay();
                 describeDevice(logs);
                 logRights(app);
             }

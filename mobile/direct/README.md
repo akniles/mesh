@@ -32,7 +32,8 @@ If internet use is off, both devices must be in the same local network, and the 
 | Your question | Document |
 |---|---|
 | How does the app work, and which file does what? | [DESIGN.md](DESIGN.md), start here |
-| How does delivery work without the messenger, and can I build another app on it? | [core/README.md](../../core/README.md) |
+| What must delivery without servers do, and what belongs to the messenger? | [PROTOCOL.md](../../core/PROTOCOL.md) |
+| Can I build another app on the same delivery? | [core/README.md](../../core/README.md) |
 | Who can see what about me? | [SECURITY.md](SECURITY.md) |
 | How do two devices find each other? | [RENDEZVOUS.md](../../core/RENDEZVOUS.md) |
 | Who keeps a message while the recipient is offline? | [MAILBOXES.md](../../core/MAILBOXES.md) |
@@ -40,7 +41,6 @@ If internet use is off, both devices must be in the same local network, and the 
 | How do channels work, and why 10,000 readers? | [CHANNELS.md](CHANNELS.md) |
 | What is broken, missing or unknown? | [ISSUES.md](ISSUES.md) |
 | What must a version do before we release it? | [ACCEPTANCE.md](ACCEPTANCE.md) |
-| How could one person use several devices? | [DEVICES.md](DEVICES.md), a proposal, not built |
 
 ## Running it from source
 

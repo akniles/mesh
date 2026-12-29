@@ -102,7 +102,7 @@ On a computer, with packets lost, repeated and reordered at random, with restart
 - mail through a mailbox node when the two people were never online together;
 - recorded messages cannot be decrypted with the keys that are on the device now;
 - requests, limits, blocking, replacing the link, groups and pictures;
-- personal invitations, no answer to strangers in any way (direct, local network, mailbox nodes, copies on contacts), and floods of requests.
+- personal invitations, no answer to strangers in any way (direct, local network, mailbox nodes), and floods of requests.
 
 **Not checked:** Android Keystore, Windows DPAPI, the screens, also those for invitations and background work, and whether the encryption library works on real devices.
 

@@ -39,7 +39,7 @@ Changing the network on Android and Windows, sleep, lost UDP packets and network
 
 ## P1-2. No way through a common contact
 
-If two people cannot connect directly, and there are no mailbox nodes and no broker, their common contact cannot pass messages on. The field test build has an old version of this for one step inside a local network (`PeerRelay.java`). The ordinary build does not use it.
+If two people cannot connect directly, and there are no mailbox nodes and no broker, their common contact cannot pass messages on. So requirement R2 of the [protocol](../../core/PROTOCOL.md#requirements) is met only in part.
 
 **Solved when:** with the direct way from A to B and the broker blocked, a message goes from A to B through C, and C cannot read it. When the direct way is back, nothing arrives twice.
 

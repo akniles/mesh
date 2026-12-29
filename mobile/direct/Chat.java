@@ -76,7 +76,7 @@ final class Chat implements Node.App {
         BLOCKED
     }
 
-    /** Someone we have a private chat with, or share a group with. For now a person is one device: DEVICES.md. */
+    /** Someone we have a private chat with, or share a group with. For now a person is one device. */
     static final class Peer {
         final Node.Peer device;
         final Identity who;
@@ -733,10 +733,6 @@ final class Chat implements Node.App {
         }
         changed(p.who.id);
         node.log("QUEUE " + p.device.label() + " #" + m.seq + partMark(content));
-    }
-
-    synchronized void enableRelay() throws IOException {
-        node.enableRelay();
     }
 
     // ---- Our items, for the node ----------------------------------------------------------------

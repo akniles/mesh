@@ -4,13 +4,13 @@ This directory delivers data between two devices, also when they are never onlin
 
 This page is for two kinds of readers: those who change the core, and those who want to build an app on it.
 
-> **The interface will change, without warning.** So will the format of the packets. We already know the next changes: a person with [several devices](../mobile/direct/DEVICES.md), and hiding the sender of a packet from the network. Do not build anything on this that has to keep working.
+> **The interface will change, without warning.** So will the format of the packets. We already know the next changes: the name of the user moves out of the core, and the network should not see the sender of a packet. Do not build anything on this that has to keep working.
 
 ## Protocol, core, messenger
 
 | | What it is | Where it is |
 |---|---|---|
-| Protocol | The rules: what is in a packet, how it is encrypted, when to repeat it. Anyone could follow them in another language | Not written down as one specification yet. [RENDEZVOUS.md](RENDEZVOUS.md), [MAILBOXES.md](MAILBOXES.md) and [SECURITY.md](../mobile/direct/SECURITY.md) explain the parts. The exact bytes are only in the code |
+| Protocol | The rules: what is in a packet, how it is encrypted, when to repeat it. Anyone could follow them in another language | [PROTOCOL.md](PROTOCOL.md) says what it must do. [RENDEZVOUS.md](RENDEZVOUS.md), [MAILBOXES.md](MAILBOXES.md) and [SECURITY.md](../mobile/direct/SECURITY.md) explain how. The exact bytes are only in the code |
 | Core | Our implementation of these rules, in Java | This directory, package `mesh.core` |
 | Messenger | Chats, groups, channels, pictures, screens | [mobile/direct](../mobile/direct/DESIGN.md), package `mesh.direct` |
 
@@ -18,7 +18,7 @@ This page is for two kinds of readers: those who change the core, and those who 
 
 **The core** keeps the device's keys, makes invitations and links, finds other devices, encrypts, repeats until confirmed, removes duplicates, keeps the order, and stores encrypted packets for others.
 
-**The app** decides what an item means, keeps the history, and talks to the user. The core knows only devices, never people. Groups and reactions belong to the app too: for the core a group message is several items for several devices.
+**The app** decides what an item means, keeps the history, and talks to the user. The core knows only devices, never people. Groups and reactions belong to the app too: for the core a group message is several items for several devices. The exact border, and why it is there, is in [PROTOCOL.md](PROTOCOL.md#what-belongs-where).
 
 The core does not contain words for the user. It returns a reason, such as `LinkException.Reason.OTHER_VERSION`, and the app finds the words.
 
@@ -77,7 +77,7 @@ An app can add a service of its own to the open nodes: `node.mailboxes.extend(..
 | Mailbox nodes | `Mailboxes.java`, `MailStore.java`, `Contacts.java`, `TcpLinks.java`, `OverlayPacket.java` |
 | Numbers that can be tuned | `Settings.java`. An app adds its own in a subclass |
 
-Two names can mislead. `Contacts` holds devices that can keep mail, not people. `PeerRelay` is an older way to pass items through a common contact in a local network. Only the field test build and the simulators turn it on.
+One name can mislead: `Contacts` holds devices that can keep mail, not people.
 
 ## Rules for changes
 

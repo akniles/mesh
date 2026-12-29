@@ -85,7 +85,7 @@ public final class Desktop {
                 DesktopField field = DesktopField.included() ? new DesktopField(dir) : null;
                 Chat core = openChat(dir, field);
                 if (core == null) return;
-                if (field != null) { core.enableRelay(); field.describeDevice(); field.monitor(core); }
+                if (field != null) { field.describeDevice(); field.monitor(core); }
                 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                     if (field != null) field.stopMonitoring();
                     try { core.close(); } finally {

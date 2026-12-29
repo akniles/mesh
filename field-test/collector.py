@@ -23,7 +23,6 @@ TOKEN = re.compile(r"[A-Za-z0-9_-]{24,128}")
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 EVENT = re.compile(
     r"DIAGNOSTICS_ENABLED|FOREGROUND|BACKGROUND|STOP|UDP_OPEN|LAN_BIND_ERROR"
-    r"|RELAY_INTRO|RELAY_HINT_ERROR|RELAY_STORED|RELAY_RELEASED|RELAY_COPY [12]"
     r"|PROFILE_WRITE_ERROR|READ_MARK_ERROR|ADDRESS_CHANGED v[46]"
     r"|START contacts=[0-9]+ unreadable=[0-9]+(?: pairs=[0-9]+)?|VERSION [0-9a-z.]{1,20}|INTERNET=(?:true|false)"
     r"|NETWORK (?:OFFLINE|WIFI|CELL|OTHER)|BROKER (?:unneeded|[0-9]+ [a-zA-Z0-9_]{1,60})|RETRY [a-zA-Z0-9_]{1,60}"
@@ -32,7 +31,7 @@ EVENT = re.compile(
     r"|BROKER_HELLO p[0-9]+(?: invite)?"
     r"|ADD p[0-9]+(?: hidden| request)?|INVITE_CREATED|INVITE_USED|REQUEST_DROPPED|REQUESTS_REJECTED|(?:ACCEPT|BLOCK|UNBLOCK|KEYS_REFUSED|SESSION_RESTART|HISTORY_MISSING) p[0-9]+"
     r"|UNREADABLE p[0-9]+ #[0-9]+|LINK_REPLACED|START_KEY_RENEWED|SESSION_WRITE_ERROR|QUEUE p[0-9]+ #[0-9]+(?: part)?"
-    r"|(?:RX|ACK) p[0-9]+ #[0-9]+ (?:LAN|UDP|MAILBOX|RELAY|BROKER)(?: part)?"
+    r"|(?:RX|ACK) p[0-9]+ #[0-9]+ (?:LAN|UDP|MAILBOX|BROKER)(?: part)?"
     r"|PATH p[0-9]+ (?:NO_NETWORK|SEARCHING|SEARCHING_LOCALLY|MAILBOX|DIRECT)"
     r"|(?:MAILBOX|GROUP|CHANNEL|MEDIA)_[A-Z_]{1,30}(?: [pv#]?[0-9]+){0,3}(?: [a-zA-Z0-9]{1,60}Exception)?"
     r"|SETTINGS_ERROR [ -~]{1,200}"

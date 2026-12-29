@@ -32,7 +32,7 @@ import java.util.function.Function;
  * Between two peers there are two streams of items, one each way. A packet
  * carries who we are, the last item we received in order (the
  * acknowledgement), at most one item, and our outside UDP addresses. After that
- * come optional blocks: our mailbox record ('M'), relay grants.
+ * come optional blocks: our mailbox record ('M').
  *
  * There are two layers of encryption. The outer one (Identity.seal) covers the
  * whole packet. The item inside is encrypted once more with keys that change
@@ -160,7 +160,6 @@ public final class Node {
     final Object lock;
     final Map<String, Peer> peers = new LinkedHashMap<>();
     final Net net; // null if packets are carried by hand: packet() and accept()
-    PeerRelay relay;
     Identity me;
     private final Outbox outbox;
     private final Invites invites;
@@ -621,19 +620,11 @@ public final class Node {
         if (announce) {
             mailboxes.append(d, p.who.id);
         }
-        if (relay != null && announce) {
-            relay.append(d, p.who.id);
-        }
         byte[] sealed = me.seal(p.who, buf.toByteArray());
         if (sealed.length > MAX_PACKET && announce) {
             return build(p, seq, false, addresses); // the item matters more than the hints
         }
         return sealed;
-    }
-
-    /** False while we wait for the peer's keys: then we can only say hello. */
-    boolean canSeal(String id) {
-        return peers.get(id).ratchet.canEncrypt();
     }
 
     /** Our item, encrypted for the peer; always the same bytes for the same item, see Outbox. */
@@ -705,12 +696,8 @@ public final class Node {
         }
         DataInputStream d = new DataInputStream(new ByteArrayInputStream(me.open(bytes)));
         String card = d.readUTF();
-        if (card.isEmpty()) {
-            return new Outcome(relay == null || route.equals("RELAY") ? null
-                    : relay.control(d, Identity.source(bytes), Identity.senderKey(bytes)), true);
-        }
         Identity from = Identity.fromCard(card);
-        if (!Arrays.equals(from.pub, Identity.senderKey(bytes)) || route.equals("RELAY") && !peers.containsKey(from.id)) {
+        if (!Arrays.equals(from.pub, Identity.senderKey(bytes))) {
             return Outcome.NOT_FOR_US;
         }
         int flags = d.readUnsignedByte();
@@ -740,13 +727,6 @@ public final class Node {
                 mailboxes.learn(d, from, !route.equals("MAILBOX"), answers(p));
             } catch (Exception e) {
                 log("MAILBOX_HINT_ERROR");
-            }
-        }
-        if (relay != null && answers(p) && !route.equals("RELAY") && d.available() > 0) {
-            try {
-                relay.learn(d, from);
-            } catch (Exception e) {
-                log("RELAY_HINT_ERROR");
             }
         }
         if (net != null) {
@@ -905,13 +885,6 @@ public final class Node {
         log("UNREADABLE " + p.label() + " #" + seq);
         if (startOver) {
             encryptAgain(p);
-        }
-    }
-
-    /** An older way through a common friend, only in the field test build and in the simulators. See PeerRelay. */
-    public void enableRelay() throws IOException {
-        if (relay == null) {
-            relay = new PeerRelay(this);
         }
     }
 

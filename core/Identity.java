@@ -84,16 +84,7 @@ public final class Identity {
 
     /** The public part as text, for packets, files and group member lists. Not a link: it does not let anyone in. */
     public String card() {
-        return card(display);
-    }
-
-    /** The same without the name, for those who do not need it. */
-    String namelessCard() {
-        return card("-");
-    }
-
-    private String card(String name) {
-        return CARD_PREFIX + b64(pub) + "." + b64(utf(name));
+        return CARD_PREFIX + b64(pub) + "." + b64(utf(display));
     }
 
     public static Identity fromCard(String card) throws Exception {

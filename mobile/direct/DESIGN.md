@@ -66,7 +66,7 @@ A file is first written under a temporary name and then renamed, so a crash leav
 | Event | Meaning |
 |---|---|
 | `QUEUE p1 #57` | Saved by the sender |
-| `RX p1 #57 UDP` | Received and saved by the recipient, and the way it came: `LAN`, `UDP`, `MAILBOX`, `BROKER`, or `RELAY` in the field test build |
+| `RX p1 #57 UDP` | Received and saved by the recipient, and the way it came: `LAN`, `UDP`, `MAILBOX` or `BROKER` |
 | `ACK p1 #57 UDP` | The sender got the confirmation, and the way the confirmation came. The message itself may have gone another way |
 | `PATH p1 ...` | How the app reaches this person now: `DIRECT`, `MAILBOX` (through mailbox nodes), `SEARCHING`, `SEARCHING_LOCALLY` (only in the local network) |
 | `INVITE_CREATED`, `INVITE_USED` | A personal invitation was made, or somebody came with it |
@@ -78,7 +78,7 @@ A file is first written under a temporary name and then renamed, so a crash leav
 
 ## What we want to try next
 
-None of this exists in the app. A larger plan, one person with several devices, has its own document: [DEVICES.md](DEVICES.md).
+None of this exists in the app. The largest gap in the messenger is **one person with several devices**. It belongs here and not in the protocol: the protocol knows devices, and a person is a list of them. Every message is then encrypted separately for each device.
 
 1. **Finding a lost friend through a common friend.** Alice and Bob have lost each other's addresses, but both are connected to Carol. Carol could pass on their new addresses, encrypted and valid for a short time. If all connections are lost at once, this does not help.
 2. **Passing messages live through a third device.** If Alice and Bob cannot connect directly, a device that is online could forward their encrypted packets at once, without storing them. Its answer must not count as delivery. Size, rate and number of hops need limits. Such a device would also learn who writes to whom, and we would like to hide this.

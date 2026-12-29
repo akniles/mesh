@@ -296,11 +296,11 @@ final class WanInternet {
         noteRadioActivity(to);
 
         String senderId = to.node.app.net.onDatagram(payload, source, false);
-        reportToWorld(from, to, senderId);
+        reportToWorld(to, senderId);
     }
 
     /** Lets the world record message saves and ACKs, the same way the LAN model does. */
-    private void reportToWorld(Device from, Device to, String senderId) {
+    private void reportToWorld(Device to, String senderId) {
         if (senderId == null) {
             return;
         }
@@ -308,8 +308,7 @@ final class WanInternet {
         if (senderIndex == null) {
             return;
         }
-        boolean cameThroughRelay = !senderId.equals(from.node.app.me().id);
-        world.observe(world.nodes[senderIndex], to.node, cameThroughRelay);
+        world.observe(world.nodes[senderIndex], to.node);
     }
 
     private static boolean isBroadcast(InetSocketAddress destination) {

@@ -17,7 +17,7 @@ import java.util.function.LongSupplier;
 
 /**
  * The network thread: direct UDP paths to peers, and the clock that drives
- * mailboxes, the relay and the brokers.
+ * mailboxes and the brokers.
  *
  * In a local network peers find each other by broadcast. Over the Internet
  * each side needs the other's outside UDP address; both then send to each
@@ -376,20 +376,6 @@ public final class Net extends Thread {
         }
     }
 
-    /** For PeerRelay: on the live path, or by broadcast. */
-    void relaySend(Identity to, byte[] bytes) throws Exception {
-        if (bytes.length > Node.MAX_PACKET) {
-            throw new IOException("Relay packet too large");
-        }
-        Path familiar = paths.get(to.id);
-        if (node.relay != null && node.relay.compact && familiar != null && familiar.direct != null
-                && now() - familiar.directAt < 1600) {
-            send(bytes, familiar.direct);
-        } else {
-            send(bytes, new InetSocketAddress(BROADCAST, PORT));
-        }
-    }
-
     // ---- The clock --------------------------------------------------------------------------------
 
     private void tick(String id) throws Exception {
@@ -463,9 +449,6 @@ public final class Net extends Thread {
         node.mailboxes.tick();
         if (node.web && rendezvous != null) {
             rendezvous.tick(now()); // after mailboxes: they say whether we need the brokers
-        }
-        if (node.relay != null) {
-            node.relay.tick();
         }
     }
 

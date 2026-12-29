@@ -25,7 +25,7 @@ These parts are written. They were checked only on a developer's computer, with 
 - **Full independence from servers.** When two devices cannot find each other in any other way, the app uses two public servers run by other organisations. Only the information needed to connect goes through them, never messages. These servers are meant for tests and must be replaced before a release.
 - **Hiding who talks to whom.** The text is encrypted, but the devices that keep your messages, and the networks you use, can see who writes to whom and when. [SECURITY.md](mobile/direct/SECURITY.md) lists what each of them sees.
 - **iPhone, voice and video calls, backups.** None of these exist in the current app.
-- **One person with several devices.** Your phone and your computer are two different contacts, and a new phone starts from nothing. There is a [proposal](mobile/direct/DEVICES.md) how to change this.
+- **One person with several devices.** Your phone and your computer are two different contacts, and a new phone starts from nothing.
 
 The full list with priorities is in [ISSUES.md](mobile/direct/ISSUES.md).
 
@@ -41,10 +41,10 @@ There is no ready file to download. You have to build the app yourself. [The app
 | [mobile/direct](mobile/direct/README.md) | The current app, called Mesh Direct, on top of the core, and the documents about how it works |
 | [field-test](field-test/README.md) | Everything needed to run a one-week test with real people |
 | [sim](sim/README.md) | Simulations and research: which way of delivering messages works best and what it costs |
-| [mobile](mobile/README.md) and [meet](meet/README.md) | Three older experiments, kept for history |
+| [mobile/android](mobile/README.md) and [meet](meet/README.md) | An older experiment, kept for history |
 | `docs` | The website, [akniles.github.io/mesh](https://akniles.github.io/mesh/), with an [illustration of the idea](https://akniles.github.io/mesh/how.html). [Photo credits](PHOTOS.md) |
 
-If you want to understand how the app works, start with [DESIGN.md](mobile/direct/DESIGN.md).
+If you want to understand the project, start with [PROTOCOL.md](core/PROTOCOL.md): what delivery without servers must do, and how far we are. How the app works is in [DESIGN.md](mobile/direct/DESIGN.md).
 
 ## How to help
 
