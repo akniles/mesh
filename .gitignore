@@ -1,3 +1,4 @@
 /dist/
 /messenger/field-test/private/
 __pycache__/
+/protocol/lean/.lake/

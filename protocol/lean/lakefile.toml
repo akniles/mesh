@@ -1,0 +1,5 @@
+name = "mesh-protocol"
+defaultTargets = ["MeshProtocol"]
+
+[[lean_lib]]
+name = "MeshProtocol"

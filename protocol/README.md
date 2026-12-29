@@ -73,7 +73,9 @@ A protocol is correct for given k, T and Δ if the following is true in every ex
 
 *So the number of components never grows because nodes leave. Only a node that joined less than T ago can be cut off.*
 
-**R3. Paths are short.** Between two nodes that have been together for T ticks there is a path of at most L(n) links, where n is the size of the component and L grows as log n.
+**R3. Paths are short.** Between two nodes that have been together for T + S(n) ticks there is a path of at most L(n) links. Here n is the size of the component, and S and L grow as a power of log n.
+
+*Why T alone is not enough: imagine n new nodes that get contacts in a chain, all at the same tick. In one tick a node can learn only what its neighbours know, so the distance along the chain that one link covers can at most double. After T ticks the ends of the chain are still at least n / 2ᵀ links apart, and for a large n this is more than any power of log n. No protocol can do better.*
 
 ### Delivery
 
@@ -83,7 +85,7 @@ An **item** is a piece of data of limited size with a sender, a recipient and a 
 
 **R5. The sender is not deceived.** If the sender is told "delivered", the recipient has the item. If it is told "stored", R7 holds for the item.
 
-**R6. Delivery to a node that is online.** If the sender and the recipient are together for W ticks during the lifetime of the item, the recipient has it and the sender is told "delivered" by the end of them. The sender is told "stored" after at most W ticks together with any n₀ nodes. W depends on T, Δ and L(n).
+**R6. Delivery to a node that is online.** If the sender and the recipient are together for W ticks during the lifetime of the item, the recipient has it and the sender is told "delivered" by the end of them. The sender is told "stored" after at most W ticks together with any n₀ nodes. W depends on T, Δ, S(n) and L(n).
 
 **R7. Delivery to a node that is offline.** After "stored" the sender is no longer needed: it may go offline forever. The recipient gets the item if before the end of the lifetime it is together for W ticks with an **heir** of the component where the item was stored.
 
@@ -111,7 +113,7 @@ An **item** is a piece of data of limited size with a sender, a recipient and a 
 | Δ | The longest delay | The environment |
 | k | How many changes near one node we survive | We do. A larger k costs more links |
 | T | How fast the protocol repairs the graph | We do. At least 2Δ: noticing a loss and opening a new link can each take Δ |
-| n₀, d, M, B, C, L, W | The price | They follow from k, T, Δ and the algorithm. The smaller, the better the algorithm |
+| n₀, d, M, B, C, S, L, W | The price | They follow from k, T, Δ and the algorithm. The smaller, the better the algorithm |
 
 ## What is known
 
@@ -119,11 +121,13 @@ Let us take one moment without time and delays. A set of lost nodes and links is
 
 1. **If k ≥ 1, every node of a k-robust graph with at least two nodes has at least k + 1 links.** Otherwise the node can lose all of them.
 2. **A k-robust graph with n ≥ 2 nodes exists only if n ≥ 2k + 1.** With n ≤ 2k even the graph with all links can be cut into two halves, and every node loses at most k links. So n₀ ≥ 2k + 1.
-3. **Beginning with 2k + 1 nodes such graphs exist, and the number of links per node depends only on k.** Divide the nodes into groups of at least 2k + 1. Arrange the groups as a tree in which every group has at most three neighbours. Link every node with its whole group and with all nodes of the neighbouring groups. A permitted loss cannot remove a whole group. Two remaining nodes of one group still have a link or a common neighbour. A remaining node still has a neighbour in the next group. So the graph stays connected, however many nodes were lost in total. In a balanced tree the paths also grow only as log n, as R3 demands.
+3. **Beginning with 2k + 1 nodes such graphs exist, and the number of links per node depends only on k.** Divide the nodes into groups of at least 2k + 1. Arrange the groups as a tree in which every group has at most three neighbours. Link every node with its whole group and with all nodes of the neighbouring groups. A permitted loss cannot remove a whole group. Two remaining nodes of one group still have a link or a common neighbour. A remaining node still has a neighbour in the next group. So the graph stays connected, however many nodes were lost in total. A node has at most 16k + 4 links. In a balanced tree the paths also grow only as log n, as R3 demands.
 
-A program has also tried all permitted losses in small graphs with k = 1 and k = 2: all sizes up to 2k + 2 for statement 2, and short chains of groups for statement 3.
+**These three statements are proved in Lean,** without `sorry` and with the standard axioms only. The definitions are in [Graph.lean](lean/MeshProtocol/Graph.lean), statements 1 and 2 in [Limits.lean](lean/MeshProtocol/Limits.lean), statement 3 in [Groups.lean](lean/MeshProtocol/Groups.lean). To check them, install Lean and run `lake build` in the directory `lean`. The length of the paths is not proved in Lean yet.
 
-**What is not known:** an algorithm that keeps such a graph when nodes see only their neighbours, messages are late and the losses continue. This is the next step. The groups above show only that the goal itself is possible. They do not have to be the solution.
+**What is not known:** an algorithm that keeps such a graph when nodes see only their neighbours, messages are late and the losses continue. This is the next step. The groups above show only that the goal itself is possible.
+
+**What we already know about the solution.** Groups look like a good base: a group survives even if every single node in it is replaced. But the groups cannot stay a tree. Half of all items would go through its root, and the limits of R8 would break. So the groups need another arrangement, with short paths and without a centre.
 
 ## What this version leaves out
 
@@ -134,3 +138,25 @@ A program has also tried all permitted losses in small graphs with k = 1 and k =
 5. **One sender and very many recipients.**
 6. **Small and sparse networks.** If a component has fewer than n₀ nodes, R2 is promised only while there are no losses, and R3 and R7 are not promised. A node that goes offline in one component and comes online in another may carry items with it, but we promise nothing about this either.
 7. **How often the assumptions fail.** In a real network losses are random, and sometimes more than k happen near one node. Measurements must show how rare this is for a given k and T.
+
+## When the protocol is ready
+
+1. **The problem is fixed.** The model, the assumptions A1–A5 and the requirements R1–R8 are written in Lean, and a person has read and accepted them. Lean checks proofs. It cannot check that we prove the right thing.
+2. **The algorithm is one function:** from the memory and the arrived events to the new memory and the actions. Code can be written from it without guessing anything.
+3. **R1–R8 are proved** for every size of the network and every k, without `sorry` and without axioms of our own.
+4. **The proof is not empty.** There is an example of a network in which the assumptions hold, nodes leave and join, and items arrive. From assumptions that contradict each other anything can be proved.
+5. **The price is written as formulas:** T, links, memory, traffic, computation and delivery time as functions of k, Δ and n.
+6. **The price is acceptable.** With real numbers, for example a billion nodes, it fits into the budget of a weak device. The budget itself is not chosen yet.
+7. **The assumptions are compared with reality.** A simulation with random losses shows how often more than k happen near one node, and what happens to the network then.
+
+If a requirement turns out to be impossible, the result is a proof of that and a corrected requirement.
+
+| Stage | What is proved | State |
+|---|---|---|
+| **M1** | Graphs that survive every permitted loss exist | Done |
+| **M2** | Connectivity: R1–R3, and R8 for everything they need | Looking for an algorithm |
+| **M3** | Delivery: R4–R7, and R8 with the data of others. **This is version 1** | |
+| **M4** | The same when many pairs are forbidden, with a weaker A2. Only after this can the protocol work in the real internet | |
+| **M5** | The same with hostile nodes | |
+
+M4 may change the algorithm, so every idea for M2 has to be tested against it early. Code of the SDK, formats of packets and encryption are not part of the protocol.
