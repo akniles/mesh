@@ -32,7 +32,7 @@ If internet use is off, both devices must be in the same local network, and the 
 | Your question | Document |
 |---|---|
 | How does the app work, and which file does what? | [DESIGN.md](DESIGN.md), start here |
-| What must delivery without servers do, and what belongs to the messenger? | [PROTOCOL.md](../../core/PROTOCOL.md) |
+| What must a network without servers guarantee? | [PROTOCOL.md](../../core/PROTOCOL.md) |
 | Can I build another app on the same delivery? | [core/README.md](../../core/README.md) |
 | Who can see what about me? | [SECURITY.md](SECURITY.md) |
 | How do two devices find each other? | [RENDEZVOUS.md](../../core/RENDEZVOUS.md) |

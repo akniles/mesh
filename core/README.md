@@ -10,7 +10,7 @@ This page is for two kinds of readers: those who change the core, and those who 
 
 | | What it is | Where it is |
 |---|---|---|
-| Protocol | The rules: what is in a packet, how it is encrypted, when to repeat it. Anyone could follow them in another language | [PROTOCOL.md](PROTOCOL.md) says what it must do. [RENDEZVOUS.md](RENDEZVOUS.md), [MAILBOXES.md](MAILBOXES.md) and [SECURITY.md](../mobile/direct/SECURITY.md) explain how. The exact bytes are only in the code |
+| Protocol | The rules: what is in a packet, how it is encrypted, when to repeat it. Anyone could follow them in another language | [PROTOCOL.md](PROTOCOL.md) defines what a correct protocol must guarantee. What our code does now is in [RENDEZVOUS.md](RENDEZVOUS.md), [MAILBOXES.md](MAILBOXES.md) and [SECURITY.md](../mobile/direct/SECURITY.md). The exact bytes are only in the code |
 | Core | Our implementation of these rules, in Java | This directory, package `mesh.core` |
 | Messenger | Chats, groups, channels, pictures, screens | [mobile/direct](../mobile/direct/DESIGN.md), package `mesh.direct` |
 
@@ -18,9 +18,11 @@ This page is for two kinds of readers: those who change the core, and those who 
 
 **The core** keeps the device's keys, makes invitations and links, finds other devices, encrypts, repeats until confirmed, removes duplicates, keeps the order, and stores encrypted packets for others.
 
-**The app** decides what an item means, keeps the history, and talks to the user. The core knows only devices, never people. Groups and reactions belong to the app too: for the core a group message is several items for several devices. The exact border, and why it is there, is in [PROTOCOL.md](PROTOCOL.md#what-belongs-where).
+**The app** decides what an item means, keeps the history, and talks to the user. The core knows only devices, never people. Groups and reactions belong to the app too: for the core a group message is several items for several devices. **The rule: the core gets only what every app needs and what an app cannot do itself.** One thing still breaks it: the name of the user is in `Identity`, and so in every link and packet.
 
 The core does not contain words for the user. It returns a reason, such as `LinkException.Reason.OTHER_VERSION`, and the app finds the words.
+
+> **The code is older than the requirements in [PROTOCOL.md](PROTOCOL.md) and does not meet them.** For example, it does nothing to keep the whole network connected: a device looks only for its own contacts and mailbox nodes.
 
 ## How to use it
 

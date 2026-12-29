@@ -44,7 +44,7 @@ There is no ready file to download. You have to build the app yourself. [The app
 | [mobile/android](mobile/README.md) and [meet](meet/README.md) | An older experiment, kept for history |
 | `docs` | The website, [akniles.github.io/mesh](https://akniles.github.io/mesh/), with an [illustration of the idea](https://akniles.github.io/mesh/how.html). [Photo credits](PHOTOS.md) |
 
-If you want to understand the project, start with [PROTOCOL.md](core/PROTOCOL.md): what delivery without servers must do, and how far we are. How the app works is in [DESIGN.md](mobile/direct/DESIGN.md).
+If you want to understand the project, start with [PROTOCOL.md](core/PROTOCOL.md): what a network without servers must guarantee. How the app works is in [DESIGN.md](mobile/direct/DESIGN.md).
 
 ## How to help
 

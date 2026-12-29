@@ -39,7 +39,7 @@ Changing the network on Android and Windows, sleep, lost UDP packets and network
 
 ## P1-2. No way through a common contact
 
-If two people cannot connect directly, and there are no mailbox nodes and no broker, their common contact cannot pass messages on. So requirement R2 of the [protocol](../../core/PROTOCOL.md#requirements) is met only in part.
+If two people cannot connect directly, and there are no mailbox nodes and no broker, their common contact cannot pass messages on. The [protocol](../../core/PROTOCOL.md#4-requirements) will demand delivery along any chain of connected devices.
 
 **Solved when:** with the direct way from A to B and the broker blocked, a message goes from A to B through C, and C cannot read it. When the direct way is back, nothing arrives twice.
 

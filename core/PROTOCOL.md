@@ -1,73 +1,136 @@
-# Mesh Protocol: what it must do
+# Mesh Protocol: definitions and requirements
 
-Mesh Protocol delivers data between two devices without servers that everyone depends on. The messenger is an app on top of it.
+Mesh Protocol keeps a changing network in one piece and delivers data in it. There is no centre: every node knows only a small part of the network and follows the same rules.
 
-This document says what the protocol promises, what it leaves to the app, and how far today's code is from that. If the code and this document disagree, one of them has a bug. How the protocol does its work is explained elsewhere: [RENDEZVOUS.md](RENDEZVOUS.md) (finding a node), [MAILBOXES.md](MAILBOXES.md) (keeping data for a node that is offline) and [SECURITY.md](../mobile/direct/SECURITY.md) (encryption).
+This document defines the problem, not the solution. It says what the network is, what can happen to it, and what a correct protocol must guarantee. It is written so that it can later be translated into [Lean](https://lean-lang.org) and the guarantees can be proved.
 
-> This is a draft. The requirements may still change, and the exact bytes of a packet are written down only in the code.
+> Draft. It is not known yet whether one algorithm can meet all the requirements. See [What is known](#what-is-known).
 
-## Words
+## 1. The network
 
-- **Node.** One installation of an app that uses the protocol. A node *is* its key: whoever has the key is the node. The protocol does not know people. A person with two devices is two nodes.
-- **State of a node.** Online or offline. An online node is **open** if anyone can connect to it from the internet, and **closed** if a home router or a mobile operator lets in only answers.
-- **Peers.** Two nodes that have agreed to exchange data, usually because one gave the other a link.
-- **Connection.** Two online nodes can send packets to each other right now. Connections appear and disappear all the time.
-- **Path.** A chain of connections between two nodes at one moment. The nodes in between may belong to strangers.
-- **Path over time.** The same, but the connections may exist one after another. Alice is connected to Carol in the morning, and Carol to Bob in the evening. Alice and Bob are never online together, but Carol can carry the data. Every path is also a path over time.
-- **Component.** All nodes that have a path to each other at one moment.
-- **Item.** A piece of data from the app, up to 2 KB. Items from one node to another are numbered 1, 2, 3 and so on. The protocol does not look inside.
-- **Confirmation.** The recipient's word that the item is on its disk. Nobody else can give it.
+**Time** is a sequence of ticks: t = 0, 1, 2, … A statement about "an interval" is about every tick in it.
 
-## Requirements
+**Node.** Every node has an identifier that never changes. A node is **online** or **offline**. An offline node does nothing, but keeps its memory.
 
-"Peers" is important in R2 and R3. We do not promise to keep the whole network in one piece: two strangers do not need a path to each other. A node also learns about others only from its peers, because this protects it from attackers. In our [model](../sim/model/README.md#with-an-attacker-who-has-no-friends) with 10% hostile nodes, 97% of messages came on time this way, and 31% when anyone could offer to keep mail. The protection is weak against an attacker who makes friends with honest users: see R5 below.
+**Allowed pair.** At every tick, some pairs of online nodes are allowed to be linked. The environment decides which, for whatever reason. A pair has no direction.
 
-| | Requirement | Target |
-|---|---|---|
-| **R1. No centre** | A node makes its own key. Its link is enough to reach it. No server is necessary, neither ours nor anyone else's | Everything below holds with all public servers switched off |
-| **R2. Finding a path** | If there is a path between two peers, the protocol finds it, also through other nodes | T = 10 seconds in 99% of cases |
-| **R3. Surviving losses** | When a part of all nodes disappears at once, the remaining peers find a path again within T, if there is one | X = 25% of the nodes |
-| **R4. Certain delivery** | The sender keeps an item until it is confirmed. If two peers stay in one component long enough, the item arrives. There are no exceptions | 100% |
-| **R5. Probable delivery** | If there is only a path over time, the item arrives with probability P. This cannot be certain: the node in the middle may disappear | P = 99.9% on time. With 10% hostile nodes 99% |
-| **R6. Exact and private** | The recipient gets exactly the items that were sent, once and in order. Only the two peers can read them, and nobody can write in their name | 100% |
-| **R7. Limited cost** | Battery, traffic and disk of a node are limited, whatever others do | Phone in the background: 2% of the battery and 5 MB of mobile data a day. At most 50 MB on the disk for others |
+**Link.** An allowed pair that uses this possibility. Data moves only along links.
 
-**Where the numbers come from.** T, P and the costs are the targets U1, U3, S1 and E1–E3 in [PROBLEM.md](../sim/PROBLEM.md#scorecard), which also defines "on time" and says how to measure them. X is new and follows from P. A node has 5 mailbox nodes. If 25% of all nodes disappear independently, all five are gone with probability 0.25⁵, about 0.1%. Real losses are not independent, so this is only a first target.
+**The graph G(t).** Its vertices are the nodes online at t. Its edges are the links at t.
 
-**Conditions.** R4 and R6 hold only if both nodes keep their disks and nobody has stolen their keys.
+**Component.** A connected component of G(t).
 
-## Where the code is today
+**Together.** Two nodes are together during an interval if both are online and in one component at every tick of it. The path between them may change all the time.
 
-| | State | What is missing |
-|---|---|---|
-| R1 | Partly | If a node has no mailbox nodes, or all nodes in its link are gone, a peer in another network finds it only through a public broker, a server run by others ([P0-1](../mobile/direct/ISSUES.md)) |
-| R2 | Partly | A path is found directly or through open nodes. A path through a closed node, for example a common friend, is not used ([P1-2](../mobile/direct/ISSUES.md)). The time was never measured on real networks |
-| R3 | Not measured | With direct connections alone it fails: in the [simulated internet](../sim/runtime/WAN.md) 31 of 92 online nodes had a connected peer after two minutes, and 50 could have had one. No simulation runs the mailbox nodes of the real code. An open node that stops being open does not notice it, so peers go on using a dead address |
-| R4 | Written, for the paths of R2 | Checked only on one computer, with random losses, repeats and restarts |
-| R5 | Not reached in the model | 99.0% and 99.3% in the two variants most like our code. With 10% hostile nodes 98.4% if they have no friends, 70% with 3 friends each, 45% with 30: [this is not solved](../sim/model/README.md#with-an-attacker-who-has-friends). Mailbox nodes keep an item for 7 days, and the sender puts it there again only while it is online |
-| R6 | Written | There was no external audit |
-| R7 | Partly | The space for others is limited in the code (32 MB). The model gives 2.9–3.1% of the battery a day. A phone was never measured |
+## 2. Who can do what
 
-## What belongs where
+**The environment** can at any tick:
 
-**The rule: the protocol gets only what every app needs and what an app cannot do itself.** A chat, a file synchroniser and a sensor all need delivery. Only the chat needs names.
+- turn a node on or off;
+- allow or forbid a pair. If the pair was linked, the link breaks;
+- make a **contact**: give a node the identifier of another node. This is how a new node enters the network, and the only way two components can find each other.
 
-| Protocol | App |
+**A node** decides only from its own memory and from what has just arrived. At every tick it can:
+
+- send a message to a neighbour, that is, over one of its links;
+- open a link to a node whose identifier it has in memory. This works if the pair is allowed and the other node accepts new links;
+- close one of its links, accept or refuse new ones;
+- change its memory.
+
+So a node learns an identifier only from a contact or from a message.
+
+**Delay.** Nothing is immediate. A message arrives, and a link opens, after at least 1 and at most **Δ** ticks. The environment chooses the delay each time. If the link breaks on the way, the message may be lost.
+
+**Nobody reports a loss.** When a neighbour goes offline or a link breaks, the node is not told. It can only notice that nothing arrives any more.
+
+**A protocol** is one function, the same for all nodes: from the memory and the arrived events to the new memory and the actions. **An execution** is everything that happened in one possible history of the network: the choices of the environment and the answers of the protocol.
+
+## 3. What we assume about the environment
+
+No protocol can help if everything breaks at once. The guarantees hold for every execution in which the following is true. The environment may do the worst that these rules permit.
+
+A **change** is one of four events: a node goes offline, a node comes online, a link breaks, a contact is made. The first and the third are **losses**. A change is **near** node v if it happens to v, to a neighbour of v or to a link of v, or if it is a contact between v and another node. For a node that comes online, its neighbours are those it had when it left.
+
+| | Assumption |
 |---|---|
-| Keys of nodes, links | Names, people, a person with several devices |
-| Finding nodes, connections | Meaning of an item: text, picture, reaction |
-| Encryption, confirmation, order | History, what the user has read |
-| Keeping packets for others, limits | Groups: an item for each member |
-| Refusing a node that has no link or is blocked | Deciding whom to accept or block |
-| Reasons, as codes | Words, screens, notifications |
+| **A1. Changes are limited** | In any T ticks there are at most **k** changes near any one node |
+| **A2. Most pairs are allowed** | At any tick, a node is not allowed to be linked with at most k nodes of its component |
+| **A3. The component is not too small** | It has at least **n₀** nodes |
+| **A4. Nodes are honest** | Every node follows the protocol. Clocks run at the same speed |
+| **A5. The load is limited** | Applications send at most a given amount of data from one node and to one node in T ticks, and the lifetime of the data is limited |
 
-An app talks to the protocol through a small interface: "I have written item 58 for this node", "here is item 12 from that node, save it", "that node has confirmed everything up to 57". In our code this is `Node` and `Node.App`, described in [README.md](README.md#how-to-use-it).
+**Why "near any one node" and not "in the whole network".** If k counted all losses, it would have to grow with the network. Suppose there are a billion nodes, 1% of them leave every hour, and T is a minute. Then k is about 170 thousand. A node with k links can lose all of them, so every node would need more than 170 thousand links. When k counts only the losses near one node, the total number of losses has no limit. A1 also assumes less: if at most k are lost in the whole network, then at most k are lost near any node.
 
-### Where the code breaks this rule
+## 4. Requirements
 
-- **The name of the user is in the core.** `Identity` holds it, and it is in every link and every packet. Instead, a link should carry a few bytes from the app that the core does not read.
+A protocol is correct for given k, T and Δ if the following is true in every execution that meets the assumptions.
 
-### Not decided
+### Connectivity
 
-1. **Channels.** One author and thousands of readers cannot be served with an item for each reader. Today channels belong to the messenger and use open nodes through an extension. If a second app needs the same, "one to many" becomes a second service of the protocol.
-2. **Who can see who talks to whom.** The table above says nothing about it, and today mailbox nodes and network operators can see it ([P0-3](../mobile/direct/ISSUES.md)). An anonymous messenger needs a requirement here. We do not know yet what can be promised at a reasonable cost.
+**R1. Joining.** If a node gets a contact with an online node, and the pair stays online and allowed for T ticks, then by the end of them the two are together. The same is true when a node comes back online, for the nodes it was linked with when it left.
+
+**R2. Those who were together stay together.** If two nodes have been together for T ticks, they stay together as long as both are online.
+
+*So the number of components never grows because nodes leave. Only a node that joined less than T ago can be cut off.*
+
+**R3. Paths are short.** Between two nodes that have been together for T ticks there is a path of at most L(n) links, where n is the size of the component and L grows as log n.
+
+### Delivery
+
+An **item** is a piece of data of limited size with a sender, a recipient and a lifetime. The sender chooses the lifetime. The protocol does not look inside. An item counts as sent when the protocol has accepted it. While A5 holds, the protocol accepts every item.
+
+**R4. Nothing is invented.** The recipient gets only items that the sender has sent to it, unchanged and each at most once.
+
+**R5. The sender is not deceived.** If the sender is told "delivered", the recipient has the item. If it is told "stored", R7 holds for the item.
+
+**R6. Delivery to a node that is online.** If the sender and the recipient are together for W ticks during the lifetime of the item, the recipient has it and the sender is told "delivered" by the end of them. The sender is told "stored" after at most W ticks together with any n₀ nodes. W depends on T, Δ and L(n).
+
+**R7. Delivery to a node that is offline.** After "stored" the sender is no longer needed: it may go offline forever. The recipient gets the item if before the end of the lifetime it is together for W ticks with an **heir** of the component where the item was stored.
+
+*The heirs are defined step by step. Every node that was together with the sender for the T ticks before "stored" is an heir. A node that is together with an heir for T ticks becomes an heir. A node that goes offline stops being one. So the component can replace all its nodes and still keep the item.*
+
+### Resources
+
+**R8. Every node has limits, and the protocol keeps them.** At every node:
+
+| Resource | How it is measured | Limit |
+|---|---|---|
+| Links | Number at one tick | d |
+| Memory | Bits at one tick, including items stored for others | M |
+| Traffic | Bits sent and received in any T ticks | B |
+| Computation | Elementary operations in any T ticks | C |
+
+- **The limits do not depend on the size of the network**, except through powers of log n. An identifier alone takes log n bits. So no node can know the whole component.
+- **A node can give more than the minimum.** What is above it goes to storing and passing items of others.
+- **When there is no space or traffic left, the protocol refuses new items** and says so. It never drops an item that it called "stored" before its lifetime ends.
+
+## 5. Parameters
+
+| | Meaning | Who sets it |
+|---|---|---|
+| Δ | The longest delay | The environment |
+| k | How many changes near one node we survive | We do. A larger k costs more links |
+| T | How fast the protocol repairs the graph | We do. At least 2Δ: noticing a loss and opening a new link can each take Δ |
+| n₀, d, M, B, C, L, W | The price | They follow from k, T, Δ and the algorithm. The smaller, the better the algorithm |
+
+## What is known
+
+Let us take one moment without time and delays. A set of lost nodes and links is **permitted** if at most k of them are near any one node. A graph is **k-robust** if it stays connected after every permitted loss.
+
+1. **If k ≥ 1, every node of a k-robust graph with at least two nodes has at least k + 1 links.** Otherwise the node can lose all of them.
+2. **A k-robust graph with n ≥ 2 nodes exists only if n ≥ 2k + 1.** With n ≤ 2k even the graph with all links can be cut into two halves, and every node loses at most k links. So n₀ ≥ 2k + 1.
+3. **Beginning with 2k + 1 nodes such graphs exist, and the number of links per node depends only on k.** Divide the nodes into groups of at least 2k + 1. Arrange the groups as a tree in which every group has at most three neighbours. Link every node with its whole group and with all nodes of the neighbouring groups. A permitted loss cannot remove a whole group. Two remaining nodes of one group still have a link or a common neighbour. A remaining node still has a neighbour in the next group. So the graph stays connected, however many nodes were lost in total. In a balanced tree the paths also grow only as log n, as R3 demands.
+
+A program has also tried all permitted losses in small graphs with k = 1 and k = 2: all sizes up to 2k + 2 for statement 2, and short chains of groups for statement 3.
+
+**What is not known:** an algorithm that keeps such a graph when nodes see only their neighbours, messages are late and the losses continue. This is the next step. The groups above show only that the goal itself is possible. They do not have to be the solution.
+
+## What this version leaves out
+
+1. **Pairs that are often forbidden.** A2 is the strongest simplification here. In a real network many pairs may be forbidden for a long time. After the first proof A2 should be the first to be weakened.
+2. **Hostile nodes, and keeping the content secret.** Without A4 every requirement has to be stated again, for honest nodes only.
+3. **Hiding who talks to whom.**
+4. **Order of items.** An application can number them itself.
+5. **One sender and very many recipients.**
+6. **Small and sparse networks.** If a component has fewer than n₀ nodes, R2 is promised only while there are no losses, and R3 and R7 are not promised. A node that goes offline in one component and comes online in another may carry items with it, but we promise nothing about this either.
+7. **How often the assumptions fail.** In a real network losses are random, and sometimes more than k happen near one node. Measurements must show how rare this is for a given k and T.
