@@ -60,7 +60,7 @@ So a node learns an identifier only from a contact or from a packet.
 
 ## 3. What we assume about the environment
 
-No algorithm can help if everything breaks at once. The guarantees hold for every execution in which the following is true. The environment may do the worst that these rules permit. It even sees all the random bits in advance, which no real environment can. There is one exception: **which pairs are allowed does not depend on the random bits**. Whether two devices can be linked is a fact about the world, and the world does not look at our random bits. The forbidden pairs may be anything else, for example whole classes of nodes that cannot reach each other.
+No algorithm can help if everything breaks at once. The guarantees hold for every execution in which the following is true. The environment may do the worst that these rules permit. It sees everything that has happened, but not the random bits of the future. There is one exception: **which pairs are allowed does not depend on the random bits**. Whether two devices can be linked is a fact about the world, and the world does not look at our random bits. The forbidden pairs may be anything else, for example whole classes of nodes that cannot reach each other.
 
 A **change** is one of four events: a node goes offline, a node comes online, a link breaks, a contact is made. The first and the third are **losses**. A change is **near** node v if it happens to v, to a neighbour of v or to a link of v, or if it is a contact between v and another node. For a node that comes online, its neighbours are those it had when it left.
 
@@ -143,7 +143,7 @@ With random bits this does not work: the forbidden pairs are fixed before them, 
 
 So the theorem is true only if the algorithm keeps the neighbours of every node well mixed: the set of neighbours of any node must contain about the same share of any fixed set of nodes as the whole network does, whatever the environment chooses to do (who joins through whom, who leaves). Nobody has shown that such an algorithm exists. If it does not, the theorem is false and the assumptions must change.
 
-The work on this question is in [MIXING.md](MIXING.md). On paper: one list of random samples fails a join with a chance that is computed and small, if f < 1/2. Not proved: that the lists stay random samples while the environment turns nodes on and off.
+The work on this question is in [MIXING.md](MIXING.md). On paper: one list of random samples fails a join with a chance that is computed and small, if f < 1/2. Not proved: that the lists stay random samples while the environment turns nodes on and off. The note reduces this to one invariant (the graph stays a good expander) and gives a plan for the proof.
 
 ## What is known
 
