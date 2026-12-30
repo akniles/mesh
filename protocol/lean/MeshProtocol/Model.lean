@@ -230,15 +230,26 @@ def ShortPaths (T H : Nat) (S L : Nat → Nat) : Prop := ∀ n t u v, t + S n < 
 /-- `u` was online without a break during the last `A` ticks before `t`. -/
 def Settled (A t : Nat) (u : Id) : Prop := ∀ s, s ≤ t → t ≤ s + A → E.online s u
 
-/-- From the tick `A` on, when a node is given the identifier of another one, at least one
-of the two is settled. Without it, a chain of new nodes makes connectivity impossible. -/
-def NewcomersMeetSettled (A : Nat) : Prop := ∀ t v u,
-  A ≤ t → E.contact t v u → E.Settled A t u ∨ E.Settled A t v
+/-- Two nodes that were given each other's identifier during the last `A` ticks, and that
+were both not settled at that moment. -/
+def FreshContact (A t : Nat) (v w : Id) : Prop := ∃ s, s ≤ t ∧ t < s + A ∧
+  (E.contact s v w ∨ E.contact s w v) ∧ ¬ E.Settled A s v ∧ ¬ E.Settled A s w
+
+/-- `w` is reached from `v` by fresh contacts only. -/
+inductive FreshGroup (A t : Nat) (v : Id) : Id → Prop
+  | here : FreshGroup A t v v
+  | next : FreshGroup A t v u → E.FreshContact A t u w → FreshGroup A t v w
+
+/-- A group of nodes joined only by fresh contacts has fewer than `n₀` nodes. A newcomer is
+then at most `n₀` hops from a settled node. Without this, a chain of new nodes makes
+connectivity impossible. It holds from the first tick, so the world starts small. -/
+def FreshGroupsSmall (A n₀ : Nat) : Prop := ∀ t v,
+  ∃ n < n₀, AtMost n (E.FreshGroup A t v)
 
 /-- Everything that we assume about the environment. -/
 def Admissible (k T n₀ a f : Nat) : Prop :=
   E.FewChanges k T ∧ E.CapablePairsAllowed f ∧ E.EnoughCapable T a ∧ E.SmallNetworksGrow T n₀ ∧
-    E.NewcomersMeetSettled T
+    E.FreshGroupsSmall T n₀
 
 /-- Packets that a node sends and receives at one tick. -/
 def packets (t : Nat) (v : Id) : Nat :=
