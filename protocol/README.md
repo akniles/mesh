@@ -88,6 +88,10 @@ An algorithm is correct for given k, T and Δ if the following is true in every 
 
 **A small view of the graph.** At every tick a node has in memory identifiers of at most **c · log₂ n** other nodes, and it has links only to them. The number c is a constant that the algorithm chooses. Some of these nodes may already be offline or gone, and nobody tells the node about it.
 
+**A ceiling, not an asymptote.** This holds at **every** tick with a concrete c. The ceiling depends only on n, never on the number of the tick or on how long the network has lived. If n stays the same for a million ticks, the view does not grow. The same is true of every limit below.
+
+**Bounded memory.** At every tick the whole memory of a node, in bits, is at most **M(n)**, which grows no faster than a power of log n. Everything counts: identifiers, counters, timers, packets waiting to be sent. So a node cannot keep a number that grows with time, such as the count of ticks since the start.
+
 **Few packets.** For every node, and not on average over nodes:
 
 - in one tick it sends and receives at most **P(n)** packets (the **peak**);
@@ -95,7 +99,7 @@ An algorithm is correct for given k, T and Δ if the following is true in every 
 
 P and B grow no faster than a power of log n. A packet is a packet whatever its size; the size of one packet is limited by a constant, so that bits are limited too. Setup of links and repeated attempts count.
 
-Memory and computation of a node are not limited separately yet: memory is limited through the view, and the computation in one tick through the packets. If this turns out to be too weak, a separate limit will be added.
+Computation of a node is not limited separately yet: in one tick it is limited through the packets. If this turns out to be too weak, a separate limit will be added.
 
 ## 5. Parameters
 
@@ -105,7 +109,7 @@ Memory and computation of a node are not limited separately yet: memory is limit
 | k | How many changes near one node we survive | We do. A larger k costs more links |
 | T | How fast the algorithm repairs the graph | We do. At least 2Δ: noticing a loss and opening a new link can each take Δ |
 | n₀ | The size of the start | At least 2k + 1 |
-| c, P, B, S, L | The price | They follow from n, k, T, Δ and the algorithm. The smaller, the better |
+| c, M, P, B, S, L | The price | They follow from n, k, T, Δ and the algorithm. The smaller, the better |
 
 ## What is known
 
@@ -134,7 +138,7 @@ Let us take one moment without time and delays. A set of lost nodes and links is
 2. **The algorithm is one function:** from the memory and the arrived events to the new memory and the actions. Code can be written from it without guessing anything.
 3. **The requirements are proved** for every size of the network and every k, without `sorry` and without axioms of our own.
 4. **The proof is not empty.** Exhibit an execution that meets the assumptions, in which a node joins, two networks merge, a node leaves and a link fails.
-5. **The price is written as formulas:** c, P, B, S, L and T as functions of k, Δ and n.
+5. **The price is written as formulas:** c, M, P, B, S, L and T as functions of k, Δ and n.
 6. **The price is acceptable.** With real numbers, for example a billion nodes, it fits into the budget of a weak device. The budget itself is not chosen yet.
 7. **The assumptions are compared with reality.** A simulation with random losses shows how often more than k happen near one node, and what happens to the network then.
 
