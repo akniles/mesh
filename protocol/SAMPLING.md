@@ -23,9 +23,9 @@ The nodes use random bits for the three choices: which entry to drop, which neig
 
 The assumptions of the [README](README.md): the local rule (k changes near a node in T ticks), "most pairs are allowed" with f percent forbidden, enough capable nodes, honest nodes. The environment is oblivious. One more assumption is needed:
 
-> **Slow growth.** In any window of W = (R + 2) · Δ ticks, at most a share ν of the nodes join or leave. ν is a constant that is small (see the list of constants below).
+> **Slow growth.** In any window of W = (R + 2) · Δ ticks, at most a share ν of the nodes join or leave.
 
-**Why this assumption.** The local rule limits the changes near one node but not the changes in the whole network. A node that has just joined can be the contact of the next one, which can be the contact of the next one, and so on, with one join per tick in every chain and with many chains. Then the network grows by a constant factor every T ticks, much faster than a walker of R ≈ log n steps can mix. The papers also limit the share of nodes that change per round (O(n / polylog n)). Without this assumption I do not know whether the theorem is true: see section 8, gap 1.
+**This assumption is not enough, and the gap it was meant to close is an impossibility. See section 8, gap 1.** It is kept here because the proof of the induction uses it for the walkers (the graph must change slowly during a walk). The assumption that is needed for the join is a different one: it limits chains of new nodes, not the share of new nodes.
 
 **The constants.** N is the number of online capable nodes at the tick that is considered. The order in which they are chosen matters; none of them depends on N, only on k, f and the wanted failure chance:
 
@@ -113,7 +113,14 @@ These constants are consequences of the way the proof is written, not of the pro
 
 ## 8. What is open
 
-1. **Joins that are too fast, and copies of lists. This is a real gap.** A new node copies the list of its contact. The copies are not new random draws, so lemma 3 does not count them, and the sets of nodes that all have the same list are not expanders (all their links go to the same ℓ nodes, and these have room for at most ℓ_max links). The slow growth assumption limits the number of such nodes to a share ν of the network, but a share ν of the network can be copies of a few lists, in a burst. I do not know a bound that works, and I do not know whether a faster protocol for new nodes exists. One fix: a node keeps spare entries (extra walkers' results) and gives each to one joiner only; it does not help for chains of joiners (a joiner whose contact joined one tick ago has no spares). Another fix: a new assumption that bounds the depth of chains. A third: accept that for the first R · Δ ticks a new node has a weak position, and ask less of it (this is a change of the requirement).
+1. **Chains of new nodes. This is an impossibility, not a detail of the proof.** On paper:
+   - The environment builds a chain v₁, v₂, …: v_j comes online at tick t₀ + j and gets a contact of v_{j−1}. It allows only the pairs (v_j, v_{j−1}) among the chain nodes, and forbids every other pair among them (a few nodes only, far below f percent of the network). Near v_j there are three changes in two ticks (it comes online, it gets a contact, the next one gets a contact of it), so this is allowed if k ≥ 3.
+   - The only way for the identifiers of the old network to reach v_j is along the chain, one hop in at least one delay. If Δ ≥ 2 the chain grows faster than the news: for j larger than about T / (Δ − 1), v_j has not heard of any old node when its bond with the network forms (T ticks after the contact).
+   - Then the environment takes v_{j−1} offline. This is one change near v_j. The nodes from v_j on are bonded with the network, but are linked only with each other: the requirement of connectivity is broken.
+   - Nothing in this argument depends on the algorithm or on its random bits: the schedule and the forbidden pairs are fixed before the run.
+   - So **the theorem is false without an assumption that limits chains of new nodes.** The slow growth of section 2 does not help: the chain is a tiny share of the network.
+   - The assumption that closes it: *a node that has not yet been online and bonded for A ticks, with A at least about T, cannot be the contact of a new node*; or, in a weaker form, *the chain of contacts between new nodes is at most d₀ long, where d₀ · Δ ≤ T / 2.* Then every new node is at most d₀ hops from an old node and learns old identifiers within T ticks, and the copies of lists of section 4 are at most k^{d₀} per old contact.
+   - This assumption restricts the environment and has to be accepted by a person. Without it the theorem cannot be true.
 2. **Delays.** I have assumed that a walker step takes at most Δ ticks and that the graph does not change in a way that matters. The coupling in section 4 covers this at the level of a sketch. A full proof has to treat the delays of the packets and of the opening of links as a fixed sequence (as the environment now does in Lean), and to deal with a link that opens after the walker has moved on.
 3. **The constants.** Section 7: the union bound makes ℓ 25 to 40 times larger than the join needs, and the Cheeger bound makes the walker millions of steps long. A sharper proof is needed to get numbers that a phone can carry.
 4. **The degrees (lemma 4)** are a sketch. The fixed point has to be proved to exist and to be stable.

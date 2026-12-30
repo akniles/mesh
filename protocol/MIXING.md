@@ -104,4 +104,4 @@ In the Lean model the environment is **oblivious**: who is online, who gets a co
 
 **f is limited** by about 0.31 for the plain walk, and by 1/2 if the walk of Metropolis and Hastings works. For larger f a new node has to get entries from nodes two hops away, and nothing has been calculated about it.
 
-**What follows if the gap cannot be closed.** The theorem is false without the assumption of slow growth, or the protocol for new nodes has to change. The candidates are in SAMPLING.md, section 8.
+**What follows.** The theorem is false without an assumption that limits chains of new nodes (SAMPLING.md, section 8, gap 1).

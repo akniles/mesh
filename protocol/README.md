@@ -143,7 +143,7 @@ With random bits this does not work: the forbidden pairs are fixed before them, 
 
 So the theorem is true only if the algorithm keeps the neighbours of every node well mixed: the set of neighbours of any node must contain about the same share of any fixed set of nodes as the whole network does, whatever the environment chooses to do (who joins through whom, who leaves). Nobody has shown that such an algorithm exists. If it does not, the theorem is false and the assumptions must change.
 
-The work on this question is in [MIXING.md](MIXING.md). On paper: one list of random samples fails a join with a chance that is computed and small, if f < 1/2. Not proved: that the lists stay random samples while the environment turns nodes on and off. [SAMPLING.md](SAMPLING.md) contains a proof for an oblivious environment. It needs one more assumption (slow growth: only a small share of the nodes joins or leaves in a window of about log n delays) and has one real gap, described there: joins that are too fast and copies of lists.
+The work on this question is in [MIXING.md](MIXING.md). On paper: one list of random samples fails a join with a chance that is computed and small, if f < 1/2. Not proved: that the lists stay random samples while the environment turns nodes on and off. [SAMPLING.md](SAMPLING.md) contains a proof for an oblivious environment. It also contains a finding: **with k ≥ 3 and Δ ≥ 2 no algorithm works if the environment can grow a chain of new nodes, each the contact of the next, faster than news travels.** The theorem needs an assumption that limits such chains. This is not accepted yet.
 
 ## What is known
 
