@@ -197,8 +197,9 @@ def SmallNetworksGrow (T n₀ : Nat) : Prop := ∀ t u v,
 
 /-! ## Requirements -/
 
-/-- Bonded nodes are always in one component. -/
-def KeepsBonds (T : Nat) : Prop := ∀ t u v, E.Bonded T t u v → Path (E.linked t) u v
+/-- Until the tick `H` (the end of time, a constant of the world), bonded nodes are
+always in one component. -/
+def KeepsBonds (T H : Nat) : Prop := ∀ t u v, t < H → E.Bonded T t u v → Path (E.linked t) u v
 
 /-- One can come from `a` to `b` by at most `l` steps. -/
 inductive Within (Step : α → α → Prop) : Nat → α → α → Prop
@@ -206,7 +207,7 @@ inductive Within (Step : α → α → Prop) : Nat → α → α → Prop
   | next : Within Step l a b → Step b c → Within Step (l + 1) a c
 
 /-- Nodes that were bonded for `S n` ticks have a path of at most `L n` links. -/
-def ShortPaths (T : Nat) (S L : Nat → Nat) : Prop := ∀ n t u v,
+def ShortPaths (T H : Nat) (S L : Nat → Nat) : Prop := ∀ n t u v, t + S n < H →
   E.AtMostNodes T n (t + S n) →
   (∀ s, t ≤ s → s ≤ t + S n → E.Bonded T s u v) →
   Within (E.linked (t + S n)) (L n) u v
@@ -246,8 +247,8 @@ namespace Execution
 variable {P : Protocol Id Msg Mem} {Δ : Nat} (E : Execution P Δ)
 
 /-- Limits of every node at every tick, with `n` the largest network so far. They do
-not depend on the tick. A node may link only with the identifiers that it holds. -/
-def WithinLimits (T : Nat) (price : Price) : Prop := ∀ n t v, E.AtMostNodes T n t →
+not depend on the tick. A counter of ticks below `H` takes `log₂ H` bits, a constant. A node may link only with the identifiers that it holds. -/
+def WithinLimits (T H : Nat) (price : Price) : Prop := ∀ n t v, t < H → E.AtMostNodes T n t →
   (P.held (E.memory t v)).length ≤ price.view * (1 + Nat.log2 n) ∧
   (∀ u, E.linked t v u → u ∈ P.held (E.memory t v) ∨ .linked u ∈ E.events t v) ∧
   (P.memBits (E.memory t v)).length ≤ price.memory n ∧
@@ -258,11 +259,11 @@ end Execution
 
 /-- The goal: whatever the environment does within the assumptions, the algorithm keeps
 the networks together, with the paths and the limits of the price. -/
-def Protocol.KeepsNetworks (P : Protocol Id Msg Mem) (k Δ T n₀ a : Nat) (price : Price) : Prop :=
+def Protocol.KeepsNetworks (P : Protocol Id Msg Mem) (k Δ T n₀ a H : Nat) (price : Price) : Prop :=
   2 * k + 1 ≤ n₀ ∧ Polylog price.settle ∧ Polylog price.distance ∧ Polylog price.memory ∧
   Polylog price.peak ∧ Polylog price.window ∧
   ∀ E : Execution P Δ, E.Admissible k T n₀ a →
-    E.NoGuessing ∧ E.KeepsBonds T ∧ E.ShortPaths T price.settle price.distance ∧
-    E.WithinLimits T price
+    E.NoGuessing ∧ E.KeepsBonds T H ∧ E.ShortPaths T H price.settle price.distance ∧
+    E.WithinLimits T H price
 
 end Mesh

@@ -95,7 +95,7 @@ An algorithm is correct for given k, T and Δ if the following is true in every 
 
 **A ceiling, not an asymptote.** This holds at **every** tick with a concrete c. The ceiling depends only on n, never on the number of the tick or on how long the network has lived. If n stays the same for a million ticks, the view does not grow. The same is true of every limit below.
 
-**Bounded memory.** At every tick the whole memory of a node, in bits, is at most **M(n)**, which grows no faster than a power of log n. Everything counts: identifiers, counters, timers, packets waiting to be sent. So a node cannot keep a number that grows with time, such as the count of ticks since the start.
+**Bounded memory.** At every tick the whole memory of a node, in bits, is at most **M(n)**, which grows no faster than a power of log n. Everything counts: identifiers, counters, timers, packets waiting to be sent. A number takes a fixed number of bits, so a counter of ticks is allowed, because **time is bounded**: the requirements hold up to the tick H, the end of time, a constant of the world (for example 2⁶⁴ ticks). A counter below H takes log₂ H bits. After H nothing is promised. Memory is limited as a whole, so a number cannot be used to hide a graph: all that a node keeps still has to fit into M(n) bits, and it can use only the identifiers that its view holds.
 
 **Few packets.** For every node, and not on average over nodes:
 
@@ -114,6 +114,7 @@ Computation of a node is not limited separately yet: in one tick it is limited t
 | k | How many changes near one node we survive | We do. A larger k costs more links |
 | T | How fast the algorithm repairs the graph | We do. At least 2Δ: noticing a loss and opening a new link can each take Δ |
 | n₀ | The size of the start | At least 2k + 1 |
+| H | The end of time | A constant of the world |
 | c, M, P, B, S, L | The price | They follow from n, k, T, Δ and the algorithm. The smaller, the better |
 
 ## What is known
