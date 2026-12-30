@@ -180,3 +180,20 @@ About 18 000 lines, which is the work of a research group for months, not of one
 - **What the bond needs.** The bond forms at s + T, so the first cross links must exist before it: **m ≥ 6** (the list goes to v and back, the first round, the second round, the delay of opening a link). It is one more lower bound on m, and m is chosen last.
 - **The limits.** A node sends the list to its ℓ neighbours once per merge it takes part in, and a node that already has a cross link to the other network does not forward it again. The environment can make many merges near one node only as far as the local rule allows (a contact is a change near both of its nodes), so the load is at most k merges per node per T ticks, each costing ℓ packets: within the price.
 - **What is not shown.** The branching process on an expander with removals is the same kind of argument as lemma 3 (a union bound over sets) but I have not written it. The case of three networks merging at the same time is the same with more bookkeeping. A node that goes offline in the middle of an epidemic is a removal and is counted.
+
+## 11. The order of the rest of the Lean work
+
+The constants are not the aim now: the proof is. So every choice below is the one that is **easiest to prove**, not the one with the best constants.
+
+**Done** (in `lean/MeshProtocol/Bricks/`, no `sorry`): Mixing (a lazy walk with conductance Φ mixes), Azuma (the tail of a sum of conditionally bounded variables), Expansion (every small set has many leaving entries), Conductance (conductance of the graph of entries), Coupling (a walk along slightly different kernels), EntryLaw (the endpoint law, the forbidden mass and the escape mass of an allowed set).
+
+**In progress:** ExpansionAlive and ConductanceAlive (the same with dead entries), Robust (an expanding graph stays connected after a locally sparse set is removed).
+
+**Next, in this order:**
+1. *The walker on a changing graph.* Use the **coupling** (Coupling.lean), not the contraction: the graph at each step is compared with the graph at the launch, and the sum of the differences R · ε must be small. This forces the entries to live much longer (τ proportional to R², not to R) and T to be longer. It is the simplest proof, and the price is a larger m, which we have agreed not to count.
+2. *The algorithm as one `Protocol`*, as simple as possible: list, walker, refresh, ping, caps. The size of the network is a *given constant* in the first version of the proof (the nodes are told ln N); the estimate of ln N (item 7 of section 8) is a separate step afterwards.
+3. *The invariants of an `Execution`*: what is in the memory, which entry has which creation tick, which walker is where. This is the largest part.
+4. *The abstract list dynamics:* a process in which every entry has a conditional law that satisfies the bounds of EntryLaw, and the induction over ticks that shows that the good event holds at every tick with chance 1 − ε (one union bound over ticks).
+5. *Join, repair, merge* from the good event, using Robust.
+6. *Packets and memory limits* with the caps.
+7. *The size estimate.*
