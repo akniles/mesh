@@ -53,6 +53,17 @@ After the correction of the order of quantifiers in `Solvable` (the price does n
 
 Not all online capable nodes are in one component: two networks that have not met are two components, and a bond only exists after a contact and T quiet ticks. So the invariant is not "the graph is connected" but "every component of the link graph is an expander, and two nodes that are bonded are in the same component". For the induction of `Bonded`: *self*: trivial; *keep*: a component stays one by Robust; *contact* and *back* (the join and the merge): the link graph of the two networks must be joined by T ticks after the contact, which is the epidemic of SAMPLING.md, section 10; *trans*: a path through the middle node.
 
+## The invariant of the induction: what I found when I tried to write it
+
+I tried to write the good event Γ_t for an execution of the algorithm, and the first thing that does not fit is **the network**.
+
+- A network (a class of bonded nodes) is not an expander when it has just been formed by a merge. The expansion of two merged networks A ∪ B comes only after the epidemic of cross links has covered both, which takes about ln N / ln ln N delays, much more than T = m Δ for a large N.
+- The environment can start a new merge in the same class every T ticks (contacts between settled nodes of different networks are not limited by "fresh groups are small"). Then a class is **never** an expander as a whole, but a chain of about ln N / (m ln ln N) blocks, each pair of neighbours joined by a young cross structure. The invariant would have to be "a chain or a tree of expanders with robust joints", and the induction would have to interleave the epidemic with the merges. This is possible (I see no impossibility: each joint has its own T ticks of epidemic before its bond forms, and the cross structure grows faster than the environment can remove it), but it is a much heavier invariant than "the graph expands".
+- **A proposal for an assumption that removes this** (it limits the environment, it does not change the truth of the theorem, I believe): **merges are rare.** After a contact between two settled nodes of different networks, no node of the new network is the end of another contact between settled nodes of different networks for W(n) ticks, where W is a polylog function that the algorithm chooses (it is part of the price, the same as the time to settle S(n)). Then at every tick every class is either an expander, or two expanders with one epidemic in progress. The invariant becomes: "every class is an expander, or is two expanders A, B with a cross structure that is at least as large as the epidemic of the age of the merge says". The assumption is reasonable for a messenger (a human starts a merge of two big networks, not a machine every few seconds), and it can be dropped later by the heavier invariant.
+- It needs a new field in the price (the length W of the quiet time) and an assumption in `Admissible`; both are small.
+
+The other thing that I learned: the proof must show **short paths** too, not only connectivity, since `failure` includes `ShortPaths`. This is the diameter of an expander, O(log N / log(1 + γ / d)), a separate lemma (not yet ordered).
+
 ## What can go wrong
 
 The places where I expect the next hole: (3), the independence of the bits and the order of the launches; (6), the merge, where the cross links must exist at the tick T after the contact; and (7), where "always" and a random walk meet.
