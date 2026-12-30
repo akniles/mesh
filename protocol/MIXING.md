@@ -86,26 +86,22 @@ I looked at the sources below on the web. For the first one I read the abstract 
 5. **We have forbidden pairs.** A walk goes only over links, and links exist only for allowed pairs. A step of a walk is a random neighbour, so the sample of w is a node that is allowed to the last node of the walk, and w keeps it only if the pair (w, sample) is allowed too. For f < 1/2 the graph of allowed pairs is dense (two nodes have a common allowed neighbour), so it expands, and the walk on the random subgraph expands as well. This is the point where f < 1/2 comes from.
 6. **A new node has not got a sample at once.** A joining node takes the list of its contact. In the literature a new node connects to at least one node and then draws samples; the first rounds are bad for it, and the adversary cannot use this because it is oblivious. We need all bonded nodes at every tick, and T is a constant, so the node must be useful at once. This is the place where the protocol differs most from the papers.
 
-## 6. The environment: oblivious or sees the past
+## 6. The environment is oblivious
 
-**In Lean today** the environment sees only the past: what happens at tick t (who is online, who gets a contact, which delays end, which packets arrive) depends only on the random bits of the ticks before t (`Environment` in [Model.lean](lean/MeshProtocol/Model.lean)). With an environment that sees the future bits the invariant of section 4 would be false: knowing where every walker ends, it could switch that node off at the right moment.
+In the Lean model the environment is **oblivious**: who is online, who gets a contact, which pairs are allowed and how long every delay is are fixed before the run and do not depend on the random bits at all (`Environment` in [Model.lean](lean/MeshProtocol/Model.lean)). This is the model of the papers in section 5, and it is the right model for this stage: devices do not switch off because of the random choices of our protocol. An environment that watches the walkers and reacts is an attacker, and it belongs to the stage with hostile nodes. For such an environment my estimate is that the share of the forbidden set of v in the entries of w can grow to f / (1 − f)², which is below 1 only for f < 0.38; this is an estimate, not a proof.
 
-**What an environment that sees the past can do.** It sees where every walker is, and it can switch off the node that holds it, so that the walker is lost and must be sent again. The local rule does not forbid this: the nodes it switches off are far from each other, and each is near only its own neighbours. So it can drop the walkers of one node w that it does not like, as many as the whole network may lose in a window, which is about k · n / (α · ℓ). The walker is hidden from it only until the moment when the remaining steps are too few to forget the place where it is. Because of this the environment can choose among the last one or two hops, and no more. My estimate on paper: the share of the forbidden set of v in the entries of w can grow from f / (1 − f) to about f / (1 − f)², which is below 1 only for f < 0.38; and a chain of such steps over many generations is stopped only by the number of nodes the environment may switch off. This is an estimate, not a proof.
-
-**An oblivious environment** fixes the schedule of who is online, who gets a contact and how long the delays are before the run, and it does not depend on the random bits at all. This is the model of the papers in section 5, for which proofs exist. It is also the right model for this stage: devices do not switch off because of the random choices of our protocol. An environment that looks at the walkers and reacts is an attacker, and attackers belong to the stage with hostile nodes.
-
-**What I suggest:** make the environment oblivious (everything it chooses is fixed before the random bits, as the allowed pairs already are), and put the environment that sees the past into the stage with hostile nodes. The theorem is then weaker than it is now, but it is a theorem for which a proof can be written from the papers. The cost of the change in Lean is small: the four fields `*_sees_past` of `Environment` become `*_is_fixed`, and the delays become a fixed function of (node, tick, number of the action).
+**The proof of (U) for this environment is in [SAMPLING.md](SAMPLING.md).**
 
 ## Where this stands
 
 | | State |
 |---|---|
 | A list of random samples is the only design of the three that survives the attacks | Argued above |
-| The chance that a join fails, if (U) holds and λ · f / (1 − f) < 1 | Proved on paper, section 3 |
-| (U) for an **oblivious** environment: new entries are near-uniform | **Not proved, but a template exists** (section 5): Augustine et al. for the walks, Cruciani for the refresh. What has to be redone: delays, forbidden pairs, the local rule, the degree c · log n, the first ticks of a new node |
-| (U) for an environment that **sees the past** | **Not proved, and I do not know if it is true.** Estimate: only for f < 0.38 |
-| The environment sees only the past | Done in Lean. Proposed: oblivious, and move the other to the stage with hostile nodes |
+| The chance that a join fails, if (U) holds and q < 1 | Proved on paper, section 3 |
+| (U) for an oblivious environment | **Proof written in [SAMPLING.md](SAMPLING.md)**: the induction and the union bound are complete, the mixing is a standard fact. It needs one more assumption (slow growth) and has a **real gap**: joins that are too fast, and copies of lists (section 8 of SAMPLING.md) |
+| The constants of the proof | Too large to be used: ℓ about 7 000 and walkers of millions of steps (SAMPLING.md, section 7). The form is right |
+| The environment is oblivious | Done in Lean |
 
-**f < 1/2 is the limit of this design,** not of the problem: for larger f the new node has to get entries from nodes two hops away, and nothing has been calculated about it.
+**f is limited** by about 0.31 for the plain walk, and by 1/2 if the walk of Metropolis and Hastings works. For larger f a new node has to get entries from nodes two hops away, and nothing has been calculated about it.
 
-**What follows if (U) cannot be proved.** Then the theorem is false for every algorithm of this kind, and the assumption has to be changed. The candidates are: bound how much the forbidden sets of different nodes agree; give the environment a smaller power over who is online; or go back to a fixed number of forbidden peers.
+**What follows if the gap cannot be closed.** The theorem is false without the assumption of slow growth, or the protocol for new nodes has to change. The candidates are in SAMPLING.md, section 8.

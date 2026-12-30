@@ -281,28 +281,25 @@ abbrev Randomness (Id : Type) := Nat × Id × Nat → Bool
 noncomputable def randomBits (Id : Type) : MeasureTheory.Measure (Randomness Id) :=
   MeasureTheory.Measure.infinitePi fun _ => ProbabilityTheory.bernoulliMeasure true false ⟨1 / 2, by constructor <;> norm_num⟩
 
-/-- Two outcomes of the random bits that agree on every tick before `t`. -/
-def AgreeBefore (t : Nat) (ω ω₁ : Randomness Id) : Prop :=
-  ∀ s < t, ∀ v i, ω (s, v, i) = ω₁ (s, v, i)
-
-/-- An environment that reacts to the random bits, but only to those of the past: it sees
-what the nodes did at the ticks before `t`, and nothing of the tick `t` or of the future.
-What happens at the tick `t` (who is online, who gets a contact, which delays end and which
-packets arrive) depends only on the random bits of the ticks before `t`. Which pairs are
-allowed does not depend on the random bits at all: whether two devices can be linked is a
-fact about the world, and the world does not look at our random bits. -/
+/-- An oblivious environment. What it chooses (who is online, who gets a contact, which
+pairs are allowed, how long a link takes to open and a packet to travel) is fixed before
+the run and does not depend on the random bits at all. It may know the algorithm and be as
+bad as it likes, but it cannot see the random choices of the nodes. Devices do not switch
+off because of the random choices of our protocol; an environment that watches them and
+reacts is an attacker, and attackers belong to a later stage. -/
 structure Environment (P : Protocol Id Msg Mem) (Δ : Nat) where
   run : Randomness Id → Execution P Δ
   bits_are_used : ∀ ω t v i, (run ω).bits t v i = ω (t, v, i)
   allowed_is_fixed : ∀ ω ω₁ t u v, (run ω).allowed t u v ↔ (run ω₁).allowed t u v
-  online_sees_past : ∀ ω ω₁ t, AgreeBefore t ω ω₁ → ∀ v,
-    ((run ω).online t v ↔ (run ω₁).online t v)
-  contact_sees_past : ∀ ω ω₁ t, AgreeBefore t ω ω₁ → ∀ v u,
-    ((run ω).contact t v u ↔ (run ω₁).contact t v u)
-  finish_sees_past : ∀ ω ω₁ t, AgreeBefore t ω ω₁ → ∀ u s i,
-    ((run ω).finish u s i = some t ↔ (run ω₁).finish u s i = some t)
-  arrival_sees_past : ∀ ω ω₁ t, AgreeBefore t ω ω₁ → ∀ u s i j,
-    ((run ω).arrival u s i = some (t, j) ↔ (run ω₁).arrival u s i = some (t, j))
+  online_is_fixed : ∀ ω ω₁ t v, (run ω).online t v ↔ (run ω₁).online t v
+  contact_is_fixed : ∀ ω ω₁ t v u, (run ω).contact t v u ↔ (run ω₁).contact t v u
+  /-- How many ticks the action number `i` of node `u` at tick `s` takes to open a link. -/
+  link_delay : Id → Nat → Nat → Nat
+  /-- How many ticks a packet sent by action number `i` of node `u` at tick `s` travels. -/
+  packet_delay : Id → Nat → Nat → Nat
+  link_delay_is_fixed : ∀ ω u s i t, (run ω).finish u s i = some t → t = s + link_delay u s i
+  packet_delay_is_fixed : ∀ ω u s i t j,
+    (run ω).arrival u s i = some (t, j) → t = s + packet_delay u s i
 
 namespace Environment
 variable {P : Protocol Id Msg Mem} {Δ : Nat}
