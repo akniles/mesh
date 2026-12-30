@@ -123,7 +123,7 @@ Computation of a node is not limited separately yet: in one tick it is limited t
 
 ## The theorem to prove
 
-**The set of identifiers is finite** (for example all 256-bit strings). This is a condition of the theorem, found while writing the algorithm: memory is counted in bits, so an identifier costs the number of bits of the set it comes from. If identifiers could be any natural number, the environment would choose ones longer than any bound M(n); if they could be real numbers, a memory could not be written in bits. The price may depend on the number of bits of an identifier.
+**The set of identifiers is finite** (for example all 256-bit strings), and **the price does not depend on it.** Both are conditions of the theorem, found while writing the algorithm. Memory is counted in bits, so an identifier costs the number of bits of the set it comes from; if identifiers could be any natural number, the environment would choose ones longer than any bound. So memory and packets are counted in *words* wide enough for an identifier and for a counter of ticks, and the set of identifiers is finite. But if the price could depend on the set of identifiers, the algorithm "keep every identifier you hear of" would have a constant view and the theorem would be about nothing (I made this mistake in an earlier version). So the price is chosen first, and then for every finite set of identifiers there is an algorithm. It follows that a node must adapt its list to the size of the network: it needs an estimate of ln N, which is why that step cannot be skipped.
 
 Written in Lean as `Solvable` in [Model.lean](lean/MeshProtocol/Model.lean):
 

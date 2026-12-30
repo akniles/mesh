@@ -266,14 +266,24 @@ end Execution
 def Polylog (f : Nat → Nat) : Prop :=
   ∃ a p : Nat, ∀ n : Nat, f n ≤ a * (1 + Nat.log2 n) ^ p
 
-/-- The price: what the algorithm chooses, as functions of the size `n`. -/
+/-- The width of a word in bits: wide enough for an identifier and for a counter of ticks up
+to `H`. Memory and packets are counted in words, so the price does not depend on how many
+bits an identifier has. -/
+def wordBits (Id : Type) [Fintype Id] (H : Nat) : Nat :=
+  Nat.clog 2 (Fintype.card Id) + Nat.log2 H + 1
+
+/-- The price: what the algorithm chooses, as functions of the size `n`. It is chosen
+**before** the set of identifiers, so it cannot depend on it. -/
 structure Price where
   /-- A node holds at most `view * (1 + log₂ n)` identifiers. -/
   view : Nat
   settle : Nat → Nat
   distance : Nat → Nat
-  /-- Bits of the whole memory of a node. -/
+  /-- Words of the whole memory of a node. A word is wide enough for an identifier and for a
+  counter of ticks (see `wordBits`). -/
   memory : Nat → Nat
+  /-- Words of one packet. -/
+  packet : Nat
   /-- Packets of a node in one tick. -/
   peak : Nat → Nat
   /-- Packets of a node in any `T` ticks. -/
@@ -284,10 +294,11 @@ variable {P : Protocol Id Msg Mem} {Δ : Nat} (E : Execution P Δ)
 
 /-- Limits of every node at every tick, with `n` the largest network so far. They do
 not depend on the tick. A counter of ticks below `H` takes `log₂ H` bits, a constant. A node may link only with the identifiers that it holds. -/
-def WithinLimits (T H : Nat) (price : Price) : Prop := ∀ n t v, t < H → E.AtMostNodes T n t →
+def WithinLimits (W T H : Nat) (price : Price) : Prop := ∀ n t v, t < H → E.AtMostNodes T n t →
   (P.held (E.memory t v)).length ≤ price.view * (1 + Nat.log2 n) ∧
   (∀ u, E.linked t v u → u ∈ P.held (E.memory t v) ∨ .linked u ∈ E.events t v) ∧
-  (P.memBits (E.memory t v)).length ≤ price.memory n ∧
+  (P.memBits (E.memory t v)).length ≤ W * price.memory n ∧
+  P.packetBits ≤ W * price.packet ∧
   E.packets t v ≤ price.peak n ∧
   (T ≤ t + 1 → E.packetsInWindow T t v ≤ price.window n)
 
@@ -338,30 +349,33 @@ end Environment
 /-- The goal. Whatever the environment does within the assumptions:
 - the limits of a node hold always, and no identifier is guessed;
 - connectivity fails with chance at most `ε`. -/
-def Protocol.KeepsNetworks (P : Protocol Id Msg Mem) (k Δ T n₀ a f H : Nat) (ε : ENNReal)
-    (price : Price) : Prop :=
+def Protocol.KeepsNetworks [Fintype Id] (P : Protocol Id Msg Mem) (k Δ T n₀ a f H : Nat)
+    (ε : ENNReal) (price : Price) : Prop :=
   2 * k + 1 ≤ n₀ ∧ Polylog price.settle ∧ Polylog price.distance ∧ Polylog price.memory ∧
   Polylog price.peak ∧ Polylog price.window ∧
   ∀ env : Environment P Δ, env.Admissible k T n₀ a f →
-    (∀ ω, (env.run ω).NoGuessing ∧ (env.run ω).WithinLimits T H price) ∧
+    (∀ ω, (env.run ω).NoGuessing ∧ (env.run ω).WithinLimits (wordBits Id H) T H price) ∧
     env.failure T H price ≤ ε
 
 /-- **The theorem of this stage.** Whatever the numbers of changes (k), of capable
 nodes (a) and of forbidden pairs (f), there are a speed of repair (m delays) and a
-size of the start (n₀) such that, for every delay Δ and every end of time H, there is
-an algorithm that keeps the networks together within the limits of its price, with a chance of failure of at most ε.
+size of the start (n₀) such that, for every delay Δ and every end of time H, there is a
+price, and for every finite set of identifiers there is an algorithm that keeps the networks
+together within the limits of this price, with a chance of failure of at most ε.
 
-The speed and the start do not depend on the delay or on the size of the network.
+The speed, the start and **the price do not depend on the delay, on the size of the network,
+or on the set of identifiers**. The last is essential. If the price could depend on the set
+of identifiers, the algorithm "every node keeps every identifier it hears of" would satisfy
+the limits (a view of at most the number of identifiers is a constant) and the theorem would
+be about nothing. Here the view must be at most c · (1 + log₂ n) for the largest network n
+of the run, for a c that is the same for every set of identifiers.
 
-The set of identifiers is **finite** (for example all bit strings of 256 bits). This is
-needed: memory is written in bits, so an identifier takes a number of bits that depends on
-the set it comes from. With an infinite set (the natural numbers) the environment can
-choose identifiers that are longer than any bound M(n), and no algorithm keeps its memory
-within M(n). With an uncountable set (the real numbers) no memory can be written in bits
-at all. So the price may depend on the number of bits of an identifier, a constant. -/
-def Solvable (Id : Type) [LinearOrder Id] [Fintype Id] : Prop :=
+The set of identifiers is finite (for example all bit strings of 256 bits). Memory and
+packets are counted in words of `wordBits` bits, so an identifier costs one word. -/
+def Solvable : Prop :=
   ∀ k a f : Nat, f < 100 → ∀ ε : ENNReal, 0 < ε → ∃ m n₀ : Nat, ∀ Δ H : Nat,
-    ∃ (Msg Mem : Type) (P : Protocol Id Msg Mem) (price : Price),
-      P.KeepsNetworks k Δ (m * Δ) n₀ a f H ε price
+    ∃ price : Price, ∀ (Id : Type) [LinearOrder Id] [Fintype Id],
+      ∃ (Msg Mem : Type) (P : Protocol Id Msg Mem),
+        P.KeepsNetworks k Δ (m * Δ) n₀ a f H ε price
 
 end Mesh
