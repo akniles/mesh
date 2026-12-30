@@ -180,5 +180,79 @@ def execution : Execution protocol 1 where
       refine ⟨by omega, ?_⟩
       cases u <;> cases v <;> simp_all
 
+/-! ## The assumptions hold
+
+The execution above satisfies every assumption of `Execution.Admissible`, with at most
+4 changes near a node in 2 ticks, groups of fewer than 3 fresh nodes, one capable node in
+one, and no forbidden pairs. So the assumptions are not contradictory, and the requirement
+`KeepsBonds` is not asking for the impossible. This is a small world: it checks that the
+definitions can be satisfied, not that they are right. -/
+
+theorem fewChanges : execution.FewChanges 4 2 := by
+  intro t v
+  refine (AtMost.of_list [(0, Execution.Change.on true), (0, Execution.Change.on false),
+    (1, Execution.Change.contact true), (1, Execution.Change.contact false)]).mono ?_
+  rintro ⟨c, ch⟩ ⟨_, _, hn⟩
+  cases ch with
+  | off u => simp [Execution.Near, execution] at hn
+  | on u =>
+    simp [Execution.Near, execution] at hn
+    obtain rfl : c = 0 := by omega
+    cases u <;> simp
+  | broken u =>
+    simp [Execution.Near, execution] at hn
+    exact absurd hn.2 hn.1.2
+  | contact u =>
+    simp [Execution.Near, execution] at hn
+    obtain rfl : c = 1 := by rcases hn with h | h <;> exact h.1
+    cases u <;> simp
+
+theorem capablePairsAllowed : execution.CapablePairsAllowed 0 := by
+  intro t v hv m _ l _ all
+  cases l with
+  | nil => simp
+  | cons x xs =>
+    obtain ⟨⟨hx, ho, _⟩, hn⟩ := all x (by simp)
+    exact absurd ⟨ho, hx.symm⟩ hn
+
+theorem enoughCapable : execution.EnoughCapable 2 1 := by
+  intro t v m h
+  rw [Nat.one_mul]
+  exact h.mono fun u hu => ⟨hu, rfl⟩
+
+theorem smallNetworksGrow : execution.SmallNetworksGrow 2 3 := by
+  intro t u v _ hne _
+  exact ⟨by omega, hne⟩
+
+theorem freshGroupsSmall : execution.FreshGroupsSmall 2 3 :=
+  fun _ _ => ⟨2, by omega, (AtMost.of_list [true, false]).mono fun x _ => by cases x <;> simp⟩
+
+theorem admissible : execution.Admissible 4 2 3 1 0 :=
+  ⟨fewChanges, capablePairsAllowed, enoughCapable, smallNetworksGrow, freshGroupsSmall⟩
+
+/-- Bonded nodes are the same node, or it is the tick 2 or later. -/
+theorem bonded_late {t : Nat} : execution.Bonded 2 t u v → u = v ∨ 2 ≤ t := by
+  intro h
+  induction h with
+  | self _ => exact Or.inl rfl
+  | contact hc _ => exact Or.inr (by simp [execution] at hc; omega)
+  | back hl _ _ _ _ => exact Or.inr (by simp [execution] at hl; omega)
+  | keep _ _ _ ih => rcases ih with h | h; exacts [Or.inl h, Or.inr (by omega)]
+  | symm _ ih => rcases ih with h | h; exacts [Or.inl h.symm, Or.inr h]
+  | trans _ _ ih1 ih2 =>
+    rcases ih1 with h1 | h1
+    · rcases ih2 with h2 | h2
+      · exact Or.inl (h1.trans h2)
+      · exact Or.inr h2
+    · exact Or.inr h1
+
+theorem keepsBonds : execution.KeepsBonds 2 H := by
+  intro t u v _ h
+  rcases bonded_late h with rfl | h2
+  · exact Path.here _
+  · by_cases hne : u = v
+    · subst hne; exact Path.here _
+    · exact Path.next (Path.here u) ⟨h2, hne⟩
+
 end Example
 end Mesh
