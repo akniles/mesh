@@ -1,3 +1,4 @@
+import Mathlib.Order.Defs.LinearOrder
 import MeshProtocol.Graph
 
 /-!
@@ -181,11 +182,20 @@ def Near (t : Nat) (v : Id) : Change Id → Prop
 def FewChanges (k T : Nat) : Prop := ∀ t v,
   AtMost k (fun c : Nat × Change Id => t ≤ c.1 ∧ c.1 < t + T ∧ E.Near c.1 v c.2)
 
-/-- Most pairs with capable nodes are allowed. Every online node has at most `k`
-forbidden peers among the online capable nodes. Pairs of two ordinary nodes are
-not limited. -/
-def CapablePairsAllowed (k : Nat) : Prop := ∀ t v, E.online t v →
-  AtMost k (fun u => u ≠ v ∧ E.online t u ∧ E.capable u = true ∧ ¬ E.allowed t v u)
+/-- Online capable peers of `v` at tick `t`. -/
+def CapablePeer (t : Nat) (v u : Id) : Prop := u ≠ v ∧ E.online t u ∧ E.capable u = true
+
+/-- Most pairs with capable nodes are allowed: every online node is forbidden to link
+with at most `f` percent of the online capable nodes. Pairs of two ordinary nodes are not
+limited. If there are at most `m` such peers, at most `f * m / 100` are forbidden. -/
+def CapablePairsAllowed (f : Nat) : Prop := ∀ t v, E.online t v → ∀ m,
+  AtMost m (E.CapablePeer t v) →
+    AtMost (f * m / 100) (fun u => E.CapablePeer t v u ∧ ¬ E.allowed t v u)
+
+/-- The same with a fixed number `q` of forbidden peers instead of a percent. It is not
+used in `Admissible`; see the README for why it matters. -/
+def FewCapablePairsForbidden (q : Nat) : Prop := ∀ t v, E.online t v →
+  AtMost q (fun u => E.CapablePeer t v u ∧ ¬ E.allowed t v u)
 
 /-- At least one node of `a` in every network is capable. -/
 def EnoughCapable (T a : Nat) : Prop := ∀ t v m,
@@ -213,8 +223,8 @@ def ShortPaths (T H : Nat) (S L : Nat → Nat) : Prop := ∀ n t u v, t + S n < 
   Within (E.linked (t + S n)) (L n) u v
 
 /-- Everything that we assume about the environment. -/
-def Admissible (k T n₀ a : Nat) : Prop :=
-  E.FewChanges k T ∧ E.CapablePairsAllowed k ∧ E.EnoughCapable T a ∧ E.SmallNetworksGrow T n₀
+def Admissible (k T n₀ a f : Nat) : Prop :=
+  E.FewChanges k T ∧ E.CapablePairsAllowed f ∧ E.EnoughCapable T a ∧ E.SmallNetworksGrow T n₀
 
 /-- Packets that a node sends and receives at one tick. -/
 def packets (t : Nat) (v : Id) : Nat :=
@@ -259,11 +269,21 @@ end Execution
 
 /-- The goal: whatever the environment does within the assumptions, the algorithm keeps
 the networks together, with the paths and the limits of the price. -/
-def Protocol.KeepsNetworks (P : Protocol Id Msg Mem) (k Δ T n₀ a H : Nat) (price : Price) : Prop :=
+def Protocol.KeepsNetworks (P : Protocol Id Msg Mem) (k Δ T n₀ a f H : Nat) (price : Price) : Prop :=
   2 * k + 1 ≤ n₀ ∧ Polylog price.settle ∧ Polylog price.distance ∧ Polylog price.memory ∧
   Polylog price.peak ∧ Polylog price.window ∧
-  ∀ E : Execution P Δ, E.Admissible k T n₀ a →
+  ∀ E : Execution P Δ, E.Admissible k T n₀ a f →
     E.NoGuessing ∧ E.KeepsBonds T H ∧ E.ShortPaths T H price.settle price.distance ∧
     E.WithinLimits T H price
+
+/-- **The theorem of this stage.** Whatever the numbers of changes (k), of capable
+nodes (a) and of forbidden pairs (f), there are a speed of repair (m delays) and a
+size of the start (n₀) such that, for every delay Δ and every end of time H, there is
+an algorithm that keeps the networks together within the limits of its price.
+
+The speed and the start do not depend on the delay or on the size of the network. -/
+def Solvable (Id : Type) [LinearOrder Id] : Prop :=
+  ∀ k a f : Nat, ∃ m n₀ : Nat, ∀ Δ H : Nat, ∃ (Msg Mem : Type) (P : Protocol Id Msg Mem) (price : Price),
+    P.KeepsNetworks k Δ (m * Δ) n₀ a f H price
 
 end Mesh

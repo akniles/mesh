@@ -66,7 +66,7 @@ A **change** is one of four events: a node goes offline, a node comes online, a 
 | Assumption | What it says |
 |---|---|
 | **Few changes near one node** | In any T ticks there are at most **k** changes near any one node |
-| **Capable nodes are reachable** | At every tick every online node has at most k forbidden peers among the online capable nodes. Two ordinary nodes may be forbidden to each other always. The set of nodes is fixed before the run and does not depend on the links that the algorithm opens |
+| **Capable nodes are reachable** | At every tick every online node is forbidden to link with at most **f percent** of the online capable nodes. Two ordinary nodes may be forbidden to each other always. The set of nodes is fixed before the run and does not depend on the links that the algorithm opens |
 | **Enough capable nodes** | At least one node in **a** of every network is capable |
 | **Small networks can grow** | While a network has fewer than **n₀** nodes, but more than one, none of them goes offline and all pairs in it are allowed. n₀ ≥ 2k + 1 |
 | **Nodes are honest** | Every node follows the algorithm. Clocks run at the same speed |
@@ -114,8 +114,26 @@ Computation of a node is not limited separately yet: in one tick it is limited t
 | k | How many changes near one node we survive | We do. A larger k costs more links |
 | T | How fast the algorithm repairs the graph | We do. At least 2Δ: noticing a loss and opening a new link can each take Δ |
 | n₀ | The size of the start | At least 2k + 1 |
+| a, f | How rare capable nodes are, and what percent of them is forbidden to a node | The environment |
 | H | The end of time | A constant of the world |
 | c, M, P, B, S, L | The price | They follow from n, k, T, Δ and the algorithm. The smaller, the better |
+
+## The theorem to prove
+
+Written in Lean as `Solvable` in [Model.lean](lean/MeshProtocol/Model.lean):
+
+> For all k, a and f there are m and n₀ such that for every delay Δ and every end of time H there is an algorithm and a price, so that in every execution that meets the assumptions with T = m · Δ, the requirements of section 4 hold.
+
+The speed of repair (m) and the start (n₀) do not depend on Δ or on the size of the network: otherwise the algorithm could choose a very slow environment for itself. Identifiers are ordered, so that nodes can break symmetry.
+
+**A problem with a percent, found while checking.** As the text stands, the theorem is false for f > 0, for an algorithm without randomness. The argument is on paper and is not in Lean:
+
+1. "Every execution" includes an environment that knows the algorithm. Take a large network and a new node v with one contact w.
+2. In T ticks v can learn only about polylog(n) identifiers: a packet is small and the number of packets is limited.
+3. That is a tiny part of f percent of the capable nodes, so the environment may forbid exactly these pairs. v stays linked only with w.
+4. Then w goes offline. This is one change near v, allowed if k ≥ 1. Now v is alone, but still bonded with the network.
+
+A fixed number q of forbidden peers does not have this problem: v only has to learn more than q + k identifiers. This version is kept in Lean as `FewCapablePairsForbidden`, and `Admissible` does not use it. Ways out: use a number q instead of a percent; or let the algorithm flip coins and require the requirements with high probability; or say that the forbidden pairs do not depend on what the algorithm does, which also needs a model of chance. It is a decision for the next conversation.
 
 ## What is known
 
@@ -128,6 +146,8 @@ Let us take one moment without time and delays. A set of lost nodes and links is
 **These three statements are proved in Lean,** without `sorry` and with the standard axioms only. The definitions are in [Graph.lean](lean/MeshProtocol/Graph.lean), statements 1 and 2 in [Limits.lean](lean/MeshProtocol/Limits.lean), statement 3 in [Groups.lean](lean/MeshProtocol/Groups.lean). To check them, install Lean and run `lake build` in the directory `lean`. The first run downloads [Mathlib](https://github.com/leanprover-community/mathlib4), about 8 GB. The length of the paths is not proved in Lean yet.
 
 4. **Groups can be kept almost equal.** Arrange the groups as a cube with D dimensions. In every round each group shares its nodes equally with one neighbour. If a group loses at most a nodes and gets at most b new ones in a round, then after D rounds two groups never differ by more than D(a + b + 1) nodes. It does not matter where the nodes leave and where they come. Proved in Lean: [Balance.lean](lean/MeshProtocol/Balance.lean).
+
+**An example.** [Example.lean](lean/MeshProtocol/Example.lean) is an execution with two nodes that wake up, a contact, a link that opens after a delay, and a protocol that reacts to the contact. It satisfies every rule of `Execution`, so the rules do not contradict each other. It is proved in Lean. It does not yet check the assumptions or the requirements on an example.
 
 **What is not known:** whether an algorithm exists that meets all the requirements, in particular the small view. The candidate in [ALGORITHM.md](ALGORITHM.md) is the closest: on paper a node has O(k · log n) acquaintances, which fits the small view, but the constant is large and most of it is not checked.
 
