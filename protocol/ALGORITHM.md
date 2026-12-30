@@ -1,6 +1,8 @@
 # Mesh Protocol: the algorithm
 
-This candidate algorithm maintains connected components under [R1–R3](README.md). Its cost is evaluated per device.
+This is a candidate algorithm for the [requirements](README.md).
+
+> **Written for the previous text.** It handles several networks that merge, which the [requirements](README.md) no longer ask for (section 4 below can be dropped). It also breaks the new requirement of a small view of the graph: a core node has about a thousand links, far more than c · log₂ n. So this design must change, or be replaced.
 
 > Draft. Only two parts are proved, see [What is proved](#what-is-proved). The rest is a design that may still turn out to be wrong.
 
