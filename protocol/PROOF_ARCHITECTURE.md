@@ -40,6 +40,19 @@ Nine files in `Bricks/`, about 2 600 lines, no `sorry`. They are about graphs an
 
 **8. The size estimate** that replaces the given ln N.
 
+## The size estimate (step 8) is not optional
+
+After the correction of the order of quantifiers in `Solvable` (the price does not depend on the set of identifiers) the list size ℓ cannot be a constant of the algorithm: for a small network a node would hold more than c · (1 + log₂ n) identifiers. So ℓ must follow ln N. The plan, which I believe works and have not written:
+
+- Every capable node draws a label at its first wake: the number of leading zero bits of its random bits (geometric with 1/2). Every node keeps the largest label it has heard of, and sends it with every ping. A new node copies it from its contact.
+- The largest label is about log₂ of the number of nodes that ever were online. It does **not** decay when a node leaves, and this is fine: an **over**-estimate costs only a longer list, and the limit is c · (1 + log₂ n) with n the largest network so far, up to the number of nodes that ever were, which is at most n · H. So c depends on H, and the price is chosen after H.
+- An **under**-estimate is the danger. The largest of N labels is at least log₂ N − log₂(ln N + 44 + ln H) except with chance ε / (N H) (the chance that no label is large is (1 − 2⁻ˢ)ᴺ). The news travels along the diameter in about ln N / ln ln N delays, and the network can grow by a factor of k + 1 in T ticks, so the lag costs a factor N^{ln(k+1) / (m ln ln N)}, small for a large m.
+- The node uses ℓ = c₀ · ln of its estimate. Lists of different lengths in one network: the Expansion brick needs *at least* ℓ_min entries per node and a bound on the degrees, so it has to be generalised from "exactly ℓ" to "between ℓ_min and ℓ_max".
+
+## About the connectivity (step 6)
+
+Not all online capable nodes are in one component: two networks that have not met are two components, and a bond only exists after a contact and T quiet ticks. So the invariant is not "the graph is connected" but "every component of the link graph is an expander, and two nodes that are bonded are in the same component". For the induction of `Bonded`: *self*: trivial; *keep*: a component stays one by Robust; *contact* and *back* (the join and the merge): the link graph of the two networks must be joined by T ticks after the contact, which is the epidemic of SAMPLING.md, section 10; *trans*: a path through the middle node.
+
 ## What can go wrong
 
 The places where I expect the next hole: (3), the independence of the bits and the order of the launches; (6), the merge, where the cross links must exist at the tick T after the contact; and (7), where "always" and a random walk meet.
