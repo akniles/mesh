@@ -123,6 +123,8 @@ Computation of a node is not limited separately yet: in one tick it is limited t
 
 ## The theorem to prove
 
+**The set of identifiers is finite** (for example all 256-bit strings). This is a condition of the theorem, found while writing the algorithm: memory is counted in bits, so an identifier costs the number of bits of the set it comes from. If identifiers could be any natural number, the environment would choose ones longer than any bound M(n); if they could be real numbers, a memory could not be written in bits. The price may depend on the number of bits of an identifier.
+
 Written in Lean as `Solvable` in [Model.lean](lean/MeshProtocol/Model.lean):
 
 > For all k, a, f < 100 and ε > 0 there are m and n₀ such that for every delay Δ and every end of time H there is an algorithm and a price, so that for every environment that meets the assumptions with T = m · Δ: the limits of every node hold always, and connectivity fails with chance at most ε.

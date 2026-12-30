@@ -350,8 +350,15 @@ nodes (a) and of forbidden pairs (f), there are a speed of repair (m delays) and
 size of the start (n₀) such that, for every delay Δ and every end of time H, there is
 an algorithm that keeps the networks together within the limits of its price, with a chance of failure of at most ε.
 
-The speed and the start do not depend on the delay or on the size of the network. -/
-def Solvable (Id : Type) [LinearOrder Id] : Prop :=
+The speed and the start do not depend on the delay or on the size of the network.
+
+The set of identifiers is **finite** (for example all bit strings of 256 bits). This is
+needed: memory is written in bits, so an identifier takes a number of bits that depends on
+the set it comes from. With an infinite set (the natural numbers) the environment can
+choose identifiers that are longer than any bound M(n), and no algorithm keeps its memory
+within M(n). With an uncountable set (the real numbers) no memory can be written in bits
+at all. So the price may depend on the number of bits of an identifier, a constant. -/
+def Solvable (Id : Type) [LinearOrder Id] [Fintype Id] : Prop :=
   ∀ k a f : Nat, f < 100 → ∀ ε : ENNReal, 0 < ε → ∃ m n₀ : Nat, ∀ Δ H : Nat,
     ∃ (Msg Mem : Type) (P : Protocol Id Msg Mem) (price : Price),
       P.KeepsNetworks k Δ (m * Δ) n₀ a f H ε price
