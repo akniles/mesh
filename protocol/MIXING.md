@@ -104,4 +104,4 @@ In the Lean model the environment is **oblivious**: who is online, who gets a co
 
 **f is limited** by about 0.31 for the plain walk, and by 1/2 if the walk of Metropolis and Hastings works. For larger f a new node has to get entries from nodes two hops away, and nothing has been calculated about it.
 
-**What follows.** The theorem is false without an assumption that limits chains of new nodes (SAMPLING.md, section 8, gap 1).
+**What follows.** The theorem is false without an assumption that limits chains of new nodes. The assumption "newcomers meet settled nodes" is accepted and is in the README and in Lean (SAMPLING.md, section 8, gap 1; the start phase is open).

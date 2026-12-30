@@ -69,6 +69,7 @@ A **change** is one of four events: a node goes offline, a node comes online, a 
 | **Few changes near one node** | In any T ticks there are at most **k** changes near any one node |
 | **Capable nodes are reachable** | At every tick every online node is forbidden to link with at most **f percent** of the online capable nodes (f < 100). Two ordinary nodes may be forbidden to each other always. The set of nodes is fixed before the run and does not depend on the links that the algorithm opens, or on the random bits |
 | **Enough capable nodes** | At least one node in **a** of every network is capable |
+| **Newcomers meet settled nodes** | From tick A = T on, when a node is given the identifier of another one, at least one of the two has been online without a break for the last A ticks. So a new node is one hop from an old one. Open: the start phase, when the first n₀ nodes meet and nobody is settled yet |
 | **Small networks can grow** | While a network has fewer than **n₀** nodes, but more than one, none of them goes offline and all pairs in it are allowed. n₀ ≥ 2k + 1 |
 | **Nodes are honest** | Every node follows the algorithm. Clocks run at the same speed |
 
@@ -143,7 +144,7 @@ With random bits this does not work: the forbidden pairs are fixed before them, 
 
 So the theorem is true only if the algorithm keeps the neighbours of every node well mixed: the set of neighbours of any node must contain about the same share of any fixed set of nodes as the whole network does, whatever the environment chooses to do (who joins through whom, who leaves). Nobody has shown that such an algorithm exists. If it does not, the theorem is false and the assumptions must change.
 
-The work on this question is in [MIXING.md](MIXING.md). On paper: one list of random samples fails a join with a chance that is computed and small, if f < 1/2. Not proved: that the lists stay random samples while the environment turns nodes on and off. [SAMPLING.md](SAMPLING.md) contains a proof for an oblivious environment. It also contains a finding: **with k ≥ 3 and Δ ≥ 2 no algorithm works if the environment can grow a chain of new nodes, each the contact of the next, faster than news travels.** The theorem needs an assumption that limits such chains. This is not accepted yet.
+The work on this question is in [MIXING.md](MIXING.md). On paper: one list of random samples fails a join with a chance that is computed and small, if f < 1/2. Not proved: that the lists stay random samples while the environment turns nodes on and off. [SAMPLING.md](SAMPLING.md) contains a proof for an oblivious environment. It also contains a finding: **with k ≥ 3 and Δ ≥ 2 no algorithm works if the environment can grow a chain of new nodes, each the contact of the next, faster than news travels.** The theorem needs an assumption that limits such chains. It is accepted: see "Newcomers meet settled nodes" in the assumptions table.
 
 ## What is known
 

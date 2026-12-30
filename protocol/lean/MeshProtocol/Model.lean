@@ -227,9 +227,18 @@ def ShortPaths (T H : Nat) (S L : Nat → Nat) : Prop := ∀ n t u v, t + S n < 
   (∀ s, t ≤ s → s ≤ t + S n → E.Bonded T s u v) →
   Within (E.linked (t + S n)) (L n) u v
 
+/-- `u` was online without a break during the last `A` ticks before `t`. -/
+def Settled (A t : Nat) (u : Id) : Prop := ∀ s, s ≤ t → t ≤ s + A → E.online s u
+
+/-- From the tick `A` on, when a node is given the identifier of another one, at least one
+of the two is settled. Without it, a chain of new nodes makes connectivity impossible. -/
+def NewcomersMeetSettled (A : Nat) : Prop := ∀ t v u,
+  A ≤ t → E.contact t v u → E.Settled A t u ∨ E.Settled A t v
+
 /-- Everything that we assume about the environment. -/
 def Admissible (k T n₀ a f : Nat) : Prop :=
-  E.FewChanges k T ∧ E.CapablePairsAllowed f ∧ E.EnoughCapable T a ∧ E.SmallNetworksGrow T n₀
+  E.FewChanges k T ∧ E.CapablePairsAllowed f ∧ E.EnoughCapable T a ∧ E.SmallNetworksGrow T n₀ ∧
+    E.NewcomersMeetSettled T
 
 /-- Packets that a node sends and receives at one tick. -/
 def packets (t : Nat) (v : Id) : Nat :=
