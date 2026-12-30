@@ -71,6 +71,7 @@ A **change** is one of four events: a node goes offline, a node comes online, a 
 | **Enough capable nodes** | At least one node in **a** of every network is capable |
 | **Fresh groups are small** | Call a node *settled* if it was online without a break for the last T ticks. Call two nodes a *fresh contact* if one was given the identifier of the other during the last T ticks while neither was settled. Nodes joined only by fresh contacts form a group of fewer than n₀ nodes. So a newcomer is at most n₀ hops from a settled node, and the world starts small (at most n₀ nodes meet before anyone is settled) |
 | **Small networks can grow** | While a network has fewer than **n₀** nodes, but more than one, none of them goes offline and all pairs in it are allowed. n₀ ≥ 2k + 1 |
+| **Two origins** | In any interval [s,t] with t − s < W(n), the nodes of a final bond class that were settled at s and stayed online throughout come from at most two bond classes at s. Here n is the largest class size seen through t. W is a polylogarithmic function selected with the price. This does not track origins after complete turnover. |
 | **Nodes are honest** | Every node follows the algorithm. Clocks run at the same speed |
 
 **Why "near any one node" and not "in the whole network".** If k counted all losses, it would have to grow with the network. Suppose there are a billion nodes, 1% of them leave every hour, and T is a minute. Then k is about 170 thousand. A node with k links can lose all of them, so every node would need more than 170 thousand links. When k counts only the losses near one node, the total number of losses has no limit.
@@ -130,6 +131,8 @@ Written in Lean as `Solvable` in [Model.lean](lean/MeshProtocol/Model.lean):
 > For all k, a, f < 100 and ε > 0 there are m and n₀ such that for every delay Δ and every end of time H there is an algorithm and a price, so that for every environment that meets the assumptions with T = m · Δ: the limits of every node hold always, and connectivity fails with chance at most ε.
 
 The speed of repair (m) and the start (n₀) do not depend on Δ or on the size of the network: otherwise the algorithm could choose a very slow environment for itself. Identifiers are ordered, so that nodes can break symmetry.
+
+**Obstruction to the current target.** `MeshProtocol/Cut.lean` proves that every execution realizing `Cut.Schedule` satisfies all six assumptions yet fails `KeepsBonds` for k=5, a=1, f=60, n₀=n+1 (take n≥10), any T and any W. At tick 1 two chains of n new nodes are introduced. Each side is a clique of allowed pairs. At 1+T a cross contact joins the chains after another T ticks. At 2+2T the entire matching of allowed cross pairs disappears, costing at most one broken link per node. The bond persists. This argument is independent of random bits. Realization of this schedule by an Environment for each protocol is a separate obligation, so this is not yet a Lean proof of `¬ Solvable`. A candidate replacement is a budget on forbidden peers in the relevant local pool, with enough slack for losses; a global percentage can be diluted by unrelated networks.
 
 **Why the algorithm picks at random.** Without random bits and with a percent of forbidden pairs the theorem is false. The argument is on paper and is not in Lean:
 

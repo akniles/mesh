@@ -1,4 +1,4 @@
-import MeshProtocol.Model
+import MeshProtocol.Dynamics
 
 /-!
 # An example execution
@@ -61,16 +61,16 @@ theorem actions_no_unlink : (actions s u)[i]? ≠ some (.unlink v) := by
   unfold actions; split <;> rcases i with _ | i <;> simp
 
 theorem events_no_received : (events t v)[j]? ≠ some (.received u m) := by
-  unfold events; split_ifs <;> rcases j with _ | _ | j <;> simp
+  unfold events; by_cases h1 : t = 1 <;> by_cases h2 : t = 2 <;> cases v <;> rcases j with _ | _ | j <;> simp [h1,h2]
 
 theorem events_woke : .woke ∈ events t v ↔ t = 1 := by
-  unfold events; split_ifs <;> simp_all
+  unfold events; by_cases h1 : t = 1 <;> by_cases h2 : t = 2 <;> cases v <;> simp_all
 
 theorem events_contact : .contact u ∈ events t v ↔ t = 1 ∧ v = true ∧ u = false := by
-  unfold events; split_ifs <;> simp_all
+  unfold events; by_cases h1 : t = 1 <;> by_cases h2 : t = 2 <;> cases v <;> simp_all
 
 theorem events_linked : .linked u ∈ events t v ↔ t = 2 ∧ u = !v := by
-  unfold events; split_ifs <;> simp_all
+  unfold events; by_cases h1 : t = 1 <;> by_cases h2 : t = 2 <;> cases v <;> simp_all
 
 /-- The execution described above. -/
 def execution : Execution protocol 1 where
@@ -152,7 +152,7 @@ def execution : Execution protocol 1 where
   once := by
     intro t v i j e hi hj _
     unfold events at hi hj
-    split_ifs at hi hj <;> rcases i with _ | _ | i <;> rcases j with _ | _ | j <;>
+    (by_cases h1 : t = 1 <;> by_cases h2 : t = 2 <;> cases v <;> simp [h1,h2] at hi hj) <;> rcases i with _ | _ | i <;> rcases j with _ | _ | j <;>
       simp at hi hj <;>
       first | (subst hi; cases hj; done) | simp_all
   told_woke := by
@@ -227,8 +227,16 @@ theorem smallNetworksGrow : execution.SmallNetworksGrow 2 3 := by
 theorem freshGroupsSmall : execution.FreshGroupsSmall 2 3 :=
   fun _ _ => ⟨2, by omega, (AtMost.of_list [true, false]).mono fun x _ => by cases x <;> simp⟩
 
-theorem admissible : execution.Admissible 4 2 3 1 0 :=
-  ⟨fewChanges, capablePairsAllowed, enoughCapable, smallNetworksGrow, freshGroupsSmall⟩
+theorem admissible (quiet : Nat → Nat) : execution.Admissible 4 2 3 1 0 quiet := by
+  refine ⟨fewChanges, capablePairsAllowed, enoughCapable, smallNetworksGrow, freshGroupsSmall, ?_⟩
+  intro s t n v _ _ _ x y z hx hy hz
+  have self : ∀ w, execution.Contributor 2 s t v w → execution.Bonded 2 s w w :=
+    fun _ hw => .self (hw.1 s (Nat.le_refl _) (by omega))
+  have eqs : x = y ∨ x = z ∨ y = z := by cases x <;> cases y <;> cases z <;> simp
+  rcases eqs with rfl | rfl | rfl
+  · exact Or.inl (self _ hx)
+  · exact Or.inr (Or.inl (self _ hx))
+  · exact Or.inr (Or.inr (self _ hy))
 
 /-- Bonded nodes are the same node, or it is the tick 2 or later. -/
 theorem bonded_late {t : Nat} : execution.Bonded 2 t u v → u = v ∨ 2 ≤ t := by
@@ -237,8 +245,8 @@ theorem bonded_late {t : Nat} : execution.Bonded 2 t u v → u = v ∨ 2 ≤ t :
   | self _ => exact Or.inl rfl
   | contact hc _ => exact Or.inr (by simp [execution] at hc; omega)
   | back hl _ _ _ _ => exact Or.inr (by simp [execution] at hl; omega)
-  | keep _ _ _ ih => rcases ih with h | h; exacts [Or.inl h, Or.inr (by omega)]
-  | symm _ ih => rcases ih with h | h; exacts [Or.inl h.symm, Or.inr h]
+  | keep _ _ _ ih => exact ih.imp id (fun _ => by omega)
+  | symm _ ih => exact ih.imp Eq.symm id
   | trans _ _ ih1 ih2 =>
     rcases ih1 with h1 | h1
     · rcases ih2 with h2 | h2
