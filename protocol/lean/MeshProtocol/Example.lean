@@ -74,7 +74,7 @@ theorem events_linked : .linked u ∈ events t v ↔ t = 2 ∧ u = !v := by
 
 /-- The execution described above. -/
 def execution : Execution protocol 1 where
-  coins _ _ _ := false
+  bits _ _ _ := false
   capable _ := true
   online t _ := 1 ≤ t
   allowed t u v := 1 ≤ t ∧ u ≠ v

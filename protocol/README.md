@@ -48,7 +48,7 @@ A bond ends only when one of the two nodes goes offline. If w leaves, u and v st
 - open a link to a node whose identifier it has in memory. This works if the pair is allowed and the other node accepts new links;
 - close one of its links, accept or refuse new ones;
 - change its memory;
-- flip fair coins. All coins of all nodes are independent.
+- use random bits: in order to pick a random node from a list, it computes the pick from them. The bits of all nodes and ticks are independent, and each is 0 or 1 with chance one half.
 
 So a node learns an identifier only from a contact or from a packet.
 
@@ -56,18 +56,18 @@ So a node learns an identifier only from a contact or from a packet.
 
 **Nobody reports a loss.** When a neighbour goes offline or a link breaks, the node is not told. It can only notice that nothing arrives any more. But a node knows when it has itself come back online.
 
-**An algorithm** is one function, the same for all nodes: from the memory, the arrived events and the coins to the new memory and the actions. **An execution** is everything that happened in one possible history of the network: the choices of the environment, the coins and the answers of the algorithm.
+**An algorithm** is one function, the same for all nodes: from the memory, the arrived events and the random bits to the new memory and the actions. **An execution** is everything that happened in one possible history of the network: the choices of the environment, the random bits and the answers of the algorithm.
 
 ## 3. What we assume about the environment
 
-No algorithm can help if everything breaks at once. The guarantees hold for every execution in which the following is true. The environment may do the worst that these rules permit. It even sees all the coins in advance, which no real environment can. There is one exception: **which pairs are allowed does not depend on the coins**. Whether two devices can be linked is a fact about the world, and the world does not look at our coins. The forbidden pairs may be anything else, for example whole classes of nodes that cannot reach each other.
+No algorithm can help if everything breaks at once. The guarantees hold for every execution in which the following is true. The environment may do the worst that these rules permit. It even sees all the random bits in advance, which no real environment can. There is one exception: **which pairs are allowed does not depend on the random bits**. Whether two devices can be linked is a fact about the world, and the world does not look at our random bits. The forbidden pairs may be anything else, for example whole classes of nodes that cannot reach each other.
 
 A **change** is one of four events: a node goes offline, a node comes online, a link breaks, a contact is made. The first and the third are **losses**. A change is **near** node v if it happens to v, to a neighbour of v or to a link of v, or if it is a contact between v and another node. For a node that comes online, its neighbours are those it had when it left.
 
 | Assumption | What it says |
 |---|---|
 | **Few changes near one node** | In any T ticks there are at most **k** changes near any one node |
-| **Capable nodes are reachable** | At every tick every online node is forbidden to link with at most **f percent** of the online capable nodes (f < 100). Two ordinary nodes may be forbidden to each other always. The set of nodes is fixed before the run and does not depend on the links that the algorithm opens, or on the coins |
+| **Capable nodes are reachable** | At every tick every online node is forbidden to link with at most **f percent** of the online capable nodes (f < 100). Two ordinary nodes may be forbidden to each other always. The set of nodes is fixed before the run and does not depend on the links that the algorithm opens, or on the random bits |
 | **Enough capable nodes** | At least one node in **a** of every network is capable |
 | **Small networks can grow** | While a network has fewer than **n₀** nodes, but more than one, none of them goes offline and all pairs in it are allowed. n₀ ≥ 2k + 1 |
 | **Nodes are honest** | Every node follows the algorithm. Clocks run at the same speed |
@@ -80,7 +80,7 @@ A **change** is one of four events: a node goes offline, a node comes online, a 
 
 An algorithm is correct for given k, T and Δ if the following is true for every environment that meets the assumptions. Everything is **sure**, except the first requirement: it holds with a chance.
 
-**Connectivity.** Bonded nodes are in one component at every tick, **with chance at least 1 − ε**. The chance is over the coins.
+**Connectivity.** Bonded nodes are in one component at every tick, **with chance at least 1 − ε**. The chance is over the random bits.
 
 *So a node that got a contact joins within T ticks, two networks that got a contact become one, and the number of components never grows because nodes leave. A graph where every node has at least k + 1 links and which is built as described in [What is known](#what-is-known) survives any k losses near each node. The algorithm must rebuild it within T ticks after the losses, with only the knowledge below.*
 
@@ -128,18 +128,20 @@ Written in Lean as `Solvable` in [Model.lean](lean/MeshProtocol/Model.lean):
 
 The speed of repair (m) and the start (n₀) do not depend on Δ or on the size of the network: otherwise the algorithm could choose a very slow environment for itself. Identifiers are ordered, so that nodes can break symmetry.
 
-**Why the algorithm flips coins.** Without coins and with a percent of forbidden pairs the theorem is false. The argument is on paper and is not in Lean:
+**Why the algorithm picks at random.** Without random bits and with a percent of forbidden pairs the theorem is false. The argument is on paper and is not in Lean:
 
 1. An environment that knows the algorithm takes a large network and a new node v with one contact w.
 2. In T ticks v can learn only about polylog(n) identifiers: a packet is small and the number of packets is limited.
 3. That is a tiny part of f percent of the capable nodes, so the environment may forbid exactly these pairs. v stays linked only with w.
 4. Then w goes offline. This is one change near v, allowed if k ≥ 1. Now v is alone, but still bonded with the network.
 
-With coins this does not work: the forbidden pairs are fixed before the coins, so v picks candidates that the environment cannot foresee. A fixed number q of forbidden peers instead of a percent would also work without coins; it is kept in Lean as `FewCapablePairsForbidden` and `Admissible` does not use it.
+With random bits this does not work: the forbidden pairs are fixed before them, so v picks candidates that the environment cannot foresee. A fixed number q of forbidden peers instead of a percent would also work without random bits; it is kept in Lean as `FewCapablePairsForbidden` and `Admissible` does not use it.
 
 **The chance of failure, on paper.** A new node picks m candidates at random among the neighbours of its contact. Each is forbidden to it with chance at most f percent, and it needs k + 1 allowed ones. For f = 50%, k = 3, m = 64 the chance of failing is about 2.4 · 10⁻¹⁵ per joining. For the whole life of the network one adds the chances over all nodes, contacts and ticks up to H, so m must grow as log(n² · H / ε) / log(1 / f). That is O(log n) with a constant that contains log H and log(1 / ε), so it fits into the small view.
 
-**Open, and the likely place of a mistake:** whether the neighbours of the contact are independent enough of the forbidden pairs of the new node. They are chosen by the algorithm, not uniformly in the network, and the forbidden pairs can be correlated. Nobody has proved this.
+**Open, and the likely place of a mistake.** The estimate above assumes that every pick is forbidden to the new node v with chance about f percent, independently of the other picks. That is true only if the neighbours of the contact w look like a random sample of the whole network. They need not. The algorithm links w with nodes it has learned about from its own neighbours, so the neighbours of w may all sit in one region of the network. The environment can then choose a contact w whose neighbours are exactly the nodes forbidden to v (up to f percent of the network can be forbidden to v). Then all the picks of v fail together, v stays linked only with w, and the argument of the previous section works again.
+
+So the theorem is true only if the algorithm keeps the neighbours of every node well mixed: the set of neighbours of any node must contain about the same share of any fixed set of nodes as the whole network does, whatever the environment chooses to do (who joins through whom, who leaves). Nobody has shown that such an algorithm exists. If it does not, the theorem is false and the assumptions must change.
 
 ## What is known
 

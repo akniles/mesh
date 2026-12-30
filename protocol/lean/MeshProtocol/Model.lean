@@ -36,7 +36,7 @@ is a way to write them as bits from which they can be read back. -/
 structure Protocol (Id Msg Mem : Type) where
   /-- The memory at the beginning. A node knows its identifier and whether it is capable. -/
   start : Id → Bool → Mem
-  /-- The memory, what has arrived, and a stream of fair coins that the node flips this tick. -/
+  /-- The memory, what has arrived, and a stream of random bits that the node uses this tick. -/
   step : Mem → List (Event Id Msg) → (Nat → Bool) → Mem × List (Action Id Msg)
   /-- Whether a node with this memory agrees when `u` opens a link. -/
   accepts : Mem → Id → Prop
@@ -57,8 +57,8 @@ structure Protocol (Id Msg Mem : Type) where
 /-- One possible history of the network. The environment chooses who is online,
 which pairs are allowed, the contacts and the delays. The rest follows. -/
 structure Execution (P : Protocol Id Msg Mem) (Δ : Nat) where
-  /-- `coins t v i`: the coin number `i` that node `v` flips at tick `t`. -/
-  coins : Nat → Id → Nat → Bool
+  /-- `bits t v i`: the random bit number `i` that node `v` uses at tick `t`. -/
+  bits : Nat → Id → Nat → Bool
   /-- Capable nodes are fixed from the start and never change. -/
   capable : Id → Bool
   online : Nat → Id → Prop
@@ -84,7 +84,7 @@ structure Execution (P : Protocol Id Msg Mem) (Δ : Nat) where
 
   -- An online node follows the protocol. An offline node only keeps its memory.
   runs : ∀ {t v}, online t v →
-    (memory (t + 1) v, actions t v) = P.step (memory t v) (events t v) (coins t v)
+    (memory (t + 1) v, actions t v) = P.step (memory t v) (events t v) (bits t v)
   sleeps : ∀ {t v}, ¬ online t v → memory (t + 1) v = memory t v ∧ actions t v = []
 
   -- A link lives while the pair is allowed and neither side closes it.
@@ -274,32 +274,32 @@ end Execution
 
 /-! ## Chance -/
 
-/-- All the coins of a run: the coin number `i` of node `v` at tick `t`. -/
+/-- All the random bits of a run: the bit number `i` of node `v` at tick `t`. -/
 abbrev Randomness (Id : Type) := Nat × Id × Nat → Bool
 
-/-- Every coin is fair, and all coins are independent. -/
-noncomputable def fairCoins (Id : Type) : MeasureTheory.Measure (Randomness Id) :=
+/-- Every bit is 0 or 1 with chance one half, and all bits are independent. -/
+noncomputable def randomBits (Id : Type) : MeasureTheory.Measure (Randomness Id) :=
   MeasureTheory.Measure.infinitePi fun _ => ProbabilityTheory.bernoulliMeasure true false ⟨1 / 2, by constructor <;> norm_num⟩
 
-/-- An environment that reacts to the coins. It sees all of them in advance, which is
+/-- An environment that reacts to the random bits. It sees all of them in advance, which is
 more than any real environment can. Only the pairs that are allowed do not depend on
 them: whether two devices can be linked is a fact about the world, and the world does not
-look at our coins. -/
+look at our random bits. -/
 structure Environment (P : Protocol Id Msg Mem) (Δ : Nat) where
   run : Randomness Id → Execution P Δ
-  coins_are_used : ∀ ω t v i, (run ω).coins t v i = ω (t, v, i)
+  bits_are_used : ∀ ω t v i, (run ω).bits t v i = ω (t, v, i)
   allowed_is_fixed : ∀ ω ω₁ t u v, (run ω).allowed t u v ↔ (run ω₁).allowed t u v
 
 namespace Environment
 variable {P : Protocol Id Msg Mem} {Δ : Nat}
 
-/-- Every assumption holds for every outcome of the coins. -/
+/-- Every assumption holds for every outcome of the random bits. -/
 def Admissible (env : Environment P Δ) (k T n₀ a f : Nat) : Prop :=
   ∀ ω, (env.run ω).Admissible k T n₀ a f
 
 /-- The chance that connectivity fails. -/
 noncomputable def failure (env : Environment P Δ) (T H : Nat) (price : Price) : ENNReal :=
-  fairCoins Id {ω | ¬ ((env.run ω).KeepsBonds T H ∧ (env.run ω).ShortPaths T H price.settle price.distance)}
+  randomBits Id {ω | ¬ ((env.run ω).KeepsBonds T H ∧ (env.run ω).ShortPaths T H price.settle price.distance)}
 
 end Environment
 
