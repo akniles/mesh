@@ -2,7 +2,7 @@
 
 This is a candidate algorithm for the [requirements](README.md).
 
-> **Written for the previous text.** It handles several networks that merge, which the [requirements](README.md) no longer ask for (section 4 below can be dropped). It also breaks the new requirement of a small view of the graph: a core node has about a thousand links, far more than c · log₂ n. So this design must change, or be replaced.
+> **The small view.** The [requirements](README.md) allow a node to know c · log₂ n others. In this design a core node knows its group and the cores of D neighbouring groups. The group has O(D · k) nodes, and each core has 5k + 1, so a core node knows O(k · log n) others: this fits, with a large constant (about a thousand for a billion nodes). A reserve node knows 5k + 1. This is an estimate on paper.
 
 > Draft. Only two parts are proved, see [What is proved](#what-is-proved). The rest is a design that may still turn out to be wrong.
 

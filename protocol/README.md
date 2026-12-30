@@ -1,10 +1,10 @@
 # Mesh Protocol: definitions and requirements
 
-Mesh Protocol keeps one network connected while nodes come, go and lose links. No node knows the whole network: each one remembers a small part of it, and this part gets out of date all the time. Nodes learn about changes only from packets, and packets take time.
+Mesh Protocol keeps a network connected while nodes come, go and lose links, and joins networks that find each other. No node knows the whole network: each one remembers a small part of it, and this part gets out of date all the time. Nodes learn about changes only from packets, and packets take time.
 
-This document defines the problem. It says what the network is, what can happen to it, and what an algorithm must guarantee. It does not speak about delivery of data and about several networks that meet: that comes later.
+This document defines the problem. It says what the network is, what can happen to it, and what an algorithm must guarantee. It does not speak about delivery of data: that comes later.
 
-> Draft. [Model.lean](lean/MeshProtocol/Model.lean) still describes the **previous** version of this text (several networks, cost outside the requirements). It will be changed after this text is accepted. It is not known yet whether one algorithm can meet all the requirements.
+> Draft. [Model.lean](lean/MeshProtocol/Model.lean) still describes the **previous** version of this text (cost outside the requirements, no limit on the view). It will be changed after this text is accepted. It is not known yet whether one algorithm can meet all the requirements.
 
 ## 1. The network
 
@@ -18,14 +18,17 @@ This document defines the problem. It says what the network is, what can happen 
 
 **The graph G(t).** Its vertices are the nodes online at t. Its edges are the links at t.
 
-**Member.** The network has members. At the start all nodes are members. Later a node becomes a member in two ways:
+**Component.** A connected component of G(t).
 
-- A new node gets a contact with a member, and for T ticks both stay online and the pair stays allowed. After these ticks the new node is a member.
-- A member that was offline comes back, and for T ticks it stays online and allowed with at least one node that it was linked with when it left. After these ticks it is a member again.
+**Bond.** Two nodes are **bonded** if the protocol must keep them together. A bond appears in three ways:
 
-A member that goes offline stays a member. **n** is the largest number of members that the network has had so far.
+- One of two nodes gets a contact with the other, and the pair stays allowed for T ticks. After them the two are bonded.
+- A node comes back online, and the pair with a node it was linked with when it left stays allowed for T ticks. After them the two are bonded.
+- If at one tick u is bonded with w, and w with v, then u is bonded with v.
 
-There is **one** network. Two separate networks that find each other are not in this version.
+A bond ends only when one of the two nodes goes offline. If w leaves, u and v stay bonded.
+
+**The network of a node** is all nodes bonded with it, and the node itself. Below, **n** is the largest number of nodes that any network has had so far. Two networks that get a contact become one.
 
 ## 2. Who can do what
 
@@ -33,7 +36,7 @@ There is **one** network. Two separate networks that find each other are not in 
 
 - turn a node on or off;
 - allow or forbid a pair. If the pair was linked, the link breaks;
-- make a **contact**: give a node the identifier of another node. This is how a new node enters the network.
+- make a **contact**: give a node the identifier of another node. This is how a new node enters the network, and the only way two components can find each other.
 
 **A node** decides only from its own memory and from what has just arrived. At every tick it can:
 
@@ -60,7 +63,7 @@ A **change** is one of four events: a node goes offline, a node comes online, a 
 |---|---|
 | **Few changes near one node** | In any T ticks there are at most **k** changes near any one node |
 | **Most pairs are allowed** | At every tick every online node has at most k forbidden peers among all other online nodes. The set of nodes is fixed before the run and does not depend on the links that the algorithm opens |
-| **A start with enough nodes** | At the start there are n₀ nodes, n₀ ≥ 2k + 1, and all pairs among them are linked. While the network has fewer than n₀ members, no member goes offline and all pairs among them are allowed |
+| **Small networks can grow** | While a network has fewer than **n₀** nodes, but more than one, none of them goes offline and all pairs in it are allowed. n₀ ≥ 2k + 1 |
 | **Nodes are honest** | Every node follows the algorithm. Clocks run at the same speed |
 
 **Why "near any one node" and not "in the whole network".** If k counted all losses, it would have to grow with the network. Suppose there are a billion nodes, 1% of them leave every hour, and T is a minute. Then k is about 170 thousand. A node with k links can lose all of them, so every node would need more than 170 thousand links. When k counts only the losses near one node, the total number of losses has no limit.
@@ -71,13 +74,17 @@ A **change** is one of four events: a node goes offline, a node comes online, a 
 
 An algorithm is correct for given k, T and Δ if the following is true in every execution that meets the assumptions.
 
-**Connectivity.** At every tick, all online members are in one component.
+**Connectivity.** At every tick, bonded nodes are in one component.
 
-*This is what the maintenance of connectivity is for. A graph where every node has at least k + 1 links and which is built as described in [What is known](#what-is-known) survives any k losses near each node. The algorithm must rebuild it within T ticks after the losses, with only the knowledge below.*
+*So a node that got a contact joins within T ticks, two networks that got a contact become one, and the number of components never grows because nodes leave. A graph where every node has at least k + 1 links and which is built as described in [What is known](#what-is-known) survives any k losses near each node. The algorithm must rebuild it within T ticks after the losses, with only the knowledge below.*
 
-**Short paths.** Between two members that have been online for S(n) ticks there is a path of at most L(n) links. S and L grow no faster than a power of log n.
+**Short paths.** Between two nodes that have been bonded for S(n) ticks there is a path of at most L(n) links. S and L grow no faster than a power of log n.
 
 *This requirement was in the previous version and is not in the task as it was set. It is kept because without it the graph may stay connected as a very long chain. Remove it if it is not needed.*
+
+*Why it takes longer than T: imagine n new nodes that get contacts in a chain, all at the same tick. In one tick a node can learn only what its neighbours know, so the distance along the chain that one link covers can at most double. After T ticks the ends of the chain are still at least n / 2ᵀ links apart, and for a large n this is more than any power of log n.*
+
+*Why the requirements speak of bonds and not of components: imagine two large networks and a contact between them that lasts only two ticks, while messages take longer. This is too short to tell the neighbours about it. Before the link breaks, two other nodes get such a contact, and so on. The two networks are in one component all the time, but no algorithm has a chance to link them reliably.*
 
 **A small view of the graph.** At every tick a node has in memory identifiers of at most **c · log₂ n** other nodes, and it has links only to them. The number c is a constant that the algorithm chooses. Some of these nodes may already be offline or gone, and nobody tells the node about it.
 
@@ -112,22 +119,21 @@ Let us take one moment without time and delays. A set of lost nodes and links is
 
 4. **Groups can be kept almost equal.** Arrange the groups as a cube with D dimensions. In every round each group shares its nodes equally with one neighbour. If a group loses at most a nodes and gets at most b new ones in a round, then after D rounds two groups never differ by more than D(a + b + 1) nodes. It does not matter where the nodes leave and where they come. Proved in Lean: [Balance.lean](lean/MeshProtocol/Balance.lean).
 
-**What is not known:** whether an algorithm exists that meets all the requirements, in particular the small view. The candidate in [ALGORITHM.md](ALGORITHM.md) was designed for the previous text and does not meet the small view: a node of the core has about a thousand links.
+**What is not known:** whether an algorithm exists that meets all the requirements, in particular the small view. The candidate in [ALGORITHM.md](ALGORITHM.md) is the closest: on paper a node has O(k · log n) acquaintances, which fits the small view, but the constant is large and most of it is not checked.
 
 ## What this version leaves out
 
 1. **Delivery of data.** It will use the same network.
-2. **Several networks that meet.** Here there is one network, and a new node enters through a contact.
-3. **Pairs that are often forbidden.** "Most pairs are allowed" is the strongest simplification here. In a real network many pairs may be forbidden for a long time. After the first proof it should be the first to be weakened.
-4. **Hostile nodes.**
-5. **How often the assumptions fail.** In a real network losses are random, and sometimes more than k happen near one node. Measurements must show how rare this is for a given k and T.
+2. **Pairs that are often forbidden.** "Most pairs are allowed" is the strongest simplification here. In a real network many pairs may be forbidden for a long time. After the first proof it should be the first to be weakened.
+3. **Hostile nodes.**
+4. **How often the assumptions fail.** In a real network losses are random, and sometimes more than k happen near one node. Measurements must show how rare this is for a given k and T.
 
 ## When the algorithm is ready
 
 1. **The problem is fixed.** The model, the assumptions and the requirements are written in Lean, and a person has read and accepted them. Lean checks proofs. It cannot check that we prove the right thing.
 2. **The algorithm is one function:** from the memory and the arrived events to the new memory and the actions. Code can be written from it without guessing anything.
 3. **The requirements are proved** for every size of the network and every k, without `sorry` and without axioms of our own.
-4. **The proof is not empty.** Exhibit an execution that meets the assumptions, in which a node joins, a node leaves and a link fails.
+4. **The proof is not empty.** Exhibit an execution that meets the assumptions, in which a node joins, two networks merge, a node leaves and a link fails.
 5. **The price is written as formulas:** c, P, B, S, L and T as functions of k, Δ and n.
 6. **The price is acceptable.** With real numbers, for example a billion nodes, it fits into the budget of a weak device. The budget itself is not chosen yet.
 7. **The assumptions are compared with reality.** A simulation with random losses shows how often more than k happen near one node, and what happens to the network then.
@@ -139,7 +145,6 @@ If a requirement turns out to be impossible, the result is a proof of that and a
 | **Graphs exist** | Graphs that survive every permitted loss exist | Done |
 | **Maintaining connectivity** | The requirements of this document | The text is being agreed. The algorithm is not ready |
 | **Many forbidden pairs** | The same with a weaker "most pairs are allowed". Only after this can the algorithm work in the real internet | |
-| **Several networks that meet** | The same when two networks find each other | |
 | **Hostile nodes** | The same with hostile nodes | |
 
 Every idea for the maintenance of connectivity has to be tested early against the stage with many forbidden pairs. Code of the SDK, formats of packets and encryption are not part of the protocol.
