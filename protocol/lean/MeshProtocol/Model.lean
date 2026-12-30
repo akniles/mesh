@@ -129,11 +129,12 @@ namespace Execution
 variable {P : Protocol Id Msg Mem} {Δ : Nat} (E : Execution P Δ)
 
 /-- Which identifiers a node can use: its own, from contacts, of nodes that linked
-with it, and from messages, and then only as long as its memory holds them. -/
+with it, of the sender of a message, and from messages, and then only as long as its memory holds them. -/
 inductive Knows : Nat → Id → Id → Prop
   | self (t v) : Knows t v v
   | contact : .contact u ∈ E.events t v → Knows t v u
   | linked : .linked u ∈ E.events t v → Knows t v u
+  | sender : .received u m ∈ E.events t v → Knows t v u
   | message : .received w m ∈ E.events t v → u ∈ P.mentions m → Knows t v u
   | remembers : Knows t v u → u ∈ P.held (E.memory (t + 1) v) → Knows (t + 1) v u
 
