@@ -153,6 +153,8 @@ I count what a proof in Lean of `Solvable` needs. The Chernoff bound for a binom
 | Size estimate, caps, constants | probability | 1 500 |
 | The induction over ticks that joins everything | glue | 2 000 |
 
+**Done so far (checked, no `sorry`):** `lean/MeshProtocol/Bricks/Mixing.lean` (846 lines): a lazy walk on a finite weighted graph with conductance at least Φ ≤ 1 has |Pᵗ(x, y) − π(y)| ≤ √(π(y) / π(x)) · (1 − Φ² / 8)ᵗ, and the total variation distance is at most ε after (8 / Φ²) ln(1 / (ε √π(x))) steps. The constant is Φ² / 8, not Φ² / 2 as I wrote in section 7: the lazy walk has half the conductance. `lean/MeshProtocol/Bricks/Azuma.lean` (322 lines): for variables in [0, 1] with conditional mean at most q, the tail of the sum is at most exp(−2 a² / n) (Hoeffding) and at most the Chernoff bound with relative entropy. Both took much less than my estimate (1 168 lines against about 4 500).
+
 About 18 000 lines, which is the work of a research group for months, not of one session. No part is known to be impossible. The parts that are risky are the merge epidemic and the constants.
 
 ## 10. The merge of two large networks, in more detail
