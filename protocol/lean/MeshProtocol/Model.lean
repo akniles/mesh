@@ -1,11 +1,10 @@
 import MeshProtocol.Graph
-import Mathlib.Data.Set.Card
 
 /-!
 # The network in time
 
 The README in Lean: the network, who can do what, the assumptions A1–A3, and the
-requirements R1–R3 and R8. Delivery (R4–R7) is not here yet.
+requirements R1–R3. Cost analysis is independent of correctness. Msg is control traffic.
 **These are the definitions to read. Nothing is proved in this file.**
 
 A4 needs no definition: every node runs the same function `step`.
@@ -41,8 +40,8 @@ structure Protocol (Id Msg Mem : Type) where
   mentions : Msg → List Id
   memBits : Mem → List Bool
   msgBits : Msg → List Bool
-  mem_readable : Function.Injective memBits
-  msg_readable : Function.Injective msgBits
+  mem_readable : ∀ {a b}, memBits a = memBits b → a = b
+  msg_readable : ∀ {a b}, msgBits a = msgBits b → a = b
 
 /-! ## An execution -/
 
@@ -54,7 +53,7 @@ structure Execution (P : Protocol Id Msg Mem) (Δ : Nat) where
   /-- `contact t v u`: at tick `t` node `v` is given the identifier of `u`. -/
   contact : Nat → Id → Id → Prop
   linked : Nat → Id → Id → Prop
-  /-- `opened t u v`: a link between `u` and `v` opens after tick `t`. -/
+  /-- `opened t u v`: a link between `u` and `v` opens at the start of tick `t`. -/
   opened : Nat → Id → Id → Prop
   memory : Nat → Id → Mem
   events : Nat → Id → List (Event Id Msg)
@@ -77,31 +76,40 @@ structure Execution (P : Protocol Id Msg Mem) (Δ : Nat) where
 
   -- A link lives while the pair is allowed and neither side closes it.
   link_next : ∀ t u v, linked (t + 1) u v ↔
-    allowed (t + 1) u v ∧ (linked t u v ∨ opened t u v) ∧
+    allowed (t + 1) u v ∧ (linked t u v ∨ opened (t + 1) u v) ∧
     .unlink v ∉ actions t u ∧ .unlink u ∉ actions t v
 
-  -- A link opens only if one side asked for it at most `Δ` ticks ago and the other
-  -- agrees. If the pair stays allowed and the other keeps agreeing, it does open.
-  opened_asked : ∀ {t u v}, opened t u v → ∃ s, s < t ∧ t ≤ s + Δ ∧
-    ((.link v ∈ actions s u ∧ P.accepts (memory t v) u) ∨
-     (.link u ∈ actions s v ∧ P.accepts (memory t u) v))
-  asked_opens : ∀ {s u v}, .link v ∈ actions s u →
+  -- A completion belongs to a specific action (source, tick, list index).
+  -- Two simultaneous opens still produce only one transition to linked.
+  finish : Id → Nat → Nat → Option Nat
+  opened_iff : ∀ t u v, opened t u v ↔
+    ∃ s i, s < t ∧ t ≤ s + Δ ∧
+      (((actions s u)[i]? = some (.link v) ∧ finish u s i = some t ∧ P.accepts (memory t v) u) ∨
+       ((actions s v)[i]? = some (.link u) ∧ finish v s i = some t ∧ P.accepts (memory t u) v))
+  asked_opens : ∀ {s i u v}, (actions s u)[i]? = some (.link v) →
     (∀ t, s ≤ t → t ≤ s + Δ → allowed t u v ∧ P.accepts (memory t v) u) →
-    ∃ t, s < t ∧ t ≤ s + Δ ∧ opened t u v
+    ∃ t, s < t ∧ t ≤ s + Δ ∧ finish u s i = some t
 
-  -- A message arrives only if it was sent at most `Δ` ticks ago over a link.
-  -- If the link stays, it does arrive.
-  received_sent : ∀ {t u v m}, .received u m ∈ events t v →
-    ∃ s, s < t ∧ t ≤ s + Δ ∧ linked s u v ∧ .send v m ∈ actions s u
-  sent_received : ∀ {s u v m}, .send v m ∈ actions s u →
+  -- Match occurrences, not values: identical control frames are distinct.
+  arrival : Id → Nat → Nat → Option (Nat × Nat)
+  unique_source : ∀ {u s i r h v m t j},
+    (actions s u)[i]? = some (.send v m) → (actions r u)[h]? = some (.send v m) →
+    arrival u s i = some (t, j) → arrival u r h = some (t, j) → s = r ∧ i = h
+  received_sent : ∀ t j u v m, (events t v)[j]? = some (.received u m) ↔
+    ∃ s i, s < t ∧ t ≤ s + Δ ∧ linked s u v ∧ online t v ∧
+      (actions s u)[i]? = some (.send v m) ∧ arrival u s i = some (t, j)
+  sent_received : ∀ {s i u v m}, (actions s u)[i]? = some (.send v m) →
     (∀ t, s ≤ t → t ≤ s + Δ → linked t u v) →
-    ∃ t, s < t ∧ t ≤ s + Δ ∧ .received u m ∈ events t v
+    ∃ t j, s < t ∧ t ≤ s + Δ ∧ arrival u s i = some (t, j)
 
+  initial_events : ∀ v, events 0 v = []
+  once : ∀ t v (i j : Nat) (e : Event Id Msg), (events t v)[i]? = some e → (events t v)[j]? = some e →
+    (∀ u m, e ≠ .received u m) → i = j
   -- Other events tell the truth.
   told_woke : ∀ t v, .woke ∈ events (t + 1) v ↔ online (t + 1) v ∧ ¬ online t v
   told_contact : ∀ t v u, .contact u ∈ events t v ↔ online t v ∧ contact t v u
   told_linked : ∀ t v u, .linked u ∈ events (t + 1) v ↔
-    linked (t + 1) u v ∧ opened t u v
+    linked (t + 1) u v ∧ ¬ linked t u v
 
 namespace Execution
 
@@ -138,10 +146,10 @@ inductive Bonded (T : Nat) : Nat → Id → Id → Prop
   | trans : Bonded T t u v → Bonded T t v w → Bonded T t u w
 
 /-- All nodes bonded with `v`. Below we call them the network of `v`. -/
-def network (T t : Nat) (v : Id) : Set Id := {u | E.Bonded T t v u}
+def network (T t : Nat) (v : Id) : Id → Prop := E.Bonded T t v
 
 /-- No network has ever had more than `n` nodes. -/
-def AtMostNodes (T n t : Nat) : Prop := ∀ s ≤ t, ∀ v, (E.network T s v).encard ≤ n
+def AtMostNodes (T n t : Nat) : Prop := ∀ s ≤ t, ∀ v, AtMost n (E.network T s v)
 
 /-! ## Assumptions -/
 
@@ -164,15 +172,15 @@ def Near (t : Nat) (v : Id) : Change Id → Prop
 
 /-- A1. In any `T` ticks there are at most `k` changes near any one node. -/
 def FewChanges (k T : Nat) : Prop := ∀ t v,
-  {c : Nat × Change Id | t ≤ c.1 ∧ c.1 < t + T ∧ E.Near c.1 v c.2}.encard ≤ k
+  AtMost k (fun c : Nat × Change Id => t ≤ c.1 ∧ c.1 < t + T ∧ E.Near c.1 v c.2)
 
-/-- A2. A node is not allowed to link with at most `k` nodes of its component. -/
-def MostPairsAllowed (k : Nat) : Prop := ∀ t v,
-  {u | u ≠ v ∧ Path (E.linked t) v u ∧ ¬ E.allowed t v u}.encard ≤ k
+/-- A2. At most `k` forbidden peers among all other online devices. -/
+def MostPairsAllowed (k : Nat) : Prop := ∀ t v, E.online t v →
+  AtMost k (fun u => u ≠ v ∧ E.online t u ∧ ¬ E.allowed t v u)
 
 /-- A3. Nothing is taken from a network of 2 to `n₀ - 1` nodes. -/
 def SmallNetworksGrow (T n₀ : Nat) : Prop := ∀ t u v,
-  E.Bonded T t u v → u ≠ v → (E.network T t v).encard < n₀ → E.allowed (t + 1) u v
+  E.Bonded T t u v → u ≠ v → (∃ n < n₀, AtMost n (E.network T t v)) → E.allowed (t + 1) u v
 
 /-! ## Requirements -/
 
@@ -190,38 +198,72 @@ def ShortPaths (T : Nat) (S L : Nat → Nat) : Prop := ∀ n t u v,
   (∀ s, t ≤ s → s ≤ t + S n → E.Bonded T s u v) →
   Within (E.linked (t + S n)) (L n) u v
 
-/-- Bits that the node sends and receives at one tick. -/
-def traffic (t : Nat) (v : Id) : Nat :=
-  ((E.actions t v).map fun
-    | .send _ m => (P.msgBits m).length
-    | _ => 0).sum +
-  ((E.events t v).map fun
-    | .received _ m => (P.msgBits m).length
-    | _ => 0).sum
-
-/-- R8, without computation: a function in Lean has no running time. -/
-def KeepsLimits (T : Nat) (links memory traffic : Nat → Nat) : Prop := ∀ n t v,
-  E.AtMostNodes T n (t + T) →
-  {u | E.linked t v u}.encard ≤ links n ∧
-  (P.memBits (E.memory t v)).length ≤ memory n ∧
-  ((List.range T).map fun i => E.traffic (t + i) v).sum ≤ traffic n
+/-- The same environment restrictions apply to correctness and cost. -/
+def Admissible (k T n₀ : Nat) : Prop :=
+  E.FewChanges k T ∧ E.MostPairsAllowed k ∧ E.SmallNetworksGrow T n₀
 
 end Execution
 
-/-- What the protocol costs, as functions of the number of nodes. -/
-structure Price where
-  settling : Nat → Nat  -- S
-  distance : Nat → Nat  -- L
-  links : Nat → Nat     -- d
-  memory : Nat → Nat    -- M
-  traffic : Nat → Nat   -- B
+def Polylog (f : Nat → Nat) : Prop :=
+  ∃ a p : Nat, ∀ n : Nat, f n ≤ a * (1 + Nat.log2 n) ^ p
 
-/-- The goal of M2: whatever the environment does within the assumptions, the
-protocol meets R1–R3 and R8. How the price must grow is said in the README. -/
-def Protocol.KeepsNetworks (P : Protocol Id Msg Mem) (k Δ T n₀ : Nat) (price : Price) : Prop :=
-  ∀ E : Execution P Δ,
-    E.FewChanges k T → E.MostPairsAllowed k → E.SmallNetworksGrow T n₀ →
-    E.NoGuessing ∧ E.KeepsBonds T ∧ E.ShortPaths T price.settling price.distance ∧
-    E.KeepsLimits T price.links price.memory price.traffic
+/-- R1–R3. No resource estimate is a premise of connectivity. -/
+def Protocol.KeepsNetworks (P : Protocol Id Msg Mem) (k Δ T n₀ : Nat)
+    (S L : Nat → Nat) : Prop :=
+  Polylog S ∧ Polylog L ∧ ∀ E : Execution P Δ, E.Admissible k T n₀ →
+    E.NoGuessing ∧ E.KeepsBonds T ∧ E.ShortPaths T S L
+
+/-- Implementation-specific accounting, fixed before quantifying over runs.
+Lean functions have no intrinsic operation count. Include acceptance checks,
+failed attempts, transport overhead and buffers not encoded in Mem. -/
+structure Meter (P : Protocol Id Msg Mem) (Δ : Nat) where
+  operations : Execution P Δ → Nat → Id → Nat
+  extraBits : Execution P Δ → Nat → Id → Nat
+  bufferBits : Execution P Δ → Nat → Id → Nat
+
+structure Cost where
+  links : Nat
+  memory : Nat
+  traffic : Nat
+  computation : Nat
+
+/-- Arguments in order: network size, local change bound, window, delay, ID bits. -/
+abbrev Estimate := Nat → Nat → Nat → Nat → Nat → Cost
+
+namespace Execution
+variable {P : Protocol Id Msg Mem} {Δ : Nat} (E : Execution P Δ)
+
+/-- One tag and one peer identifier per control action or network event.
+A wake or external introduction is local. Repeated actions count separately. -/
+def traffic (meter : Meter P Δ) (width t : Nat) (v : Id) : Nat :=
+  ((E.actions t v).map fun
+    | .send _ m => 2 + width + (P.msgBits m).length
+    | _ => 2 + width).sum +
+  ((E.events t v).map fun
+    | .received _ m => 2 + width + (P.msgBits m).length
+    | .linked _ => 2 + width
+    | _ => 0).sum + meter.extraBits E t v
+
+def window (f : Nat → Nat) (t T : Nat) : Nat :=
+  ((List.range T).map fun i => f (t + i)).sum
+
+/-- Instantaneous peaks and sliding windows ending at tick t, inclusive.
+A future merge cannot inflate the budget for an earlier tick. -/
+def WithinCost (meter : Meter P Δ) (width T : Nat) (bound : Nat → Cost) : Prop :=
+  ∀ n t v, E.AtMostNodes T n t →
+    AtMost (bound n).links (E.linked t v) ∧
+    (P.memBits (E.memory t v)).length + meter.bufferBits E t v ≤ (bound n).memory ∧
+    (T ≤ t + 1 →
+      window (fun i => E.traffic meter width i v) (t + 1 - T) T ≤ (bound n).traffic ∧
+      window (fun i => meter.operations E i v) (t + 1 - T) T ≤ (bound n).computation)
+
+end Execution
+
+/-- Independent analysis obligation, including the most expensive device. -/
+def Protocol.CostBound (P : Protocol Id Msg Mem) (k Δ T n₀ width : Nat)
+    (meter : Meter P Δ) (estimate : Estimate) : Prop :=
+  (∃ encode : Id → Fin width → Bool, ∀ {a b}, encode a = encode b → a = b) ∧
+  ∀ E : Execution P Δ, E.Admissible k T n₀ →
+    E.WithinCost meter width T (fun n => estimate n k T Δ width)
 
 end Mesh

@@ -1,6 +1,6 @@
 # Mesh Protocol: the algorithm
 
-This is the solution we are working on for the first part of the [requirements](README.md): connectivity, R1–R3 and R8. Delivery comes later and will use the same structure.
+This candidate algorithm maintains connected components under [R1–R3](README.md). Its cost is evaluated per device.
 
 > Draft. Only two parts are proved, see [What is proved](#what-is-proved). The rest is a design that may still turn out to be wrong.
 
