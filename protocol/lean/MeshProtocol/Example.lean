@@ -19,7 +19,7 @@ namespace Example
 /-- A node that is given a contact asks for a link with it, and does nothing else. -/
 def protocol : Protocol Bool Unit Unit where
   start _ _ := ()
-  step _ events := ((), events.filterMap fun e => match e with
+  step _ events _ := ((), events.filterMap fun e => match e with
     | Event.contact u => some (Action.link u)
     | _ => none)
   accepts _ _ := True
@@ -74,6 +74,7 @@ theorem events_linked : .linked u ∈ events t v ↔ t = 2 ∧ u = !v := by
 
 /-- The execution described above. -/
 def execution : Execution protocol 1 where
+  coins _ _ _ := false
   capable _ := true
   online t _ := 1 ≤ t
   allowed t u v := 1 ≤ t ∧ u ≠ v

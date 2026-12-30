@@ -1,4 +1,6 @@
 import Mathlib.Order.Defs.LinearOrder
+import Mathlib.Probability.ProductMeasure
+import Mathlib.Probability.Distributions.Bernoulli
 import MeshProtocol.Graph
 
 /-!
@@ -34,7 +36,8 @@ is a way to write them as bits from which they can be read back. -/
 structure Protocol (Id Msg Mem : Type) where
   /-- The memory at the beginning. A node knows its identifier and whether it is capable. -/
   start : Id → Bool → Mem
-  step : Mem → List (Event Id Msg) → Mem × List (Action Id Msg)
+  /-- The memory, what has arrived, and a stream of fair coins that the node flips this tick. -/
+  step : Mem → List (Event Id Msg) → (Nat → Bool) → Mem × List (Action Id Msg)
   /-- Whether a node with this memory agrees when `u` opens a link. -/
   accepts : Mem → Id → Prop
   /-- The identifiers written in a message. -/
@@ -54,6 +57,8 @@ structure Protocol (Id Msg Mem : Type) where
 /-- One possible history of the network. The environment chooses who is online,
 which pairs are allowed, the contacts and the delays. The rest follows. -/
 structure Execution (P : Protocol Id Msg Mem) (Δ : Nat) where
+  /-- `coins t v i`: the coin number `i` that node `v` flips at tick `t`. -/
+  coins : Nat → Id → Nat → Bool
   /-- Capable nodes are fixed from the start and never change. -/
   capable : Id → Bool
   online : Nat → Id → Prop
@@ -79,7 +84,7 @@ structure Execution (P : Protocol Id Msg Mem) (Δ : Nat) where
 
   -- An online node follows the protocol. An offline node only keeps its memory.
   runs : ∀ {t v}, online t v →
-    (memory (t + 1) v, actions t v) = P.step (memory t v) (events t v)
+    (memory (t + 1) v, actions t v) = P.step (memory t v) (events t v) (coins t v)
   sleeps : ∀ {t v}, ¬ online t v → memory (t + 1) v = memory t v ∧ actions t v = []
 
   -- A link lives while the pair is allowed and neither side closes it.
@@ -267,23 +272,57 @@ def WithinLimits (T H : Nat) (price : Price) : Prop := ∀ n t v, t < H → E.At
 
 end Execution
 
-/-- The goal: whatever the environment does within the assumptions, the algorithm keeps
-the networks together, with the paths and the limits of the price. -/
-def Protocol.KeepsNetworks (P : Protocol Id Msg Mem) (k Δ T n₀ a f H : Nat) (price : Price) : Prop :=
+/-! ## Chance -/
+
+/-- All the coins of a run: the coin number `i` of node `v` at tick `t`. -/
+abbrev Randomness (Id : Type) := Nat × Id × Nat → Bool
+
+/-- Every coin is fair, and all coins are independent. -/
+noncomputable def fairCoins (Id : Type) : MeasureTheory.Measure (Randomness Id) :=
+  MeasureTheory.Measure.infinitePi fun _ => ProbabilityTheory.bernoulliMeasure true false ⟨1 / 2, by constructor <;> norm_num⟩
+
+/-- An environment that reacts to the coins. It sees all of them in advance, which is
+more than any real environment can. Only the pairs that are allowed do not depend on
+them: whether two devices can be linked is a fact about the world, and the world does not
+look at our coins. -/
+structure Environment (P : Protocol Id Msg Mem) (Δ : Nat) where
+  run : Randomness Id → Execution P Δ
+  coins_are_used : ∀ ω t v i, (run ω).coins t v i = ω (t, v, i)
+  allowed_is_fixed : ∀ ω ω₁ t u v, (run ω).allowed t u v ↔ (run ω₁).allowed t u v
+
+namespace Environment
+variable {P : Protocol Id Msg Mem} {Δ : Nat}
+
+/-- Every assumption holds for every outcome of the coins. -/
+def Admissible (env : Environment P Δ) (k T n₀ a f : Nat) : Prop :=
+  ∀ ω, (env.run ω).Admissible k T n₀ a f
+
+/-- The chance that connectivity fails. -/
+noncomputable def failure (env : Environment P Δ) (T H : Nat) (price : Price) : ENNReal :=
+  fairCoins Id {ω | ¬ ((env.run ω).KeepsBonds T H ∧ (env.run ω).ShortPaths T H price.settle price.distance)}
+
+end Environment
+
+/-- The goal. Whatever the environment does within the assumptions:
+- the limits of a node hold always, and no identifier is guessed;
+- connectivity fails with chance at most `ε`. -/
+def Protocol.KeepsNetworks (P : Protocol Id Msg Mem) (k Δ T n₀ a f H : Nat) (ε : ENNReal)
+    (price : Price) : Prop :=
   2 * k + 1 ≤ n₀ ∧ Polylog price.settle ∧ Polylog price.distance ∧ Polylog price.memory ∧
   Polylog price.peak ∧ Polylog price.window ∧
-  ∀ E : Execution P Δ, E.Admissible k T n₀ a f →
-    E.NoGuessing ∧ E.KeepsBonds T H ∧ E.ShortPaths T H price.settle price.distance ∧
-    E.WithinLimits T H price
+  ∀ env : Environment P Δ, env.Admissible k T n₀ a f →
+    (∀ ω, (env.run ω).NoGuessing ∧ (env.run ω).WithinLimits T H price) ∧
+    env.failure T H price ≤ ε
 
 /-- **The theorem of this stage.** Whatever the numbers of changes (k), of capable
 nodes (a) and of forbidden pairs (f), there are a speed of repair (m delays) and a
 size of the start (n₀) such that, for every delay Δ and every end of time H, there is
-an algorithm that keeps the networks together within the limits of its price.
+an algorithm that keeps the networks together within the limits of its price, with a chance of failure of at most ε.
 
 The speed and the start do not depend on the delay or on the size of the network. -/
 def Solvable (Id : Type) [LinearOrder Id] : Prop :=
-  ∀ k a f : Nat, ∃ m n₀ : Nat, ∀ Δ H : Nat, ∃ (Msg Mem : Type) (P : Protocol Id Msg Mem) (price : Price),
-    P.KeepsNetworks k Δ (m * Δ) n₀ a f H price
+  ∀ k a f : Nat, f < 100 → ∀ ε : ENNReal, 0 < ε → ∃ m n₀ : Nat, ∀ Δ H : Nat,
+    ∃ (Msg Mem : Type) (P : Protocol Id Msg Mem) (price : Price),
+      P.KeepsNetworks k Δ (m * Δ) n₀ a f H ε price
 
 end Mesh

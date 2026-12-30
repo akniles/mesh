@@ -4,6 +4,8 @@ This is a candidate algorithm for the [requirements](README.md).
 
 > **The small view.** The [requirements](README.md) allow a node to know c · log₂ n others. In this design a core node knows its group and the cores of D neighbouring groups. The group has O(D · k) nodes, and each core has 5k + 1, so a core node knows O(k · log n) others: this fits, with a large constant (about a thousand for a billion nodes). A reserve node knows 5k + 1. This is an estimate on paper.
 
+> **Coins.** The requirements now allow the algorithm to flip coins, and connectivity holds with chance 1 − ε. This design is deterministic. Where it chooses who joins a group or who is linked with whom, the choice must become random, so that forbidden pairs cannot be aimed at it. This is not done yet.
+
 > Draft. Only two parts are proved, see [What is proved](#what-is-proved). The rest is a design that may still turn out to be wrong.
 
 ## The idea
