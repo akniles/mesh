@@ -4,7 +4,9 @@ Mesh Protocol keeps a network connected while nodes come, go and lose links, and
 
 This document defines the problem. It says what the network is, what can happen to it, and what an algorithm must guarantee. It does not speak about delivery of data: that comes later.
 
-> Draft. [Model.lean](lean/MeshProtocol/Model.lean) still describes the **previous** version of this text (cost outside the requirements, no limit on the view). It will be changed after this text is accepted. It is not known yet whether one algorithm can meet all the requirements.
+The text is written in Lean in [Model.lean](lean/MeshProtocol/Model.lean): the network in time, the assumptions, the requirements (`Protocol.KeepsNetworks`) and the price (`Price`). These are definitions, not proofs that an algorithm meets them.
+
+> Draft. It is not known yet whether one algorithm can meet all the requirements. See [What is known](#what-is-known).
 
 ## 1. The network
 
@@ -13,6 +15,8 @@ This document defines the problem. It says what the network is, what can happen 
 **Node.** Every node has an identifier that never changes. A node is **online** or **offline**. An offline node does nothing, but keeps its memory.
 
 **Allowed pair.** At every tick, some pairs of online nodes are allowed to be linked. The environment decides which, for whatever reason. A pair has no direction.
+
+**Capable and ordinary nodes.** Every node is either **capable** or **ordinary**, from the start and for ever. A capable node is one that others can reach: how it comes to be so does not matter to the protocol. A node knows its own kind, and learns the kind of others only from packets.
 
 **Link.** An allowed pair that uses this possibility. Packets move only along links.
 
@@ -62,13 +66,14 @@ A **change** is one of four events: a node goes offline, a node comes online, a 
 | Assumption | What it says |
 |---|---|
 | **Few changes near one node** | In any T ticks there are at most **k** changes near any one node |
-| **Most pairs are allowed** | At every tick every online node has at most k forbidden peers among all other online nodes. The set of nodes is fixed before the run and does not depend on the links that the algorithm opens |
+| **Capable nodes are reachable** | At every tick every online node has at most k forbidden peers among the online capable nodes. Two ordinary nodes may be forbidden to each other always. The set of nodes is fixed before the run and does not depend on the links that the algorithm opens |
+| **Enough capable nodes** | At least one node in **a** of every network is capable |
 | **Small networks can grow** | While a network has fewer than **n₀** nodes, but more than one, none of them goes offline and all pairs in it are allowed. n₀ ≥ 2k + 1 |
 | **Nodes are honest** | Every node follows the algorithm. Clocks run at the same speed |
 
 **Why "near any one node" and not "in the whole network".** If k counted all losses, it would have to grow with the network. Suppose there are a billion nodes, 1% of them leave every hour, and T is a minute. Then k is about 170 thousand. A node with k links can lose all of them, so every node would need more than 170 thousand links. When k counts only the losses near one node, the total number of losses has no limit.
 
-**Why "most pairs are allowed" is a global limit.** If it were a limit inside the current component, opening a new link would change the component and could break the assumption that the proof stands on. Only the physical possibility is dense: a node still has to learn an identifier and open the link.
+**Why this is a limit on capable nodes, and a global one.** In a real network most pairs of nodes cannot be linked, so the assumption speaks only about the pairs that can. Two ordinary nodes never need a link: every node must be able to reach nearly all capable nodes. If the limit were inside the current component, opening a new link would change the component and could break the assumption that the proof stands on. Only the physical possibility is dense: a node still has to learn an identifier and open the link. The fewer capable nodes there are (the larger a is), the more every one of them has to carry.
 
 ## 4. Requirements
 
@@ -97,7 +102,7 @@ An algorithm is correct for given k, T and Δ if the following is true in every 
 - in one tick it sends and receives at most **P(n)** packets (the **peak**);
 - in any T ticks it sends and receives at most **B(n)** packets.
 
-P and B grow no faster than a power of log n. A packet is a packet whatever its size; the size of one packet is limited by a constant, so that bits are limited too. Setup of links and repeated attempts count.
+P and B grow no faster than a power of log n. A packet is a packet whatever its size; the size of one packet is limited by a constant of the algorithm, so that bits are limited too. Setup of links and repeated attempts count.
 
 Computation of a node is not limited separately yet: in one tick it is limited through the packets. If this turns out to be too weak, a separate limit will be added.
 
@@ -128,7 +133,7 @@ Let us take one moment without time and delays. A set of lost nodes and links is
 ## What this version leaves out
 
 1. **Delivery of data.** It will use the same network.
-2. **Pairs that are often forbidden.** "Most pairs are allowed" is the strongest simplification here. In a real network many pairs may be forbidden for a long time. After the first proof it should be the first to be weakened.
+2. **Capable nodes that cannot reach each other.** Here capable nodes reach nearly all capable nodes. This is the strongest simplification left, and after the first proof it should be the first to be weakened.
 3. **Hostile nodes.**
 4. **How often the assumptions fail.** In a real network losses are random, and sometimes more than k happen near one node. Measurements must show how rare this is for a given k and T.
 
@@ -148,7 +153,7 @@ If a requirement turns out to be impossible, the result is a proof of that and a
 |---|---|---|
 | **Graphs exist** | Graphs that survive every permitted loss exist | Done |
 | **Maintaining connectivity** | The requirements of this document | The text is being agreed. The algorithm is not ready |
-| **Many forbidden pairs** | The same with a weaker "most pairs are allowed". Only after this can the algorithm work in the real internet | |
+| **Fewer allowed pairs** | The same when capable nodes cannot reach each other either, with a weaker "capable nodes are reachable". Only after this can the algorithm work in the real internet | |
 | **Hostile nodes** | The same with hostile nodes | |
 
-Every idea for the maintenance of connectivity has to be tested early against the stage with many forbidden pairs. Code of the SDK, formats of packets and encryption are not part of the protocol.
+Every idea for the maintenance of connectivity has to be tested early against the stage with fewer allowed pairs. Code of the SDK, formats of packets and encryption are not part of the protocol.

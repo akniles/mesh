@@ -90,11 +90,11 @@ These are estimates on paper for the worst environment, with b = 1 and without m
 
 **What this means.** The links of a core node grow only as log n, but a thousand is too many for a phone. A phone should be in the reserve. In a group of 300 nodes, 1 node of 19 is in the core. This number should go down: most of the size of a group is a stock for the worst environment.
 
-## How this fits the real internet (M4)
+## Capable and ordinary nodes
 
-In the real internet many pairs of nodes cannot be linked, and A2 will be weakened. The core and the reserve are made for this. **Two reserve nodes never need a link with each other.** It is enough that every node can link with nearly all nodes that are able to be in a core.
+The requirements say that many pairs of nodes cannot be linked: only capable nodes must be reachable. The core and the reserve are made for this. **Two reserve nodes never need a link with each other.** Cores consist of capable nodes only.
 
-The groups must then share two kinds of nodes separately: those that are able to be in a core, and the others. Every group needs at least F of the first kind. The fewer such nodes there are in the network, the larger the groups and the more links in the core. With one such node of twenty, a group has about 3000 nodes. This is only an estimate, but it shows that the idea does not break at once.
+The groups must then share two kinds of nodes separately: capable ones and ordinary ones. Every group needs at least F of the first kind. The fewer capable nodes there are in the network, the larger the groups and the more links in the core. With one capable node of twenty, a group has about 3000 nodes. This is only an estimate, but it shows that the idea does not break at once.
 
 ## What is proved
 
