@@ -111,4 +111,26 @@ theorem BridgeMail.targetBound (m : BridgeMail w e contact ns calls g t)
   · exact live
   · exact listedLive u y live h
 
+/-- One pool pays for both incoming bridge calls and retained links.
+Count a peer only once even if it both calls and stays linked. A per-target
+call count follows when each sender dials a given ID at most once per round.
+The target need not survive the transition, or even be online for an attempt. -/
+theorem bridgePartners (b : Bool) (s : Roster w (fun x => g x = b) t) (ord : Sorted s)
+    (anchor : g (z b) = b) (positive : 0 < p) (width : 2*p ≤ r+1)
+    (layout : ∀ d, ∀ q : Roster w (fun x => g x = b) (t+d), Sorted q →
+      Accurate q e ns ∧ covers (q.graph e) q.n r)
+    (simple : ∀ u x, ¬ e u x x) (d : Nat)
+    (src : ∀ x y, w.live (t+d) x → (y ∈ calls (t+d) x ∨
+      (w.live (t+d) y ∧ g x ≠ g y ∧ e (t+d) x y)) → Seen w ns g z t p r d x)
+    (xs : List Nat) (nd : xs.Nodup)
+    (batch : ∀ x ∈ xs, g x = b ∧ w.live (t+d) x ∧ ∃ y, y ∈ calls (t+d) x ∨
+      (w.live (t+d) y ∧ g x ≠ g y ∧ e (t+d) x y)) : xs.length ≤ 2*p := by
+  apply exposureBound s ord anchor positive width layout simple d xs nd
+  intro x hx
+  obtain ⟨eq,lx,y,h⟩ := batch x hx
+  have seen := src x y lx h
+  unfold Seen at seen
+  rw [eq] at seen
+  exact ⟨seen,lx⟩
+
 end Mesh.Band.Roster
