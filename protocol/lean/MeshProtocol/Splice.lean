@@ -392,4 +392,87 @@ theorem arcLoss {w : Mesh.World α} {E : Nat → α → α → Prop}
   exact starLoss pos budget z arc unique live start
     (fun i hi => span z mem i hi (w.earlier (by omega) live))
 
+/-- The first four rounds leave surviving links alone. No constraint
+on the fifth successor is needed to charge the last departures. -/
+def Hold (w : Mesh.World α) (E : Nat → α → α → Prop) (t : Nat) : Prop :=
+  ∀ i < 4, ∀ x y, E (t+i) x y → w.live (t+i+1) x → w.live (t+i+1) y → E (t+i+1) x y
+
+theorem Hold.untilSwitch {w : Mesh.World α} {E : Nat → α → α → Prop} {t : Nat}
+    (keep : Hold w E t) {x y : α} (edge : E t x y) (i : Nat) (hi : i < 5)
+    (a : w.live (t+i) x) (b : w.live (t+i) y) : E (t+i) x y := by
+  induction i with
+  | zero => exact edge
+  | succ i ih =>
+    exact keep i (by omega) x y (ih (by omega) (w.earlier (by omega) a)
+      (w.earlier (by omega) b)) a b
+
+open Classical in
+/-- One side of a frozen plan, in either reading direction. Only the
+initial band and ordinary retention matter. The origin may be the first
+entry of the arc, as in a reversed remote segment. -/
+theorem bandLoss {w : Mesh.World α} {E : Nat → α → α → Prop}
+    {W k t H h : Nat} (pos : 0 < W) (budget : w.Budget E W k) (keep : Hold w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (x : α) (arc : List α) (unique : arc.Nodup) (size : arc.length ≤ H)
+    (reader : w.live (t+5) x) (start : ∀ y ∈ arc, w.live t y)
+    (near : ∀ y ∈ arc.take h, y ≠ x → E t x y)
+    (band : ∀ i j (a : i < arc.length) (b : j < arc.length),
+      i ≤ j+h → j ≤ i+h → arc[j] ≠ arc[i] → E t arc[i] arc[j]) :
+    arc.length ≤ (arc.filter fun y => decide (w.live (t+5) y)).length + 5*k := by
+  by_cases short : arc.length ≤ h
+  · rw [List.take_of_length_le short] at near
+    exact starLoss pos budget x arc unique reader start fun i hi y hy ne =>
+      keep.untilSwitch (near y hy ne) i hi (w.earlier (by omega) reader)
+  let mids := (arc.take h).drop (arc.length-h)
+  have sub : mids.Sublist (arc.take h) := List.drop_sublist _ _
+  have all := sub.trans (List.take_sublist h arc)
+  have many : 5*k < mids.length := by
+    simp only [mids, List.length_drop, List.length_take]
+    omega
+  apply arcLoss pos budget x arc mids unique (unique.sublist all) reader start all.subset many
+  · exact fun i hi y hy ne => keep.untilSwitch (near y (sub.subset hy) ne) i hi
+      (w.earlier (by omega) reader)
+  intro z hz r hr live y hy ne now
+  apply keep.untilSwitch _ r hr live now
+  obtain ⟨i, hi, eq⟩ := List.mem_iff_getElem.mp hz
+  obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hy
+  unfold mids at eq hi
+  rw [List.getElem_drop, List.getElem_take] at eq
+  rw [List.length_drop, List.length_take] at hi
+  subst z
+  exact band _ _ _ hj (by omega) (by omega) ne
+
+open Classical in
+/-- Initial links for one contiguous piece of the old cycle. -/
+structure Piece (w : Mesh.World α) (E : Nat → α → α → Prop) (t h : Nat)
+    (x : α) (arc : List α) : Prop where
+  unique : arc.Nodup
+  reader : w.live (t+5) x
+  start : ∀ y ∈ arc, w.live t y
+  near : ∀ y ∈ arc.take h, y ≠ x → E t x y
+  band : ∀ i j (a : i < arc.length) (b : j < arc.length),
+    i ≤ j+h → j ≤ i+h → arc[j] ≠ arc[i] → E t arc[i] arc[j]
+
+open Classical in
+/-- A short remote segment can split the local contribution in two.
+Rejoin those parts before charging losses to avoid paying twice. -/
+theorem spliceReserve {w : Mesh.World α} {E : Nat → α → α → Prop}
+    {W k t H h : Nat} (pos : 0 < W) (budget : w.Budget E W k) (keep : Hold w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (x z : α) (peers pre remote post : List α) (linked : α → Bool)
+    (split : peers.take H = pre ++ remote ++ post)
+    (home : Piece w E t h x (pre ++ post)) (away : Piece w E t h z remote)
+    (links : ∀ y ∈ peers.take H, linked y = decide (w.live (t+5) y)) :
+    Covers H h ((peers.take H).filter linked) (peers.filter fun y => decide (w.live (t+5) y)) := by
+  apply afterSwitch _ _ _ _ _ (by omega) links
+  rw [List.filter_congr links, split]
+  have len := congrArg List.length split
+  simp only [List.length_take, List.length_append] at len
+  have a := bandLoss pos budget keep width radius x (pre ++ post) home.unique
+    (by rw [List.length_append]; omega) home.reader home.start home.near home.band
+  have b := bandLoss pos budget keep width radius z remote away.unique
+    (by omega) away.reader away.start away.near away.band
+  simp only [List.filter_append, List.length_append] at a ⊢
+  omega
+
 end MeshProtocol.Splice
