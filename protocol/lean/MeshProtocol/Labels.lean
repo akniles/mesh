@@ -80,4 +80,74 @@ theorem classifyNext (cur : Accurate s.next e ns)
     · exact Or.inr h
     · exact Or.inr (reciprocal prev h)
 
+/-- An initial one-way call need not appear in the receiver's call log.
+Intersecting the link report with the prepared archive works even if the
+archive still contains departed members. -/
+theorem archiveStart (links archive : Nat → List Nat)
+    (observe : ∀ x, side x → w.live t x → (links x).Nodup ∧ ∀ y,
+      y ∈ links x ↔ w.live t y ∧ e t x y ∧ e t y x)
+    (known : ∀ x y, side x → w.live t x → w.live t y → (y ∈ archive x ↔ side y))
+    (record : ∀ x, side x → w.live t x →
+      ns t x = (links x).filter (archive x).contains) : Accurate s e ns := by
+  intro i hi
+  let x := s.name i
+  obtain ⟨sx, lx⟩ := (s.members x).mp ⟨i, hi, rfl⟩
+  obtain ⟨nd, seen⟩ := observe x sx lx
+  rw [record x sx lx]
+  refine ⟨nd.filter _, ?_⟩
+  intro y
+  simp only [List.mem_filter, List.contains_iff_mem, seen]
+  constructor
+  · rintro ⟨⟨ly, edges⟩, mem⟩
+    obtain ⟨j, hj, rfl⟩ := (s.members y).mpr ⟨(known x y sx lx ly).mp mem, ly⟩
+    exact ⟨j, hj, rfl, edges⟩
+  · rintro ⟨j, hj, rfl, edges⟩
+    obtain ⟨sy, ly⟩ := (s.members _).mp ⟨j, hj, rfl⟩
+    exact ⟨⟨ly, edges⟩, (known x _ sx lx ly).mpr sy⟩
+
+private theorem internal (acc : Accurate s e ns) {v y : Nat}
+    (sv : side v) (lv : w.live t v) (mem : y ∈ ns t v) : side y := by
+  obtain ⟨i, hi, rfl⟩ := (s.members v).mpr ⟨sv, lv⟩
+  obtain ⟨j, hj, eq, _⟩ := ((acc i hi).2 y).mp mem
+  exact ((s.members y).mp ⟨j, hj, eq⟩).1
+
+/-- Track both sides together. No packet purity or list accuracy is
+assumed after the first two snapshots of the repair pipeline. -/
+theorem maintain {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
+    (wide : 3*k+1 ≤ r) (group : Nat → Bool)
+    (seed : ∀ b : Bool, ∃ a : Roster w (fun x => group x = b) t,
+      Sorted a ∧ Accurate a e ns ∧ Accurate a.next e ns ∧
+      covers (a.graph e) a.n r ∧ covers (a.next.graph e) a.next.n r)
+    (links calls : Nat → Nat → List Nat)
+    (observe : ∀ u ≥ t, ∀ x, w.live (u+2) x → (links (u+2) x).Nodup ∧ ∀ y,
+      y ∈ links (u+2) x ↔ x ≠ y ∧ w.live (u+2) y ∧ e (u+2) x y ∧ e (u+2) y x)
+    (dial : ∀ u ≥ t, ∀ x y, w.live (u+2) x →
+      (y ∈ calls (u+1) x ↔ request w ns u r x y))
+    (record : ∀ u ≥ t, ∀ x, w.live (u+2) x →
+      ns (u+2) x = classify (links (u+2) x) (ns (u+1) x) (calls (u+1) x))
+    (simple : ∀ u ≥ t, ∀ x, ¬ e (u+2) x x)
+    (run : ∀ u ≥ t, ∀ x y, group x = group y → w.live (u+2) x → w.live (u+2) y →
+      x ≠ y → (e (u+2) x y ↔ update w e ns u r x y)) :
+    ∀ d, ∀ b : Bool, ∃ a : Roster w (fun x => group x = b) (t+d),
+      Sorted a ∧ Accurate a e ns ∧ Accurate a.next e ns ∧
+      covers (a.graph e) a.n r ∧ covers (a.next.graph e) a.next.n r := by
+  intro d
+  induction d with
+  | zero => exact seed
+  | succ d ih =>
+    intro b
+    obtain ⟨a, ord, acc, cur, old, now⟩ := ih b
+    have ge : t ≤ t+d := by omega
+    have same : ∀ v y, w.live (t+d) v → y ∈ ns (t+d) v → (group v = b ↔ group y = b) := by
+      intro v y lv mem
+      obtain ⟨_, _, exactList, _⟩ := ih (group v)
+      have eq : group y = group v := internal exactList rfl lv mem
+      rw [eq]
+    have step := fun x y (hx : group x = b) (hy : group y = b) =>
+      run _ ge x y (hx.trans hy.symm)
+    refine ⟨a.next, ord.next, cur, ?_, now, installed ord acc cur pos budget wide old now step⟩
+    exact classifyNext cur same (links _) (calls _)
+      (fun x _ => observe _ ge x) (fun x y _ => dial _ ge x y)
+      (fun x _ => record _ ge x) (simple _ ge) step
+
 end Mesh.Band.Roster
