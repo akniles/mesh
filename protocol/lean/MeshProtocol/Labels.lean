@@ -204,4 +204,42 @@ theorem archiveBands {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
   obtain ⟨sj,lj⟩ := (s.next.members _).mp ⟨j, hj, rfl⟩
   exact ⟨retain _ _ si sj li lj p, retain _ _ sj si lj li q⟩
 
+/-- Start repair from an arbitrary inherited graph. Neither endpoint closes
+an internal link during admission or the following packet round: closing
+an inherited edge would veto even a successful call on that pair. The
+archive is kept separate from contacts learned during an introduction. -/
+theorem archiveSeed {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
+    {a : Roster w side (t+1)} (ord : Sorted a)
+    (book : Nat → List Nat) (links : Nat → Nat → List Nat)
+    (known : ∀ x y, side x → w.live (t+1) x → w.live (t+1) y → (y ∈ book x ↔ side y))
+    (live : List Nat) (nd : live.Nodup)
+    (members : ∀ x, x ∈ live ↔ side x ∧ w.live (t+1) x)
+    (openRound : let calls := fun x => (book x).filter (fun y => x < y)
+                 ∀ x ∈ live, ∀ y ∈ live, e (t+1) x y ↔ e t x y ∨
+                   admit (inbox calls live y) (r+k) x ∨ admit (inbox calls live x) (r+k) y)
+    (waitRound : ∀ x y, side x → side y → w.live (t+2) x → w.live (t+2) y →
+      (e (t+2) x y ↔ e (t+1) x y))
+    (observe : ∀ u, t+1 ≤ u → u ≤ t+2 → ∀ x, side x → w.live u x →
+      (links u x).Nodup ∧ ∀ y, y ∈ links u x ↔ w.live u y ∧ e u x y ∧ e u y x)
+    (record : ∀ u, t+1 ≤ u → u ≤ t+2 → ∀ x, side x → w.live u x →
+      ns u x = (links u x).filter (book x).contains) :
+    Sorted a ∧ Accurate a e ns ∧ Accurate a.next e ns ∧
+      covers (a.graph e) a.n r ∧ covers (a.next.graph e) a.next.n r := by
+  let calls := fun x => (book x).filter (fun y => x < y)
+  have upward : ∀ x ∈ live, ∀ y ∈ live, y ∈ calls x ↔ x < y := by
+    intro x hx y hy
+    obtain ⟨sx,lx⟩ := (members x).mp hx
+    obtain ⟨sy,ly⟩ := (members y).mp hy
+    simp [calls, known x y sx lx ly, sy]
+  obtain ⟨first, second⟩ := archiveBands (r := r) pos budget ord calls live nd members upward
+    (fun x hx y hy h => ⟨(openRound x hx y hy).mpr (.inr (.inl h)),
+      (openRound y hy x hx).mpr (.inr (.inr h))⟩)
+    (fun x y sx sy lx ly => (waitRound x y sx sy lx ly).mpr)
+  refine ⟨ord, archiveStart _ book (observe _ (by omega) (by omega)) known
+    (record _ (by omega) (by omega)), ?_, ?_, second⟩
+  · exact archiveStart _ book (observe _ (by omega) (by omega))
+      (fun x y sx lx ly => known x y sx (w.earlier (by omega) lx) (w.earlier (by omega) ly))
+      (record _ (by omega) (by omega))
+  · exact fun i j ij hj near => first i j ij hj (by omega)
+
 end Mesh.Band.Roster
