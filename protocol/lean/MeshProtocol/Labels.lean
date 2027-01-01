@@ -112,6 +112,45 @@ private theorem internal (acc : Accurate s e ns) {v y : Nat}
   obtain ⟨j, hj, eq, _⟩ := ((acc i hi).2 y).mp mem
   exact ((s.members y).mp ⟨j, hj, eq⟩).1
 
+/-- The transport enumerates successful senders, not distinct payloads.
+Only ordinary links at send time carry repair packets. -/
+def Received (w : World Nat) (e : Nat → Nat → Nat → Prop)
+    (ns : Nat → Nat → List Nat) (t r x : Nat) (src : List Nat) :=
+  src.Nodup ∧ ∀ v, v ∈ src ↔ w.live (t+1) v ∧ e t v x ∧ e t x v ∧
+    x ∈ packet r v (ns t v)
+
+def repairCalls (ns : Nat → Nat → List Nat) (t r x : Nat) (src : List Nat) :=
+  targets x (src.map fun v => packet r v (ns t v))
+
+theorem fromTransport (group : Nat → Bool)
+    (all : ∀ b : Bool, ∃ a : Roster w (fun x => group x = b) t, Accurate a e ns)
+    {x : Nat} (live : w.live (t+1) x) {src : List Nat}
+    (received : Received w e ns t r x src) :
+    (repairCalls ns t r x src).Nodup ∧ ∀ y,
+      y ∈ repairCalls ns t r x src ↔ request w ns t r x y := by
+  apply targetsSpec live
+  intro p
+  rw [List.mem_map]
+  constructor
+  · rintro ⟨v, hv, rfl⟩
+    obtain ⟨lv, _, _, hx⟩ := (received.2 v).mp hv
+    exact ⟨v, lv, hx, rfl⟩
+  · rintro ⟨v, lv, hx, rfl⟩
+    obtain ⟨a, acc⟩ := all (group v)
+    obtain ⟨i, hi, eq⟩ := (a.members v).mpr ⟨rfl, w.earlier (by omega) lv⟩
+    have mem := (acc i hi).2 x
+    rw [eq] at mem
+    obtain ⟨j, _, name, edge⟩ := mem.mp (List.mem_filter.mp hx).1
+    simp only [graph, eq, name] at edge
+    exact ⟨v, (received.2 v).mpr ⟨lv, edge.1, edge.2, hx⟩, rfl⟩
+
+/-- Both endpoints accept repair calls and may close old internal links
+outside their local selection unless they themselves call the peer. -/
+def repairStep (e : Nat → Nat → Nat → Prop) (ns calls : Nat → Nat → List Nat)
+    (u r x y : Nat) :=
+  let keep := fun a b => ¬ e u a b ∨ b ∈ packet r a (ns u a) ∨ b ∈ calls u a
+  keep x y ∧ keep y x ∧ (e u x y ∨ y ∈ calls u x ∨ x ∈ calls u y)
+
 /-- Track both sides together. No packet purity or list accuracy is
 assumed after the first two snapshots of the repair pipeline. -/
 theorem maintain {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
@@ -122,13 +161,13 @@ theorem maintain {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
     (links calls : Nat → Nat → List Nat)
     (observe : ∀ u ≥ t, ∀ x, w.live (u+2) x → (links (u+2) x).Nodup ∧ ∀ y,
       y ∈ links (u+2) x ↔ x ≠ y ∧ w.live (u+2) y ∧ e (u+2) x y ∧ e (u+2) y x)
-    (dial : ∀ u ≥ t, ∀ x y, w.live (u+2) x →
-      (y ∈ calls (u+1) x ↔ request w ns u r x y))
+    (transport : ∀ u ≥ t, ∀ x, w.live (u+1) x → ∃ src,
+      Received w e ns u r x src ∧ calls (u+1) x = repairCalls ns u r x src)
     (record : ∀ u ≥ t, ∀ x, w.live (u+2) x →
       ns (u+2) x = classify (links (u+2) x) (ns (u+1) x) (calls (u+1) x))
     (simple : ∀ u ≥ t, ∀ x, ¬ e (u+2) x x)
     (run : ∀ u ≥ t, ∀ x y, group x = group y → w.live (u+2) x → w.live (u+2) y →
-      x ≠ y → (e (u+2) x y ↔ update w e ns u r x y)) :
+      x ≠ y → (e (u+2) x y ↔ repairStep e ns calls (u+1) r x y)) :
     ∀ d, ∀ b : Bool, ∃ a : Roster w (fun x => group x = b) (t+d),
       Sorted a ∧ Accurate a e ns ∧ Accurate a.next e ns ∧
       covers (a.graph e) a.n r ∧ covers (a.next.graph e) a.next.n r := by
@@ -144,11 +183,23 @@ theorem maintain {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
       obtain ⟨_, _, exactList, _⟩ := ih (group v)
       have eq : group y = group v := internal exactList rfl lv mem
       rw [eq]
-    have step := fun x y (hx : group x = b) (hy : group y = b) =>
-      run _ ge x y (hx.trans hy.symm)
+    have dial : ∀ x y, w.live (t+d+2) x →
+        (y ∈ calls (t+d+1) x ↔ request w ns (t+d) r x y) := by
+      intro x y lx
+      have prev : w.live (t+d+1) x := w.earlier (by omega) lx
+      obtain ⟨src, received, eq⟩ := transport _ ge x prev
+      rw [eq]
+      exact (fromTransport group (fun c => by
+        obtain ⟨z, _, h, _⟩ := ih c
+        exact ⟨z, h⟩) prev received).2 y
+    have step : ∀ x y, group x = b → group y = b → w.live (t+d+2) x →
+        w.live (t+d+2) y → x ≠ y → (e (t+d+2) x y ↔ update w e ns (t+d) r x y) := by
+      intro x y hx hy lx ly ne
+      rw [run _ ge x y (hx.trans hy.symm) lx ly ne]
+      simp only [repairStep, update, dial x y lx, dial y x ly]
     refine ⟨a.next, ord.next, cur, ?_, now, installed ord acc cur pos budget wide old now step⟩
     exact classifyNext cur same (links _) (calls _)
-      (fun x _ => observe _ ge x) (fun x y _ => dial _ ge x y)
+      (fun x _ => observe _ ge x) (fun x y _ => dial x y)
       (fun x _ => record _ ge x) (simple _ ge) step
 
 open Mesh.Admission
