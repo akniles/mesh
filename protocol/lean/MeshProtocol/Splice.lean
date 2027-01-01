@@ -1584,5 +1584,71 @@ theorem survivorSeparation (m : List α) (rest : List α → Prop)
   · exact (apart s hs x a b).elim
   · rw [sep s hs d hd x a b]
 
+/-- The family is a proof witness, not a directory supplied to devices. -/
+structure Partition (w : Mesh.World α) (E : Nat → α → α → Prop) (t H h : Nat)
+    (row rev : α → List α) (parts : List α → Prop) : Prop where
+  installed : ∀ s, parts s → Band w E t H h row rev s
+  cover : ∀ x, w.live t x → ∃ s, parts s ∧ x ∈ s
+  separate : ∀ s, parts s → ∀ d, parts d → ∀ x ∈ s, x ∈ d → s = d
+
+/-- Pick either input from the current partition. The output is another partition
+with the two selected memberships united, restricted to switch survivors. -/
+theorem Partition.merge [DecidableEq α] {rev b : α → List α} {z r : α}
+    {parts : List α → Prop} (p : Partition w E t H h row rev parts)
+    (distinct : ∀ s, parts s → z ∈ s → r ∉ s)
+    (src : w.live (t+5) z) (other : w.live (t+5) r)
+    (pos : 0 < W) (budget : w.Budget E W k) (q : Quiet w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (mail : α → List (Packet α))
+    (received : ∀ y p, p ∈ mail y ↔
+      repeatMail w E (t+3) (repeatMail w E (t+2) (fun x p =>
+        exchange w t H z r (plan w E t H row r) (plan w E t H rev r) x p ∨
+        exchange w t H r z (plan w E t H row z) (plan w E t H rev z) x p)) y p)
+    (forward : f = fun x => readMail H false x (plan w E t H row x) (mail x))
+    (backward : b = fun x => readMail H true x (plan w E t H rev x) (mail x))
+    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ y ∈ f x ∨ y ∈ b x)
+    (linked : α → α → Bool) (actual : ∀ x y, linked x y = true ↔ E (t+5) x y)
+    (symm : ∀ x y, E (t+5) x y → E (t+5) y x)
+    (step : ∀ x, w.live (t+5) x → ∀ y, linked x y = switchLink (decide (E (t+4) x y))
+      (decide (w.live (t+5) y)) (choose x y) (choose y x)) :
+    let next := fun (d : α → List α) x => (d x).filter (linked x)
+    let keep := fun x => decide (w.live (t+5) x)
+    ∃ a c m, parts a ∧ z ∈ a ∧ parts c ∧ r ∈ c ∧ (∀ x, x ∈ m ↔ x ∈ a ∨ x ∈ c) ∧
+      Partition w E (t+5) H h (next f) (next b)
+        (fun u => ∃ s : List α, (s = m ∨ parts s ∧ s ≠ a ∧ s ≠ c) ∧ u = s.filter keep) := by
+  intro next keep
+  obtain ⟨a, ha, hz⟩ := p.cover z (w.earlier (by omega) src)
+  obtain ⟨c, hc, hr⟩ := p.cover r (w.earlier (by omega) other)
+  obtain ⟨u, au, left⟩ := atIntroducer (p.installed a ha) hz
+  obtain ⟨v, cv, right⟩ := atIntroducer (p.installed c hc) hr
+  let m := (u ++ [z]) ++ (v ++ [r])
+  have mem : ∀ x, x ∈ m ↔ x ∈ a ∨ x ∈ c := fun x =>
+    List.mem_append.trans (or_congr (left x) (right x))
+  have nd : m.Nodup := by
+    refine List.nodup_append.mpr ⟨au.1.unique, cv.1.unique, ?_⟩
+    rintro x hx y hy rfl
+    have eq := p.separate a ha c hc x ((left x).mp hx) ((right x).mp hy)
+    exact distinct a ha hz (eq.symm ▸ hr)
+  let rest := fun s => parts s ∧ s ≠ a ∧ s ≠ c
+  have away : ∀ s, rest s → ∀ x ∈ s, x ∉ m := by
+    intro s hs x hx hm
+    exact ((mem x).mp hm).elim (fun h => hs.2.1 (p.separate s hs.1 a ha x hx h))
+      (fun h => hs.2.2 (p.separate s hs.1 c hc x hx h))
+  have cover : ∀ x, w.live t x → x ∉ m → ∃ s, rest s ∧ x ∈ s := by
+    intro x hx ex
+    obtain ⟨s, hs, hxs⟩ := p.cover x hx
+    exact ⟨s, ⟨hs, fun e => ex ((mem x).mpr (.inl (e ▸ hxs))),
+      fun e => ex ((mem x).mpr (.inr (e ▸ hxs)))⟩, hxs⟩
+  obtain ⟨bands, all⟩ := epochCover au cv src other nd rest
+    (fun s hs => ⟨away s hs, p.installed s hs.1⟩) cover pos budget q width radius mail received
+    forward backward choose targets linked actual symm step
+  refine ⟨a, c, m, ha, hz, hc, hr, mem, ?_, ?_,
+    survivorSeparation m rest away (fun s hs d hd => p.separate s hs.1 d hd.1) keep⟩
+  · rintro _ ⟨s, hs, rfl⟩
+    exact bands s hs
+  intro x hx
+  obtain ⟨s, hs, hxs⟩ := all x hx
+  exact ⟨s.filter keep, ⟨s, hs, rfl⟩, hxs⟩
+
 end CycleRows
 end MeshProtocol.Splice
