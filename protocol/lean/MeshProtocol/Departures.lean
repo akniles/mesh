@@ -244,4 +244,85 @@ theorem prefixDrift {Id : Type} {w : World Id} {edges : Nat → Id → Id → Pr
     List.take_append_of_le_length enough]
   exact fun _ h => (List.mem_filter.mp (List.mem_of_mem_take h)).1
 
+/-- A retained clique loses at most k members per round as long as at
+    least two should remain. If all leave, each sees every loss but its own.
+    Count only actual edges; the clique must come from the internal band. -/
+theorem cliqueReserve {Id : Type} {w : World Id} {edges : Nat → Id → Id → Prop}
+    {W k t q : Nat} (pos : 0 < W) (budget : w.Budget edges W k)
+    {pool : List Id} (unique : pool.Nodup) (live : ∀ a ∈ pool, w.live t a)
+    (two : 2 ≤ q) (d : Nat) (size : q + d*k ≤ pool.length)
+    (keep : ∀ i, i < d → ∀ a ∈ pool, ∀ b ∈ pool, a ≠ b →
+      w.live (t+i) a → w.live (t+i) b → edges (t+i) a b) :
+    ∃ ys : List Id, ys.Nodup ∧ ys ⊆ pool ∧ q ≤ ys.length ∧ ∀ a ∈ ys, w.live (t+d) a := by
+  classical
+  induction d generalizing q with
+  | zero => exact ⟨pool, unique, fun _ h => h, by simpa using size, live⟩
+  | succ d ih =>
+    rw [Nat.succ_mul] at size
+    obtain ⟨xs,dx,sub,len,lx⟩ := ih (q := q+k) (by omega) (by omega)
+      (fun i hi => keep i (by omega))
+    let ys := xs.filter (fun a => decide (w.live (t+d+1) a))
+    have mem : ∀ a, a ∈ ys ↔ a ∈ xs ∧ w.live (t+d+1) a := by simp [ys]
+    have cover : ∀ v ∈ xs, ∃ lost : List Id, lost.length ≤ k ∧
+        ∀ a ∈ xs, a ≠ v → a ∈ ys ++ lost := by
+      intro v hv
+      obtain ⟨lost,cap,pay⟩ := budget v (t+d)
+      refine ⟨lost,cap,?_⟩
+      intro a ha ne
+      rw [List.mem_append, mem]
+      by_cases h : w.live (t+d+1) a
+      · exact Or.inl ⟨ha,h⟩
+      exact Or.inr (pay _ (by omega) (by omega) a (lx v hv)
+        (keep d (by omega) v (sub hv) a (sub ha) (Ne.symm ne) (lx v hv) (lx a ha)) (lx a ha) h)
+    refine ⟨ys,dx.filter _,fun a ha => sub ((mem a).mp ha).1,?_,fun a ha => ((mem a).mp ha).2⟩
+    by_cases some : ∃ v, v ∈ ys
+    · obtain ⟨v,hv⟩ := some
+      obtain ⟨lost,cap,rest⟩ := cover v ((mem v).mp hv).1
+      have h : xs ⊆ ys ++ lost := by
+        intro a ha
+        by_cases eq : a = v
+        · subst a; exact List.mem_append.mpr (Or.inl hv)
+        exact rest a ha eq
+      have := dx.length_le_of_subset h
+      rw [List.length_append] at this
+      omega
+    obtain ⟨v,hv⟩ : ∃ v, v ∈ xs := by
+      cases xs with
+      | nil => simp at len; omega
+      | cons a as => exact ⟨a,by simp⟩
+    obtain ⟨lost,cap,rest⟩ := cover v hv
+    have h : xs ⊆ v :: lost := by
+      intro a ha
+      by_cases eq : a = v
+      · simp [eq]
+      exact List.mem_cons.mpr (Or.inr ((List.mem_append.mp (rest a ha eq)).resolve_left
+        (fun m => some ⟨a,m⟩)))
+    have := dx.length_le_of_subset h
+    rw [List.length_cons] at this
+    omega
+
+/-- Over the three rounds of a bridge offer, the next 2k+1 candidates
+    come from the old first 5k+1 positions for positive k. Short halves
+    need no reserve. This bounds selection range, not packet delivery. -/
+theorem offerRange {Id : Type} {w : World Id} {edges : Nat → Id → Id → Prop}
+    {W k t : Nat} (pos : 0 < W) (budget : w.Budget edges W k) (positive : 0 < k)
+    {xs : List Id} (distinct : xs.Nodup) (live : ∀ a ∈ xs, w.live t a)
+    (stay : Id → Bool) (exactStay : ∀ a ∈ xs, stay a = true ↔ w.live (t+3) a)
+    (keep : ∀ i, i < 3 → ∀ a ∈ xs.take (5*k+1), ∀ b ∈ xs.take (5*k+1), a ≠ b →
+      w.live (t+i) a → w.live (t+i) b → edges (t+i) a b) :
+    (xs.filter stay).take (2*k+1) ⊆ xs.take (5*k+1) := by
+  by_cases short : xs.length ≤ 5*k+1
+  · rw [List.take_of_length_le short]
+    exact fun _ h => (List.mem_filter.mp (List.mem_of_mem_take h)).1
+  obtain ⟨ys,dy,sub,len,ly⟩ := cliqueReserve (q := 2*k+1) pos budget
+    (distinct.sublist (List.take_sublist (5*k+1) xs))
+    (fun a ha => live a (List.mem_of_mem_take ha)) (by omega) 3
+    (by rw [List.length_take]; omega) keep
+  have h : ys ⊆ (xs.take (5*k+1)).filter stay := fun a ha => List.mem_filter.mpr
+    ⟨sub ha,(exactStay a (List.mem_of_mem_take (sub ha))).mpr (ly a ha)⟩
+  have enough := Nat.le_trans len (dy.length_le_of_subset h)
+  conv => lhs; rw [← List.take_append_drop (5*k+1) xs, List.filter_append,
+    List.take_append_of_le_length enough]
+  exact fun _ m => (List.mem_filter.mp (List.mem_of_mem_take m)).1
+
 end Mesh.Band
