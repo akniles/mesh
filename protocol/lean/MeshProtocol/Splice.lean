@@ -288,4 +288,53 @@ theorem renew [DecidableEq α] {w : Mesh.World α} {E : Nat → α → α → Pr
       (splitRow.symm.trans (by simp [eq]))
     exact ⟨a, ha, by simp [mail, edge, packet]⟩
 
+private theorem inPrefix (pre post : List α) (y : α) (H : Nat) (fresh : y ∉ pre) :
+    y ∈ (pre ++ y :: post).take H ↔ pre.length < H := by
+  induction pre generalizing H with
+  | nil => cases H <;> simp
+  | cons a pre ih =>
+    simp at fresh
+    cases H with
+    | zero => simp
+    | succ n => simp [fresh.1, ih n fresh.2]
+
+/-- Read the same frozen cycle in both directions. -/
+def wants (H : Nat) (row : List α) (y : α) : Prop :=
+  y ∈ row.take H ∨ y ∈ row.reverse.take H
+
+theorem reciprocal (pre post : List α) (x y : α) (H : Nat)
+    (unique : (x :: (pre ++ y :: post)).Nodup) :
+    wants H (pre ++ y :: post) y ↔ wants H (post ++ x :: pre) x := by
+  obtain ⟨hx, nd⟩ := List.nodup_cons.mp unique
+  have hy : y ∉ pre := fun mem => (List.nodup_append.mp nd).2.2 y mem y (by simp) rfl
+  have hz := (List.nodup_cons.mp (List.nodup_append.mp nd).2.1).1
+  simp at hx
+  simp only [wants, List.reverse_append, List.reverse_cons, List.append_assoc,
+    List.singleton_append]
+  rw [inPrefix pre post y H hy, inPrefix post pre x H hx.2.2,
+    inPrefix post.reverse pre.reverse y H (by simpa using hz),
+    inPrefix pre.reverse post.reverse x H (by simpa using hx.1)]
+  simp [or_comm]
+
+/-- Both survivors accept every call. Closures apply to old links only. -/
+def switchLink (old live left right : Bool) : Bool :=
+  let close := fun p => old && !p
+  let call := fun p => !old && p
+  live && !(close left) && !(close right) && (old || call left || call right)
+
+open Classical in
+/-- The order is used only to justify the two local decisions. The other
+endpoint needs a correct plan only if it survives the switch. -/
+theorem installed (pre post : List α) (x y : α) (H : Nat)
+    (unique : (x :: (pre ++ y :: post)).Nodup) (old live left right : Bool)
+    (localPlan : left = true ↔ wants H (pre ++ y :: post) y)
+    (remotePlan : live = true → (right = true ↔ wants H (post ++ x :: pre) x)) :
+    switchLink old live left right = (live && left) := by
+  cases live with
+  | false => simp [switchLink]
+  | true =>
+    have agree := (localPlan.trans (reciprocal pre post x y H unique)).trans
+      (remotePlan rfl).symm
+    cases left <;> cases right <;> cases old <;> simp_all [switchLink]
+
 end MeshProtocol.Splice
