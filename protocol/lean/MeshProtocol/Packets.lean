@@ -447,4 +447,56 @@ theorem refreshedOffer (pos : 0 < W) (budget : w.Budget e W k) (positive : 0 < k
   exact futureOffer pos budget positive ord acc first second third bound before hi a width
     noLoop stay exactStay lower
 
+/-- A surviving crossing reaches the future caller through the relay's
+    next internal packet or locally. The relay need not survive the dial. -/
+theorem relayPacket (pos : 0 < W) (budget : w.Budget e W k) (positive : 0 < k)
+    (ord : Sorted s) (later : Accurate s.next e ns)
+    (first : covers (s.graph e) s.n r) (second : covers (s.next.graph e) s.next.n r)
+    (third : covers (s.next.next.graph e) s.next.next.n r)
+    {cut fresh z x y : Nat} (bound : cut ≤ s.n)
+    (before : ∀ i, i < s.n → (s.name i ≤ z ↔ i < cut))
+    (width : 2*(5*k+1) ≤ r+1)
+    {q : Roster w side (t+3)} (now : Sorted q) (c : fresh ≤ q.n)
+    (afterID : ∀ j, j < q.n → (q.name j ≤ z ↔ j < fresh)) (lower : Bool)
+    (target : x ∈ (q.half fresh lower).take (2*k+1))
+    {xs : List Nat} (dx : xs.Nodup) (my : y ∈ xs) (ly : w.live (t+3) y)
+    (left : ∀ a ∈ xs, w.live t a)
+    (cross : ∀ a ∈ xs.take (2*k+1), ∀ b ∈ (s.half cut lower).take (2*k+1),
+      e t a b ∧ e t b a)
+    (keep : ∀ a ∈ xs.take (2*k+1), ∀ b ∈ (s.half cut lower).take (2*k+1),
+      w.live (t+1) a → w.live (t+1) b → e t a b → e (t+1) a b) :
+    ∃ a ∈ xs.take (2*k+1), ∃ b ∈ (s.half cut lower).take (2*k+1),
+      w.live (t+1) a ∧ w.live (t+2) b ∧ e t a b ∧ e t b a ∧
+      x ∈ b :: packet r b (ns (t+1) b) := by
+  classical
+  have lx := ((halfMem c afterID lower x).mp (List.mem_of_mem_take target)).1.2
+  let stay := fun v => decide (w.live (t+3) v)
+  have exactStay : ∀ v, stay v = true ↔ w.live (t+3) v := fun _ => decide_eq_true_iff
+  rw [← halfSurvivors (by omega) ord now bound c before afterID stay exactStay lower] at target
+  have mx := (List.mem_filter.mp (List.mem_of_mem_take target)).1
+  have nd : (s.half cut lower).Nodup := (halfOrder ord bound lower).imp (by
+    intro a b h; cases lower <;> simp at h <;> omega)
+  have live := fun v hv => ((halfMem bound before lower v).mp hv).1.2
+  obtain ⟨a,ha,b,hb,la,lb,ab,ba⟩ := prefixHandoff pos budget dx nd my mx ly lx left live cross keep
+  refine ⟨a,ha,b,hb,la,lb,ab,ba,List.mem_cons.mpr ?_⟩
+  by_cases eq : x = b
+  · exact .inl eq
+  right
+  have old := bandOffer pos budget positive nd live stay (fun v _ => exactStay v)
+    (s := s) (r := r) (by
+      intro u hu v hv
+      obtain ⟨i,hi,f,rfl⟩ := halfRank bound hu
+      obtain ⟨j,hj,g,rfl⟩ := halfRank bound hv
+      exact frontNear hi hj f g width) first second third target
+  obtain ⟨i,hi,f,rfl⟩ := halfRank bound hb
+  obtain ⟨j,hj,g,rfl⟩ := halfRank bound old
+  have near := frontNear hi hj (by unfold AtFront at f ⊢; omega) g width
+  have pair := near.next (w.earlier (by omega) lb) (w.earlier (by omega) lx)
+  have edge := pair.link (Ne.symm eq) second
+  obtain ⟨l,m,hl,hm,el,em,lo,up⟩ := pair
+  have rev : s.next.NearPair r (s.name j) (s.name i) := ⟨m,l,hm,hl,em,el,up,lo⟩
+  have back := rev.link eq second
+  rw [← el,← em] at edge back ⊢
+  exact listed ord.next later hl hm ⟨edge,back⟩ (by omega) (by omega)
+
 end Mesh.Band.Roster
