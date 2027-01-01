@@ -1,4 +1,5 @@
 import MeshProtocol.Packets
+import MeshProtocol.Admission
 
 namespace Mesh.Band.Roster
 
@@ -149,5 +150,58 @@ theorem maintain {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
     exact classifyNext cur same (links _) (calls _)
       (fun x _ => observe _ ge x) (fun x y _ => dial _ ge x y)
       (fun x _ => record _ ge x) (simple _ ge) step
+
+open Mesh.Admission
+
+/-- Call every larger archived ID once. The receiver takes the largest
+`r+k` smaller callers from its own side. Keep those links for one more
+transition while the first repair packets travel. The live list describes
+successful callers for analysis, not a directory supplied to the receiver. -/
+theorem archiveBands {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
+    (ord : Sorted s) (A : Nat → List Nat) (live : List Nat) (nd : live.Nodup)
+    (exactLive : ∀ x, x ∈ live ↔ side x ∧ w.live t x)
+    (archive : ∀ u ∈ live, ∀ v ∈ live, v ∈ A u ↔ u < v)
+    (install : ∀ u ∈ live, ∀ v ∈ live, admit (inbox A live v) (r+k) u →
+      e t u v ∧ e t v u)
+    (retain : ∀ u v, side u → side v → w.live (t+1) u → w.live (t+1) v →
+      e t u v → e (t+1) u v) :
+    covers (s.graph e) s.n (r+k) ∧ covers (s.next.graph e) s.next.n r := by
+  have mem : ∀ i, i < s.n → s.name i ∈ live := fun i hi =>
+    (exactLive _).mpr ((s.members _).mp ⟨i, hi, rfl⟩)
+  have first : covers (s.graph e) s.n (r+k) := by
+    intro i j ij hj near
+    have hi : i < s.n := by omega
+    apply install _ (mem i hi) _ (mem j hj)
+    apply (band A live archive _ _ _ (mem j hj)).mpr
+    refine ⟨mem i hi, ord i j ij hj, ?_⟩
+    let mid := live.filter fun z => z < s.name j && s.name i < z
+    have sub : mid ⊆ (List.range' (i+1) (j-i-1)).map s.name := by
+      intro z hz
+      simp only [mid, List.mem_filter, Bool.and_eq_true, decide_eq_true_eq] at hz
+      obtain ⟨a, ha, rfl⟩ := (s.members z).mpr ((exactLive z).mp hz.1)
+      have lo : i < a := by
+        rcases Nat.lt_trichotomy i a with h|h|h
+        · exact h
+        · subst a; omega
+        · have := ord a i h hi; omega
+      have up : a < j := by
+        rcases Nat.lt_trichotomy a j with h|h|h
+        · exact h
+        · subst a; omega
+        · have := ord j a h ha; omega
+      exact List.mem_map.mpr ⟨a, List.mem_range'.mpr ⟨a-(i+1), by omega, by simp; omega⟩, rfl⟩
+    have len := (show mid.Nodup from nd.filter _).length_le_of_subset sub
+    rw [List.length_map, List.length_range'] at len
+    change mid.length < r+k
+    omega
+  refine ⟨first, ?_⟩
+  intro i j ij hj near
+  have hi : i < s.next.n := by omega
+  have bound : s.back j ≤ s.back i + (r+k) :=
+    liftNear (s.wave pos budget) first i j ij hj (by omega)
+  obtain ⟨p,q⟩ := first _ _ (s.mono i j ij hj) (s.bound j hj) bound
+  obtain ⟨si,li⟩ := (s.next.members _).mp ⟨i, hi, rfl⟩
+  obtain ⟨sj,lj⟩ := (s.next.members _).mp ⟨j, hj, rfl⟩
+  exact ⟨retain _ _ si sj li lj p, retain _ _ sj si lj li q⟩
 
 end Mesh.Band.Roster
