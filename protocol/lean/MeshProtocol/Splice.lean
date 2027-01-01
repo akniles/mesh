@@ -1108,5 +1108,71 @@ theorem frozenPlans [DecidableEq α] {W k : Nat} (c : CycleRows w E t H h row xs
   exact ⟨(recut a (x :: b) c).planned pos budget width radius (still x ax),
     (recut b.reverse (x :: a.reverse) opposite).planned pos budget width radius (still x ax)⟩
 
+/-- The reader can be near the cut in either direction. Only the proof rotates
+    the cycle; both cases use the same local inbox and the same remote rows. -/
+theorem receivedSegment [DecidableEq α] {W k : Nat} {u : List α} {z r : α}
+    (c : CycleRows w E t H h row (u ++ [z]))
+    (opposite : CycleRows w E t H h rev (u ++ [z]).reverse)
+    (links : ∀ y ∈ u ++ [z], ∀ x, E t y x ↔ x ∈ row y ∨ x ∈ rev y)
+    (pos : 0 < W) (budget : w.Budget E W k) (quiet : Quiet w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (src : w.live (t+5) z) (other : w.live (t+5) r) (apart : r ∉ u ++ [z])
+    {peers : List α} {f back : α → List α}
+    (cf : CycleRows w E t H h f (r :: peers))
+    (cb : CycleRows w E t H h back (r :: peers.reverse))
+    {alive : α → Bool} (still : ∀ x, alive x = true → w.live (t+4) x)
+    (lf lb : List α) (mail : α → List (Packet α))
+    (received : ∀ y v, v ∈ mail y ↔
+      repeatMail w E (t+3) (repeatMail w E (t+2) (fun x p =>
+        exchange w t H z r (plan w E t H f r) (plan w E t H back r) x p ∨
+        exchange w t H r z lf lb x p)) y v) :
+    SegmentPlans H (u ++ [z]) (peers ++ [r]) alive
+      (fun x => readMail H false x (plan w E t H row x) (mail x))
+      (fun x => readMail H true x (plan w E t H rev x) (mail x)) := by
+  have atReader {s : List α} {g j : α → List α} (c : CycleRows w E t H h g s)
+      (opposite : CycleRows w E t H h j s.reverse)
+      (links : ∀ y ∈ s, ∀ x, E t y x ↔ x ∈ g y ∨ x ∈ j y) (apart : r ∉ s)
+      (a : List α) (x : α) (b : List α) (d : Nat)
+      (cut : s = a ++ x :: b)
+      (bound : d < (x :: b ++ a).length) (range : d ≤ H)
+      (tag : (x :: b ++ a)[d] = z) (dst : w.live (t+4) x) (v : Packet α) :
+      v ∈ mail x ↔ v = (z, (peers ++ [r]).take H, (peers ++ [r]).reverse.take H) := by
+    have fw := recut a (x :: b) (cut ▸ c : CycleRows w E t H h g (a ++ x :: b))
+    have bw : CycleRows w E t H h j (x :: b ++ a).reverse := by
+      rw [cut, List.reverse_append] at opposite
+      rw [List.reverse_append]
+      exact recut _ _ opposite
+    have same : ∀ y, y ∈ x :: b ++ a ↔ y ∈ s := by
+      intro y; rw [cut, List.mem_append, List.mem_append, or_comm]
+    have result := fw.fromRows pos budget quiet width radius d (by simp) bound range
+      (tag.symm ▸ src) dst r other peers f back cf cb bw
+      (fun y hy => links y ((same y).mp hy)) (fun hr => apart ((same r).mp hr)) lf lb v
+    rw [received]
+    rw [tag] at result
+    simpa only [List.cons_append, List.getElem_cons_zero, List.reverse_append,
+      List.reverse_singleton, List.nil_append] using result
+  refine segmentMail _ (c.frozenPlans opposite pos budget width radius
+    (fun x hx => w.earlier (by omega) (still x hx))) ?_ mail ?_ ?_ ?_
+  · intro hz
+    exact (List.nodup_append.mp c.unique).2.2 z hz z (by simp) rfl
+  · intro x hx _ v hv
+    exact c.localTag opposite links quiet apart hx ((received x v).mp hv)
+  · exact atReader c opposite links apart u z [] 0 rfl (by simp) (by omega) rfl (w.earlier (by omega) src)
+  · intro p x q eq ax near
+    subst u
+    rcases near with right | left
+    · apply atReader c opposite links apart p x (q ++ [z]) (q.length+1) (by simp) (by simp)
+        (by omega) _ (still x ax)
+      simp only [List.cons_append, List.getElem_cons_succ, List.append_assoc,
+        List.getElem_append_right (Nat.le_refl q.length), Nat.sub_self,
+        List.getElem_cons_zero]
+    · apply atReader opposite (g := rev) (j := row) (by simpa using c)
+        (fun y hy v => (links y (List.mem_reverse.mp hy) v).trans or_comm)
+        (fun hr => apart (List.mem_reverse.mp hr)) (z :: q.reverse) x p.reverse
+        (p.length+1) (by simp) (by simp) (by omega) _ (still x ax)
+      simp only [List.cons_append, List.getElem_cons_succ,
+        List.getElem_append_right (show p.reverse.length ≤ p.length by simp),
+        List.length_reverse, Nat.sub_self, List.getElem_cons_zero]
+
 end CycleRows
 end MeshProtocol.Splice
