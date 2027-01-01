@@ -2071,5 +2071,69 @@ theorem assignedProtection (seq : Sequential starts)
   obtain ⟨hz,hr,ch⟩ := guarded c z r ev
   exact ⟨w.earlier (by omega) hz, w.earlier (by omega) hr, ch _ (by omega) (by omega)⟩
 
+/-- Survival filters delivery, not sender decisions. Overlapping rows and
+multiple relays need only one copy of each packet. -/
+def collect [DecidableEq α] (alive : α → Bool) (row rev : α → List α)
+    (boxes : α → List (Packet α)) (y : α) : List (Packet α) :=
+  if alive y then (((y :: (row y ++ rev y)).filter alive).flatMap boxes).eraseDups
+  else []
+
+variable {rev : α → List α} {parts : List α → Prop}
+
+private theorem Partition.collect_exact [DecidableEq α]
+    (a : Partition w E t H h row rev parts) (q : Quiet w E t)
+    (i : Nat) (hi : i < 4) (boxes : α → List (Packet α)) (y : α) (p : Packet α) :
+    p ∈ collect (fun x => decide (w.live (t+i+1) x)) row rev boxes y ↔
+      repeatMail w E (t+i) (fun x v => v ∈ boxes x) y p := by
+  by_cases hy : w.live (t+i+1) y
+  · obtain ⟨s, hs, mem⟩ := a.cover y (w.earlier (by omega) hy)
+    have band := a.installed s hs
+    have old : ∀ j ≤ i, ∀ x, E (t+j) x y → E t x y := by
+      intro j
+      induction j with
+      | zero => exact fun _ _ e => e
+      | succ j ih => exact fun _ x e => ih (by omega) x ((q j (by omega) x y).mp e).1
+    simp only [collect, hy, decide_true, ite_true, List.mem_eraseDups, List.mem_flatMap,
+      List.mem_filter, decide_eq_true_eq, List.mem_cons, List.mem_append, repeatMail, true_and]
+    constructor
+    · rintro ⟨x, ⟨edge, hx⟩, got⟩
+      refine ⟨x, got, hx, edge.imp_right fun e => ?_⟩
+      exact q.hold.untilSwitch (band.1.symm y x ((band.2.2 y mem x).mpr e)) i
+        (by omega) (w.earlier (by omega) hx) (w.earlier (by omega) hy)
+    · rintro ⟨x, got, hx, edge⟩
+      exact ⟨x, ⟨edge.imp_right fun e => (band.2.2 y mem x).mp
+        (band.1.symm x y (old i (Nat.le_refl _) x e)), hx⟩, got⟩
+  · simp [collect, repeatMail, hy]
+
+/-- Receipt at one end of the temporary channel, tagged with the local cut. -/
+noncomputable def tagged (w : Mesh.World α) (t H : Nat) (z r : α)
+    (f b : List α) (x : α) : List (Packet α) :=
+  if x = z ∧ w.live (t+2) z ∧ w.live (t+2) r then
+    [(z, (f ++ [r]).take H, (r :: b).take H)] else []
+
+private theorem tagged_exact (z r : α) (f b : List α) (x : α) (p : Packet α) :
+    p ∈ tagged w t H z r f b x ↔ exchange w t H z r f b x p := by
+  unfold tagged exchange
+  split <;> simp_all
+
+noncomputable def notices [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α → Prop)
+    (t H : Nat) (row rev : α → List α) (z r : α) : α → List (Packet α) :=
+  let seed := fun x => tagged w t H z r (plan w E t H row r) (plan w E t H rev r) x ++
+    tagged w t H r z (plan w E t H row z) (plan w E t H rev z) x
+  collect (fun x => decide (w.live (t+4) x)) row rev
+    (collect (fun x => decide (w.live (t+3) x)) row rev seed)
+
+/-- Construct the finite mailbox for a merge step from installed rows,
+without enumerating the network or choosing a successful relay. -/
+theorem Partition.notices_exact [DecidableEq α]
+    (a : Partition w E t H h row rev parts) (q : Quiet w E t) (z r y : α) (p : Packet α) :
+    p ∈ notices w E t H row rev z r y ↔
+      repeatMail w E (t+3) (repeatMail w E (t+2) (fun x v =>
+        exchange w t H z r (plan w E t H row r) (plan w E t H rev r) x v ∨
+        exchange w t H r z (plan w E t H row z) (plan w E t H rev z) x v)) y p := by
+  unfold notices
+  rw [a.collect_exact q 3 (by decide)]
+  simp only [a.collect_exact q 2 (by decide), List.mem_append, tagged_exact]
+
 end CycleRows
 end MeshProtocol.Splice
