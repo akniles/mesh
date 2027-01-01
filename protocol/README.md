@@ -49,6 +49,22 @@ Accept the nearest `k + 1` callers instead (all if fewer), and keep those links.
 
 The `retained` theorem in [Semicircle.lean](lean/MeshProtocol/Semicircle.lean) proves connectivity from sorted inboxes, retention and this bound on lost callers. The argument charging the links to the execution is on paper. Extra links can also exclude departure schedules. This buys time for repair within one network; it does not replenish the reserve or bound the diameter.
 
+## Can devices replenish the reserve locally?
+
+For one network, use `r = 3k + 1` and accept the nearest `r + k` callers at startup. Keep the original archive positions fixed. In each later round, look at linked neighbors within half a turn in each direction:
+
+- Keep the first `2r` in each direction and close the rest. A link selected in either direction is kept locally.
+- Send the first `r` clockwise neighbors to each of the first `r` counterclockwise neighbors.
+- From the previous round's messages, call distinct unlinked targets within half a turn clockwise. Accept all these calls.
+
+There is no need to agree on where to cut the circle. Consider **each** clockwise interval of at most half a turn separately. Within it, number the remaining devices consecutively. At startup every pair at rank distance at most `r + k` is linked: any closer caller lies inside the same interval. After one transition, pairs now within `r` were within `r + k` before it, since otherwise the first endpoint lost more than `k` linked neighbors.
+
+The [interval induction](lean/MeshProtocol/Semicircle.lean) then uses [two consecutive snapshots](lean/MeshProtocol/Band.lean) to renew coverage within `r` indefinitely. Lean assumes the rank loss charges, initial coverage, retention and installation from a surviving common sender. `renewed` combines the intervals at one snapshot: for each nearest short arc, use the interval between its endpoints, now containing only those two survivors.
+
+The connection to the local rules is a paper argument. Apply the [current-link charge](lean/MeshProtocol/Departures.lean) to the ordered survivors of each interval, with the original budget on the entire execution. A common sender between the endpoints, within `r` ranks of both, includes them in its two lists: outsiders cannot intervene on either subarc. If it survives the send, the earlier endpoint can call in the next round even if the sender then leaves. If already linked, both endpoints retain the link: at most `2r` ranks separated them at send time and departures only shorten that distance. Keeping only `r` can close the very link whose presence suppressed a call; [a ten-device example](lab/circle.py) loses coverage, though not connectivity.
+
+After startup, each device sends at most `r²` ID entries per round. Each recipient is among the first `r` predecessors of at most `r` senders by coverage. Any proposed short arc spans at most `2r` ranks at send time, so at most `2r` distinct calls can arrive at one target or leave one caller, including stale attempts. These are paper bounds. Inherited links can still be expensive to inspect and trim. The archive uses linear memory and startup calls still have a linear peak. Even without departures, a large circle with only local links has linear diameter for fixed `k`.
+
 ## What remains open
 
 In a network of a million devices, Flood can ask one device to contact 999,999 others in a single round. The [experiments](lab/README.md) explore whether keeping a few nearby devices connected in ID order can reduce that cost. Preserving local links alone doesn't establish that two networks can merge cheaply or that routes stay short.

@@ -1,4 +1,5 @@
 import MeshProtocol.Flood
+import MeshProtocol.Band
 
 namespace Mesh.Semicircle
 
@@ -123,5 +124,53 @@ theorem retained {k : Nat} {inbox : Nat → List Nat}
   have small := loss j hj fun z hz alive =>
     Nat.not_lt_of_le (nearest z alive (valid z j (List.mem_of_mem_take hz))) (before z hz)
   omega
+
+open Band
+
+/-- Analysis on a fixed clockwise interval no longer than half a turn.
+Time zero here is the snapshot after admission. Ranks change at every exit. -/
+structure Interval (k r : Nat) where
+  size : Nat → Nat
+  edge : Nat → Graph
+  wave : ∀ t, Wave (edge t) (size t) (size (t+1)) k
+  seed : covers (edge 0) (size 0) (r+k)
+  keep : ∀ t a b, a < b → b < size (t+1) →
+    (wave t).f b ≤ (wave t).f a + 2*r →
+    edge t ((wave t).f a) ((wave t).f b) → edge (t+1) a b
+  relay : ∀ t, covers (edge t) (size t) r → ∀ a b, a < b → b < size (t+2) →
+    dial (wave t) r ((wave (t+1)).f a) ((wave (t+1)).f b) → edge (t+2) a b
+
+variable {k r : Nat}
+
+theorem Interval.renew (s : Interval k r) (wide : 3*k+1 ≤ r) (t : Nat) :
+    covers (s.edge t) (s.size t) r := by
+  suffices h : covers (s.edge t) (s.size t) r ∧ covers (s.edge (t+1)) (s.size (t+1)) r from h.1
+  induction t with
+  | zero =>
+    constructor
+    · intro a b ab hb near
+      exact s.seed a b ab hb (by omega)
+    intro a b ab hb near
+    have span := liftNear (s.wave 0) s.seed a b ab hb (by omega)
+    exact s.keep 0 a b ab hb (by omega) (s.seed _ _ ((s.wave 0).mono a b ab hb)
+      ((s.wave 0).bound b hb) span)
+  | succ t ih =>
+    refine ⟨ih.2, ?_⟩
+    intro a b ab hb near
+    rcases preserve (s.wave t) (s.wave (t+1)) wide ih.1 ih.2 a b ab hb near with
+      ⟨short, e⟩ | d
+    · exact s.keep (t+1) a b ab hb (by omega) e
+    exact s.relay t ih.1 a b ab hb d
+
+/-- Each closest short arc has just its two endpoints left in its interval.
+Different arcs can use different intervals, but all project to the same graph. -/
+theorem renewed (wide : 3*k+1 ≤ r) (t : Nat) (bounds : ∀ i, live i → i < n)
+    (project : ∀ i j, take n live i j → ∃ s : Interval k r,
+      s.size t = 2 ∧ (s.edge t 0 1 → E i j ∧ E j i))
+    (hx : live x) (hy : live y) : Path E x y := by
+  refine connected bounds ?_ hx hy
+  intro i j h
+  obtain ⟨s,len,link⟩ := project i j h
+  exact link (s.renew wide t 0 1 (by decide) (by omega) (by omega))
 
 end Mesh.Semicircle
