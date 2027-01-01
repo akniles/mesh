@@ -376,4 +376,75 @@ theorem futureOffer (pos : 0 < W) (budget : w.Budget e W k) (positive : 0 < k)
   obtain ⟨j,hj,b,rfl⟩ := halfRank bound old
   exact localOffer ord acc first splitAtID hi hj a b width noLoop
 
+private theorem halfOrder (ord : Sorted s) {cut : Nat} (bound : cut ≤ s.n)
+    (lower : Bool) : (s.half cut lower).Pairwise
+      (fun x y => if lower then y < x else x < y) := by
+  unfold half
+  rw [List.pairwise_map]
+  apply List.pairwise_lt_range.imp_of_mem
+  intro d f hd hf lt
+  cases lower <;> simp at hd hf ⊢ <;> apply ord <;> omega
+
+private theorem halfMem {cut z : Nat} (bound : cut ≤ s.n)
+    (splitID : ∀ i, i < s.n → (s.name i ≤ z ↔ i < cut)) (lower : Bool) (x : Nat) :
+    x ∈ s.half cut lower ↔ (side x ∧ w.live t x) ∧ (x ≤ z ↔ lower = true) := by
+  rw [← s.members]
+  unfold half
+  rw [List.mem_map]
+  constructor
+  · rintro ⟨d,hd,rfl⟩
+    rw [List.mem_range] at hd
+    refine ⟨⟨_,?_,rfl⟩,?_⟩
+    · cases lower <;> simp at hd ⊢ <;> omega
+    · rw [splitID _ (by cases lower <;> simp at hd ⊢ <;> omega)]
+      cases lower <;> simp at hd ⊢ <;> omega
+  · rintro ⟨⟨i,hi,rfl⟩,h⟩
+    rw [splitID i hi] at h
+    cases lower
+    · refine ⟨i-cut,?_,?_⟩ <;> simp at h ⊢ <;> first | omega | congr 1 <;> omega
+    · refine ⟨cut-1-i,?_,?_⟩ <;> simp at h ⊢ <;> first | omega | congr 1 <;> omega
+
+/-- Recomputing positions around the same ID gives exactly the surviving
+    sequence, even with an independently enumerated later roster. -/
+theorem halfSurvivors {u cut fresh z : Nat} {q : Roster w side u} (time : t ≤ u)
+    (old : Sorted s) (now : Sorted q) (b : cut ≤ s.n) (c : fresh ≤ q.n)
+    (before : ∀ i, i < s.n → (s.name i ≤ z ↔ i < cut))
+    (afterID : ∀ i, i < q.n → (q.name i ≤ z ↔ i < fresh))
+    (stay : Nat → Bool) (exactStay : ∀ x, stay x = true ↔ w.live u x) (lower : Bool) :
+    (s.half cut lower).filter stay = q.half fresh lower := by
+  have a := (halfOrder old b lower).filter stay
+  have d := halfOrder now c lower
+  refine List.Perm.eq_of_pairwise (by
+    intro x y _ _ h g
+    cases lower <;> simp at h g <;> omega) a d ?_
+  apply (List.perm_ext_iff_of_nodup (a.imp (by
+    intro x y h; cases lower <;> simp at h <;> omega)) (d.imp (by
+    intro x y h; cases lower <;> simp at h <;> omega))).mpr
+  intro x
+  rw [List.mem_filter, halfMem b before, halfMem c afterID, exactStay]
+  exact ⟨fun h => ⟨⟨h.1.1.1,h.2⟩,h.1.2⟩,
+    fun h => ⟨⟨⟨h.1.1,w.earlier time h.1.2⟩,h.2⟩,h.1.2⟩⟩
+
+/-- The sender uses only the old packet. The new roster and both rank cuts
+    describe the guarantee, not inputs to the sender. -/
+theorem refreshedOffer (pos : 0 < W) (budget : w.Budget e W k) (positive : 0 < k)
+    (ord : Sorted s) (acc : Accurate s e ns)
+    (first : covers (s.graph e) s.n r)
+    (second : covers (s.next.graph e) s.next.n r)
+    (third : covers (s.next.next.graph e) s.next.next.n r)
+    {i cut fresh z : Nat} (bound : cut ≤ s.n)
+    (before : ∀ a, a < s.n → (s.name a ≤ z ↔ a < cut))
+    (hi : i < s.n) (a : AtFront cut (5*k+1) i)
+    (width : 2*(5*k+1) ≤ r+1) (noLoop : ¬ e t (s.name i) (s.name i))
+    {q : Roster w side (t+3)} (now : Sorted q) (c : fresh ≤ q.n)
+    (afterID : ∀ j, j < q.n → (q.name j ≤ z ↔ j < fresh)) (lower : Bool) :
+    (q.half fresh lower).take (2*k+1) ⊆
+      offer z (5*k+1) (s.name i :: packet r (s.name i) (ns t (s.name i))) := by
+  classical
+  let stay := fun x => decide (w.live (t+3) x)
+  have exactStay : ∀ x, stay x = true ↔ w.live (t+3) x := fun _ => decide_eq_true_iff
+  rw [← halfSurvivors (by omega) ord now bound c before afterID stay exactStay lower]
+  exact futureOffer pos budget positive ord acc first second third bound before hi a width
+    noLoop stay exactStay lower
+
 end Mesh.Band.Roster
