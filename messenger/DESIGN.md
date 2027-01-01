@@ -6,12 +6,12 @@ This is an overview for a developer who opens the code for the first time: how o
 
 Alice writes to Bob.
 
-1. **Saved.** Alice's app adds the message to the chat file on her disk. It now has a number: messages from Alice to Bob are numbered 1, 2, 3 and so on, and messages from Bob to Alice have their own numbers. The screen shows «в очереди» (queued).
+1. **Saved.** Alice's app adds the message to the chat file on her disk. It now has a number: messages from Alice to Bob are numbered 1, 2, 3 and so on, and messages from Bob to Alice have their own numbers. The screen shows “queued”.
 2. **Encrypted.** The app encrypts the message with a key that is used once. It then puts it into a packet with some service information and encrypts the whole packet again. See [SECURITY.md](SECURITY.md).
 3. **Sent directly, if possible.** If the two devices can reach each other, the packet goes over UDP. In a local network they find each other by broadcast. Over the internet they first need each other's current address. See [RENDEZVOUS.md](../sdk/java/RENDEZVOUS.md).
 4. **Left with others, if not.** Bob has several mailbox nodes: devices of other Mesh users that keep encrypted packets for him. Alice leaves a copy with each of them, and Bob collects it when he is online. See [MAILBOXES.md](../sdk/java/MAILBOXES.md).
 5. **Received.** Bob's app decrypts the message, saves it, and only then confirms it. A confirmation is the number of the last message received without gaps. It is part of every packet Bob sends to Alice.
-6. **Confirmed.** Alice's app shows «доставлено» (delivered). This means that Bob's device has saved the message. It does not mean that Bob has read it.
+6. **Confirmed.** Alice's app shows “delivered”. This means that Bob's device has saved the message. It does not mean that Bob has read it.
 
 Alice's app repeats the message until it is confirmed, so a lost packet does no harm. If only the confirmation was lost, Bob receives the message twice, shows it once and confirms it again.
 

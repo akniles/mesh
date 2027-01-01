@@ -1,6 +1,6 @@
-import MeshProtocol.S2Band
+import MeshProtocol.Band
 
-namespace Mesh.S2.Band
+namespace Mesh.Band
 
 /-- Ranks only encode order. Locally count distinct internal neighbours
 strictly between self and target, not all intervening live nodes. -/
@@ -60,4 +60,4 @@ theorem localPreserve (w : Wave E n m k) (q : Wave F m l k) (extra : Graph)
     have d : calls w extra r (q.f b) (q.f a) := Or.inr ⟨by omega, v, by omega, s, p⟩
     exact ⟨fun h => h.2.2 c, fun h => h.2.2 d, Or.inr (Or.inl c)⟩
 
-end Mesh.S2.Band
+end Mesh.Band

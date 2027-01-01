@@ -1,13 +1,15 @@
 # Mesh
 
-Mesh is a chat app for Android and Windows that has no servers of its own. A message goes straight from your device to your friend's device. If your friend is offline, the devices of a few other Mesh users keep the encrypted message and hand it over later.
+How can a network keep working when the devices that hold it together go offline?
 
-An ordinary messenger sends every message through servers that one company owns and pays for. The company can close them, a state can block them, and more users mean higher costs, so the company needs subscriptions or ads. Mesh is an open, non-profit project that tries to find out whether a messenger can work without such servers.
+[Mesh Protocol](protocol/README.md) studies how devices can maintain paths to one another without a central server. The [two-round solution](protocol/README.md#how-the-two-round-solution-works) proves this is possible in a simplified network. Keeping the number of connections small is still an open problem.
+
+[Mesh Direct](messenger/README.md) is a separate Android and Windows chat prototype. It illustrates [why connectivity matters](protocol/MOTIVATION.md): when a recipient is offline, another device can hold an encrypted copy for later. The prototype uses an earlier [Java SDK](sdk/java/README.md) and does not implement the connectivity proof.
 
 > **Mesh is a prototype. Use it only for test messages.**
 > Nobody outside the project has checked its security. The current version, 0.7, has not been run on real phones or Windows computers yet.
 
-## What works
+## What works in the prototype
 
 These parts are written. They were checked only on a developer's computer, with several copies of the app talking to each other.
 
@@ -33,16 +35,9 @@ The full list with priorities is in [ISSUES.md](messenger/ISSUES.md).
 
 There is no ready file to download. You have to build the app yourself. [The app's README](messenger/README.md) explains how to build it and how two people start a chat. The screens of the app are in Russian.
 
-## What is in this repository
+## Website
 
-The project has three parts. Each uses only the ones above it.
-
-| Directory | What it is |
-|---|---|
-| [protocol](protocol/README.md) | What a network without servers must guarantee, as a problem on a graph. Later also the algorithm and its proof. Start here to understand the project |
-| [sdk](sdk/README.md) | The code that runs the protocol on a device: connections, encryption, packets. Any app can use it. Today it is an older version in Java, and we plan a new one in Rust |
-| [messenger](messenger/README.md) | The app, called Mesh Direct: chats, groups, channels, screens. How it works is in [DESIGN.md](messenger/DESIGN.md). A [test with real people](messenger/field-test/README.md) is prepared |
-| `docs` | The website, [akniles.github.io/mesh](https://akniles.github.io/mesh/), with an [illustration of the idea](https://akniles.github.io/mesh/how.html). [Photo credits](docs/PHOTOS.md) |
+The [project website](https://akniles.github.io/mesh/) includes an [illustration of the idea](https://akniles.github.io/mesh/how.html). See [photo credits](docs/PHOTOS.md).
 
 ## How to help
 

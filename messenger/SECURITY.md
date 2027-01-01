@@ -33,7 +33,7 @@ Every message has its own key, and used keys are destroyed. The SDK does this, s
 
 ## Comparing keys
 
-«Сверить ключи» (Compare keys) in a private chat shows 60 digits. Both people see the same digits if nobody replaced the invitation or link on its way. Compare them when you meet or by phone, not in the same chat. Then press «Совпадает» (They match), and a ✓ appears next to the name.
+“Compare keys” in a private chat shows 60 digits. Both people see the same digits if nobody replaced the invitation or link on its way. Compare them when you meet or by phone, not in the same chat. Then press “They match”, and a ✓ appears next to the name.
 
 The digits appear only after the first answer. From then on the key of a contact cannot change. A person with a new phone is a new contact. If the name is the same as that of a contact you already have, the app warns you.
 
@@ -41,29 +41,29 @@ The digits appear only after the first answer. From then on the key of a contact
 
 A packet from someone you do not know is ignored unless it has a code from one of your links. There are two kinds of links.
 
-**A personal invitation,** «Пригласить друга» (Invite a friend), is for one person. Every invitation has its own code. The first person who comes with it becomes your contact at once, without a request, because you have already agreed by inviting them. After that the code is worthless for everyone else. An unused invitation stops working after 30 days (`inviteMs`), or earlier if you make 64 newer ones (`invitesMax`). There is no button to cancel one.
+**A personal invitation,** “Invite a friend”, is for one person. Every invitation has its own code. The first person who comes with it becomes your contact at once, without a request, because you have already agreed by inviting them. After that the code is worthless for everyone else. An unused invitation stops working after 30 days (`inviteMs`), or earlier if you make 64 newer ones (`invitesMax`). There is no button to cancel one.
 
-If somebody intercepts an invitation and uses it first, they become your contact. The chat says «Пришёл по вашему приглашению» (Came by your invitation), but the person in it is not your friend, and your friend cannot get in. Comparing keys shows this.
+If somebody intercepts an invitation and uses it first, they become your contact. The chat says “Came by your invitation”, but the person in it is not your friend, and your friend cannot get in. Comparing keys shows this.
 
-**The public link,** «Общая ссылка», has one code for everyone and only lets people ask:
+**The public link** has one code for everyone and only lets people ask:
 
-- **A request.** You see the person's name. You also see their texts if they could leave them on one of your mailbox nodes. If the link has no mailbox nodes, the request comes without text: «Сообщение придёт, когда вы примете запрос.» (The message will come when you accept the request). Pictures stay hidden until you accept.
+- **A request.** You see the person's name. You also see their texts if they could leave them on one of your mailbox nodes. If the link has no mailbox nodes, the request comes without text: “The message will come when you accept the request”. Pictures stay hidden until you accept.
 - **No answer before you accept.** The app sends such a person nothing: no confirmation, no address, no greeting. They do not learn whether the request has arrived.
 - **What they can still learn.** They see the addresses in the link, and they can notice when your app connects to a public broker: see [RENDEZVOUS.md](../sdk/java/RENDEZVOUS.md#what-the-broker-sees).
 - **Limits.** At most 32 requests wait at a time (`requestsMax`). A new one pushes out the oldest. The app of the person who was pushed out goes on trying, so they can come back later. Before you accept someone, you get at most 100 items from them (`requestItems`). The rest waits on their side.
-- **A leaked link.** When 8 requests are waiting (`requestsSuspicious`), the app offers «Отклонить все и заменить ссылку» (Reject all and replace the link).
-- **«Заменить» (Replace)** in the window of the public link changes the code. The old public link stops working for new people. Contacts and personal invitations are not affected.
+- **A leaked link.** When 8 requests are waiting (`requestsSuspicious`), the app offers “Reject all and replace the link”.
+- **“Replace”** in the window of the public link changes the code. The old public link stops working for new people. Contacts and personal invitations are not affected.
 
 For everyone, whichever way they came:
 
-- **«Заблокировать» (Block)** stops all exchange with a person, also in common groups. If they did not come by a personal invitation, the public link is replaced too, because they may have it and could come back under another name.
+- **“Block”** stops all exchange with a person, also in common groups. If they did not come by a personal invitation, the public link is replaced too, because they may have it and could come back under another name.
 - **Groups from a stranger** appear only after you accept that person.
 
 Mailbox nodes do not know whom you have blocked. Mail from a blocked person lies there until your app collects it and throws it away.
 
 ## Files on the device
 
-Everything the app stores is encrypted with AES-256-GCM: keys, chats, pictures and the log. The exceptions are `mesh.properties` with your settings, the log that the field test build prepares for sending, and a log you export with «Поделиться логами» (Share logs). Code: `Vault.java`.
+Everything the app stores is encrypted with AES-256-GCM: keys, chats, pictures and the log. The exceptions are `mesh.properties` with your settings, the log that the field test build prepares for sending, and a log you export with “Share logs”. Code: `Vault.java`.
 
 The key for the files is protected by the operating system:
 

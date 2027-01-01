@@ -1,4 +1,4 @@
-namespace Mesh.S2.Admission
+namespace Mesh.Admission
 
 def inbox (A : Nat → List Nat) (live : List Nat) (v : Nat) :=
   live.filter fun u => v ∈ A u
@@ -19,4 +19,4 @@ theorem band (A : Nat → List Nat) (live : List Nat)
   rw [admit, box, List.mem_filter, List.filter_filter]
   simp [and_assoc, Bool.and_comm]
 
-end Mesh.S2.Admission
+end Mesh.Admission

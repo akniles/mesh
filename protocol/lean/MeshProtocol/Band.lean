@@ -1,4 +1,4 @@
-namespace Mesh.S2.Band
+namespace Mesh.Band
 
 abbrev Graph := Nat → Nat → Prop
 
@@ -66,4 +66,4 @@ theorem preserve (w : Wave E n m k) (q : Wave F m l k)
     old _ _ (w.mono _ _ xv (by omega)) (w.bound v (by omega)) left,
     old _ _ (w.mono _ _ vy hy) (w.bound _ hy) right⟩
 
-end Mesh.S2.Band
+end Mesh.Band

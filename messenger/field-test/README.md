@@ -17,7 +17,7 @@ This page is for the organizer. Why the test has these conditions is explained i
 | Open nodes, explained below | At least 2 of the 10 | Without them messages cannot be kept for people who are offline, and two people on mobile internet may not connect at all |
 | Messages | 15 per person per day, for 7 days | A group message is sent to every member separately. 10 people × 105 messages × 9 recipients = 9,450 deliveries: 105 in each direction of each pair. Pictures come on top |
 
-An **open node** is a device that others can connect to from the internet. It can keep encrypted messages for people who are offline. For this it needs a home connection, by Wi-Fi or cable, with a public IP address. On the router, forward port 42188, both TCP and UDP, to this device. Arrange this with two participants before the test starts. In the report such devices have «да» (yes) in the column «узел» (node).
+An **open node** is a device that others can connect to from the internet. It can keep encrypted messages for people who are offline. For this it needs a home connection, by Wi-Fi or cable, with a public IP address. On the router, forward port 42188, both TCP and UDP, to this device. Arrange this with two participants before the test starts. In the report such devices have “yes” in the column “node”.
 
 **With fewer people.** The report needs 28 pairs with at least 100 delivered messages in each direction. Eight people make 28 pairs, so two of the ten may drop out. With fewer than eight people some combinations of operators are missing.
 
@@ -52,7 +52,7 @@ Take two phones with different mobile operators and a laptop, and make a private
 2. **Internet.** Allow internet use and move the devices to different networks. Send messages in both directions in every pair. In the log look at the way they came: `UDP` is direct, `MAILBOX` is through another device. Count how often a public server was needed (`BROKER_HELLO`).
 3. **No connection.** Turn off the network on one phone. Send it five messages from the other one and restart the sender's app. Give the first phone mobile data, and later Wi-Fi. All five messages arrive, each once.
 4. **Third device off.** Repeat step 3 while the laptop is switched off. If the laptop was the only device that could keep messages, they arrive only when both phones are online.
-5. **Logs.** Export the logs of all devices with «Поделиться логами» (Share logs) and check that there is nothing private in them. Do not publish them.
+5. **Logs.** Export the logs of all devices with “Share logs” and check that there is nothing private in them. Do not publish them.
 
 For every pair write down the conditions, how many messages were sent, how many arrived within 60 seconds after the network was back, how many arrived twice, the time until the first message and the last confirmation, and which numbers never arrived. Count failed attempts too. Messages do not expire after 60 seconds: this is only the time in which you count.
 
@@ -60,7 +60,7 @@ For every pair write down the conditions, how many messages were sent, how many 
 
 | Day | What you do |
 |---|---|
-| 1 | Give people `Mesh-Field-Test-0.7.apk` or `Mesh-Field-Test-0.7-win64.exe`. Send each of them a personal invitation: press «Пригласить друга» (Invite a friend) once for every person, because an invitation works only once. When all of them are in your list, create the common group. In the evening all devices must be in the report |
+| 1 | Give people `Mesh-Field-Test-0.7.apk` or `Mesh-Field-Test-0.7-win64.exe`. Send each of them a personal invitation: press “Invite a friend” once for every person, because an invitation works only once. When all of them are in your list, create the common group. In the evening all devices must be in the report |
 | 4 | Give 0.7.1 to half of the people, and to the others on the next day |
 | 7 | Ask everyone to open the app at the same time for 15 minutes with a good connection. Then run the report |
 
@@ -70,14 +70,14 @@ The code for your server is inside the app, so participants do not have to enter
 
 You can send this as it is, or translate it. The app is in Russian, so the buttons are quoted.
 
-> 1. Install the file. Android asks you to allow installation from this source. Windows warns about an unknown publisher: choose «Подробнее» (More info), then «Выполнить в любом случае» (Run anyway).
-> 2. Enter your name and tick «Связь через интернет» (Connect over the internet; on Windows «Разрешить связь через интернет»). On Android, press «Разрешить» (Allow) when the app explains work in the background, and go through all the settings it opens. If a card about missing permissions stays on the first screen, tell me.
-> 3. I send you an invitation, a message that is only for you. Copy the whole message, press «Добавить из буфера» (Add from clipboard) and write me a word. Then I add you to the common group.
+> 1. Install the file. Android asks you to allow installation from this source. Windows warns about an unknown publisher: choose “More info”, then “Run anyway”.
+> 2. Enter your name and tick “Connect over the internet”. On Android, press “Allow” when the app explains work in the background, and go through all the settings it opens. If a card about missing permissions stays on the first screen, tell me.
+> 3. I send you an invitation, a message that is only for you. Copy the whole message, press “Add from clipboard” and write me a word. Then I add you to the common group.
 > 4. For a week, write to the common group: about 15 messages and one picture a day. Carry the phone as usual: home, street, underground. Restart it at least once.
 > 5. When I send you a new version, install it over the old one. **Do not remove the old one:** your chats would be deleted with it.
 > 6. On the last day, open the app at the agreed time for 15 minutes.
 >
-> The app sends me a log by itself: time, device model, mobile operator, which devices you write to, and whether the messages arrived. It has no texts and no names. You can turn this off in «Диагностика теста» (Test diagnostics).
+> The app sends me a log by itself: time, device model, mobile operator, which devices you write to, and whether the messages arrived. It has no texts and no names. You can turn this off in “Test diagnostics”.
 
 ## The report
 
@@ -87,13 +87,13 @@ bash messenger/field-test/server.sh report root@203.0.113.7
 
 The report is in Russian. It ends with one of three results:
 
-- **«ПРИНЯТО» (accepted).** Nothing was lost, nothing arrived twice, nothing disappeared after restarts and the update, encryption never had to start again, and the logs are complete. What remains is [checked by hand](../ACCEPTANCE.md#what-a-person-checks).
-- **«НЕ ПРИНЯТО» (not accepted).** Below it are the devices, pairs and message numbers with a problem. To look for the cause, copy the database with `bash messenger/field-test/server.sh fetch root@203.0.113.7`.
-- **«МАЛО ДАННЫХ» (not enough data).** Below it is what is missing. The test goes on.
+- **“accepted”.** Nothing was lost, nothing arrived twice, nothing disappeared after restarts and the update, encryption never had to start again, and the logs are complete. What remains is [checked by hand](../ACCEPTANCE.md#what-a-person-checks).
+- **“not accepted”.** Below it are the devices, pairs and message numbers with a problem. To look for the cause, copy the database with `bash messenger/field-test/server.sh fetch root@203.0.113.7`.
+- **“not enough data”.** Below it is what is missing. The test goes on.
 
-In the table of devices, «работает в фоне» (works in the background) says «нет» (no) if a phone lacks a permission, so messages may wait until its owner opens the app. Ask this person to press «Разрешить» (Allow) on the first screen. This does not fail the test.
+In the table of devices, “works in the background” says “no” if a phone lacks a permission, so messages may wait until its owner opens the app. Ask this person to press “Allow” on the first screen. This does not fail the test.
 
-Each row in the table of pairs is one direction. The column «в пути» (on the way) counts messages that did not arrive but are not lost: the recipient may not have been online since they were sent. A message counts as lost when both devices contacted the server at least 15 minutes after it was sent, and it still has not arrived.
+Each row in the table of pairs is one direction. The column “on the way” counts messages that did not arrive but are not lost: the recipient may not have been online since they were sent. A message counts as lost when both devices contacted the server at least 15 minutes after it was sent, and it still has not arrived.
 
 Delivery times are exact to a few seconds, because the report corrects the clocks of the devices by the clock of the server.
 

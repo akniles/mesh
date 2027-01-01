@@ -1,6 +1,6 @@
 # Mesh SDK
 
-The SDK runs [Mesh Protocol](../protocol/README.md) on a real device. An app gives it data for another node, and the SDK delivers it. The SDK does not know what the data means: chats, groups, channels and people belong to the [messenger](../messenger/README.md).
+The SDK handles connections and data transfer between devices. The [messenger](../messenger/README.md) handles chats, groups and channels. The [Mesh Protocol](../protocol/README.md) research addresses a separate question: how to keep the underlying network connected as devices leave.
 
 **Today there is only [java](java/README.md)**, the code the messenger works on. It was written before the protocol was defined and does not follow it. It gets no new functions, and it will be deleted when the SDK described below can replace it.
 

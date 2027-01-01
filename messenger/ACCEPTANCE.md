@@ -11,11 +11,11 @@ How to check a version on three devices of your own, and how to run the test wit
 | | Requirement | How it is checked |
 |---|---|---|
 | F1 | You enter a name, without a phone number or sign-up. There is one profile per installation. After a restart it is the same | By hand on Android and Windows |
-| F2 | «Пригласить друга» (Invite a friend) gives an invitation for one person, «Общая ссылка» (Public link) a link for many. «Добавить из буфера» (Add from clipboard) finds either of them in the copied text. The app reads the clipboard only when you press the button. The same link opens the same chat. Your own link and a damaged one are refused | Partly `Pair`, the rest by hand |
+| F2 | “Invite a friend” gives an invitation for one person, “Public link” a link for many. “Add from clipboard” finds either of them in the copied text. The app reads the clipboard only when you press the button. The same link opens the same chat. Your own link and a damaged one are refused | Partly `Pair`, the rest by hand |
 | F3 | Every contact has a separate chat. A message has 1 to 500 characters (UTF-16 units). The history is kept, and unread messages are counted | Partly `Pair`, the rest by hand |
-| F4 | A message written without a connection waits on the disk. When there is a way to the recipient, messages arrive in order and each is shown once. «доставлено» (delivered) means that the recipient's device has saved it, not that it was read | `Pair`, `Wire`, then the field test |
+| F4 | A message written without a connection waits on the disk. When there is a way to the recipient, messages arrive in order and each is shown once. “delivered” means that the recipient's device has saved it, not that it was read | `Pair`, `Wire`, then the field test |
 | F5 | After installation the app uses only the local network. It uses the internet only after you allow it. After a change of network it finds contacts again without a new link | Partly `Wire`. Changing the mobile operator is not checked |
-| F6 | «Поделиться логами» (Share logs) gives a file without texts, names, links, keys and IP addresses. Android asks which app to send it to, Windows shows where the file is | Partly `Pair`, and look through a file by hand |
+| F6 | “Share logs” gives a file without texts, names, links, keys and IP addresses. Android asks which app to send it to, Windows shows where the file is | Partly `Pair`, and look through a file by hand |
 
 For F4 the profiles and disks must be intact, and there must be some way between the two people: a direct connection, or mailbox nodes that both can reach in time. If a device loses its data or two networks never connect again, we promise nothing.
 
@@ -30,8 +30,8 @@ Every version after 0.7 must open the chats of 0.7 and of all versions since the
 1. **Every file starts with the number of its format**, `FORMAT` in `ProfileFiles.java`, now 2. Format 1 was never released. If you change a format, raise the number and keep the code that reads all earlier ones. An old file is saved in the new format the next time it changes.
 2. **Save the profile in the new format first.** Then an old version that is started with new files refuses to open and does no harm.
 3. **Never overwrite a file that cannot be read.** The chat is not shown, but its file stays, and a corrected version can read it. New messages for this chat wait at the sender. If it is a group file, posts are kept in the private chats with the members, and those chats go on.
-4. **Only add to packets.** New fields go to the end, and new kinds of content get a new number in `Content`. An older version then shows «Это сообщение видно в новой версии Mesh.» (This message can be seen in a newer version) and goes on working.
-5. **Never ask to delete chats again.** The question «Удалить и начать заново» (Delete and start again) is only for profiles of 0.6 and older.
+4. **Only add to packets.** New fields go to the end, and new kinds of content get a new number in `Content`. An older version then shows “This message can be seen in a newer version” and goes on working.
+5. **Never ask to delete chats again.** The question “Delete and start again” is only for profiles of 0.6 and older.
 
 ### Rules for a release
 

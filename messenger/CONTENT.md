@@ -9,14 +9,14 @@ A private chat is two numbered lines of items, one from each person. An item can
 | Kind | What is inside | What the user sees |
 |---|---|---|
 | `TEXT` | Up to 500 characters | A message |
-| `MEDIA`, header | Picture id, type, size, caption | The picture. Until all parts are here, «картинка загружается, 40%» (picture is loading) |
+| `MEDIA`, header | Picture id, type, size, caption | The picture. Until all parts are here, “picture is loading” |
 | `MEDIA`, part | Picture id, position, up to 1,024 bytes | Nothing |
 | `REACTION` | Which message, and an emoji. An empty emoji removes the reaction | A counter under the message |
 | `GROUP_STATE` | Group id, version, title, and up to 5 members | The group appears in the list when all parts of the member list are here |
 | `GROUP_POST` | Group id, number of the author's post in the group, and another item inside | A message in the group |
 | `GROUP_LEAVE` | Group id | The creator's app removes this person from the group |
 
-If the app gets a kind it does not know, it keeps the item, confirms it, and shows «Это сообщение видно в новой версии Mesh.» (This message can be seen in a newer version of Mesh). So one unknown item does not stop the ones after it.
+If the app gets a kind it does not know, it keeps the item, confirms it, and shows “This message can be seen in a newer version of Mesh”. So one unknown item does not stop the ones after it.
 
 ### Adding a new kind
 
@@ -41,7 +41,7 @@ A reaction is an ordinary item that points at a message by its author and number
 
 ## Groups
 
-A group is a way to send the same post to many people. The author's app puts the post into its private chat with each member. That is why everything works as in a private chat: encryption, confirmation, mailbox nodes, and the order of one author's posts. Under your own post you see «доставлено 3 из 5» (delivered to 3 of 5). Signal groups are built in a similar way, but there a server does the sending.
+A group is a way to send the same post to many people. The author's app puts the post into its private chat with each member. That is why everything works as in a private chat: encryption, confirmation, mailbox nodes, and the order of one author's posts. Under your own post you see “delivered to 3 of 5”. Signal groups are built in a similar way, but there a server does the sending.
 
 - **Members.** Only the creator decides who is in the group. The id of a group is a hash of the creator's id and a random number, so a member list from anyone else does not match the id and is ignored. The list is sent in parts of 5 people with a version number, and is used only when all parts have arrived. An older version is ignored.
 - **Leaving.** The app tells the creator, and the creator's app sends the new list to everyone, including the person who left.

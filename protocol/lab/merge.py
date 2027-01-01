@@ -1,4 +1,4 @@
-"""S2Ribbon.md: joint regression on two B(h) inputs, c=0. Run with python3."""
+"""Check two ordered networks introduced at round zero under repeated departures."""
 from collections import defaultdict, deque
 from itertools import combinations
 

@@ -18,7 +18,7 @@ Code: `ContactLink.java`, `Invites.java`.
 
 A link, `mesh://contact/3/…`, says who its owner is and lists the owner's mailbox nodes with their addresses. Whoever adds the link can leave the first message on these nodes at once, even if the owner is offline.
 
-There are two kinds, and they differ only in the secret code inside. A **personal invitation** («Пригласить друга», Invite a friend) has a new code each time and lets one person in. The **public link** («Общая ссылка») has the same code for everyone and only lets people ask.
+A **personal invitation** contains a fresh code that lets one person in. A **public link** uses the same code for everyone and only lets people request access.
 
 - **Length.** About 220 characters without mailbox nodes and about 370 with five nodes that have IPv4 addresses, for a short name.
 - **It gets old.** Mailbox nodes change. If all nodes in a link are gone, the first message has to wait for the third way. People who already write to each other do not need a new link: the current list comes with every packet.

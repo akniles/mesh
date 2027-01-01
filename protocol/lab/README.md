@@ -1,14 +1,17 @@
-# Поиск решений Mesh: правила сравнения
+# Can a few links replace a full address book?
 
-SIMPLE.md определяет задачу. Здесь исследуются кандидаты, а не новые допущения. Полилогарифм памяти — ориентир для сравнения, не фильтр для поиска. Сравнить строгую ветку, фиксированный холодный кэш (например, до миллиона ID) и линейный архив. Указывать, какой результат соответствует исходной цели. Разрешить устаревшие записи, но не бесплатный актуальный каталог. Измерять память относительно живых, начального размера и числа когда-либо известных ID. Разделить хранение ID, обновление адреса и проверку живости. Реальный IP не моделируется бесплатным локальным списком.
+Place devices in ID order. If a device leaves, its neighbors can try to reconnect by calling devices a few positions farther along the line. The first experiment shows why a rule that survives one wave of departures needs a second test.
 
-## Цикл
+Run from the repository root with Python 3 and assertions enabled:
 
-- [AlphaEvolve](https://arxiv.org/abs/2506.13131): хранить в Git разные семейства кандидатов и их варианты с родителем, параметрами, результатами и минимальными провалами. Выбирать родителей с разными преимуществами. Менять правило протокола, не судью. Не исполнять произвольный сгенерированный код; для поиска использовать ограниченное описание действий. Это локальная адаптация, не сервис Google.
-- [Anthropic: evals](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) и [длинные запуски](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents): фиксированные регрессии отдельно от новых задач. Одна проверяемая гипотеза за итерацию, передача через RESEARCH.md и коммит. Изменения судьи независимо проверить, повторить базовые варианты. Опубликованные проверочные примеры далее считаются регрессиями, не скрытым тестом.
-- Сначала искать нарушение связности и сроков. Такой провал нельзя компенсировать экономией. Отдельно записывать, какие отказы перестали быть допустимы из-за появления новых рёбер: плотный граф сам ограничивает противника. Сравнивать и общий набор допустимых трасс, и худшие допустимые для каждого алгоритма. Не вознаграждать за сокращение числа допустимых отказов. Проверять локальность решений и достижимость подготовки. Успех на тестах не доказательство; обосновать инвариант, затем Lean.
-- Для выживших кандидатов хранить недоминируемые варианты: пиковые расходы худшего узла и фон отдельно. Соединения, входящие и исходящие попытки включая неудачи, байты в обе стороны, работа, горячая память, архив, диаметр и время стабилизации. Учитывать подготовку и слияние отдельно. Не заменять гарантии средним.
+```sh
+python3 protocol/lab/first_wave.py
+python3 protocol/lab/repeated.py
+python3 protocol/lab/merge.py
+```
 
-## Первый тест
+- **One wave.** On a prepared path, calling the devices two and three positions to the right passes all 2,753 validation cases. Calling only the second misses 1,653. A failure means a surviving pair has no path immediately after the transition.
+- **Repeated waves.** Compare fixed contacts, larger caches, full lists and refreshed neighborhoods. In the output, a number is the first disconnected round, `None` means no observed disconnection and `inadmissible` means the departures exceeded the [local limit](../MODEL.md) on that run’s links. Only compare repairs on schedules allowed for both methods.
+- **Two networks.** Check which links survive an introduction and subsequent departures. The script counts attempted calls, the largest incoming batch and the largest number of open links. Rejecting calls can reduce open links without reducing how many calls arrive.
 
-`python3 protocol/lab/first_wave.py` из корня. Упорядоченная линия, у каждого заранее известны ID на выбранных расстояниях справа. Позиции для судьи, не оракул выживших. Каждый теряет максимум одного текущего соседа, включая уходящего наблюдателя; это запрещает одновременный уход на расстоянии два. Проверяется непрерывность на одном переходе. Не проверяются подготовка, дальнейшая работа, слияние, произвольный граф или положительная задержка ремонта. Слоты — дополнительные ID для вызова, не полная память. Следующая проверка — повторные волны с устаревшими записями и реальным обновлением списков. Сравнить с текущей полосой и Flood. Проверить отдельно недорогой архив без обновлений всего списка. Не тратить ветку на дальнейшую оптимизацию одиночной волны.
+These are finite examples. The [neighbor selection proof](../lean/MeshProtocol/Neighbors.lean) checks a local property of an ordered network. Neither establishes that an arbitrary network can reach that layout, merge and maintain short routes at low cost.

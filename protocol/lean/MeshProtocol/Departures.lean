@@ -1,7 +1,7 @@
-import MeshProtocol.S2
-import MeshProtocol.S2Band
+import MeshProtocol.Flood
+import MeshProtocol.Band
 
-namespace Mesh.S2.Band
+namespace Mesh.Band
 
 /-- Ranks are analysis coordinates on one side. Only edges used by the
 argument need be represented; the budget still sees the entire graph. -/
@@ -68,4 +68,4 @@ def fromBudget {Id : Type} {w : World Id} {edges : Nat → Id → Id → Prop}
     simp only [List.length_append, List.length_map, List.length_range', block, inside, self] at count
     by_cases h : f a < v ∧ v ≤ f a+d <;> simp [h] at count ⊢ <;> omega
 
-end Mesh.S2.Band
+end Mesh.Band

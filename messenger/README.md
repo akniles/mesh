@@ -8,22 +8,22 @@ Mesh Direct is the current Mesh app, for Android 9 or newer and 64-bit Windows. 
 
 The screens are in Russian, so the buttons are quoted as you see them.
 
-1. **Enter a name.** The app asks for nothing else. Tick «Связь через интернет» (Connect over the internet; on Windows the first screen says «Разрешить связь через интернет») if you want to write to people outside your local network. It is off by default. Then press «Продолжить» (Continue).
+1. **Enter a name.** The app asks for nothing else. Tick “Connect over the internet” if you want to write to people outside your local network. It is off by default. Then press “Continue”.
 2. **Allow work in the background (Android).** There is no Mesh server that could wake your phone, so the app itself has to stay active. It explains this and leads you through the system settings one by one: notifications, no battery limits, and on some phones, for example Xiaomi or Huawei, one more switch. While something is missing, a card on the first screen reminds you.
-3. **Invite a friend.** «Пригласить друга» (Invite a friend) creates a message with a personal invitation. Android shows it, and Windows copies it. Send it to one person, privately.
-4. **Your friend adds you.** They copy the whole message and press «Добавить из буфера» (Add from clipboard). The app finds the link in it. Then they write to you. They are your contact at once, and their chat says «Пришёл по вашему приглашению» (Came by your invitation).
-5. **Compare keys.** «Сверить ключи» (Compare keys) shows 60 digits. On Android it is in the «⋯» menu of the chat. Compare the digits when you meet or by phone. If they are equal, nobody replaced the invitation on its way.
+3. **Invite a friend.** “Invite a friend” creates a message with a personal invitation. Android shows it, and Windows copies it. Send it to one person, privately.
+4. **Your friend adds you.** They copy the whole message and press “Add from clipboard”. The app finds the link in it. Then they write to you. They are your contact at once, and their chat says “Came by your invitation”.
+5. **Compare keys.** “Compare keys” shows 60 digits. On Android it is in the «⋯» menu of the chat. Compare the digits when you meet or by phone. If they are equal, nobody replaced the invitation on its way.
 
 An invitation works once and for 30 days. Whoever uses it first becomes your contact, so do not post it where others can see it.
 
-**The other kind of link** is for many people, for example for your profile somewhere. «Общая ссылка» (Public link) only lets people ask. They appear in your list with the words «Хочет написать вам» (Wants to write to you), and you press «Принять» (Accept) or «Заблокировать» (Block). Until you accept, they do not learn whether you have received anything.
+**The other kind of link** is for many people, for example for your profile somewhere. “Public link” only lets people ask. They appear in your list with the words “Wants to write to you”, and you press “Accept” or “Block”. Until you accept, they do not learn whether you have received anything.
 
 Other actions:
 
-- «Новая группа» (New group) and «Новый канал» (New channel) are next to the buttons above. You choose the members when you create a group, and there is no screen to add people later.
+- “New group” and “New channel” are next to the buttons above. You choose the members when you create a group, and there is no screen to add people later.
 - To react to a message, hold it on Android, or right-click it on Windows.
-- «Заблокировать» (Block) stops everything from a person. «Заменить» or «Заменить ссылку» (Replace link) in the window of the public link makes the old public link useless.
-- «Поделиться логами» (Share logs) exports a log of what the app did, for finding errors. It has no message text, names, links, keys or IP addresses.
+- “Block” stops everything from a person. “Replace” or “Replace link” in the window of the public link makes the old public link useless.
+- “Share logs” exports a log of what the app did, for finding errors. It has no message text, names, links, keys or IP addresses.
 
 If internet use is off, both devices must be in the same local network, and the network must let devices see each other. Guest Wi-Fi often does not.
 

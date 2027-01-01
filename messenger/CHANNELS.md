@@ -24,7 +24,7 @@ Channels were checked only with several clients inside one program, and the simu
 
 **What nodes know about readers.** The app uses a random key made only for this channel. A node sees this key and an IP address. It does not see the reader's personal id or other channels.
 
-**The limit of readers.** A node counts the keys that have asked for the channel in the last 7 days. When there are 10,000, new ones are refused and see «Канал заполнен» (The channel is full). Once a day each reader asks all nodes, so that every node counts them. The author's app also asks and takes one of the places. The number of readers that the author sees does not include the author.
+**The limit of readers.** A node counts the keys that have asked for the channel in the last 7 days. When there are 10,000, new ones are refused and see “The channel is full”. Once a day each reader asks all nodes, so that every node counts them. The author's app also asks and takes one of the places. The number of readers that the author sees does not include the author.
 
 **Reactions.** A reader sends a reaction to all nodes and repeats it once a day, in case a node has lost it. A node keeps one reaction per reader and post and gives out the counters. It accepts at most 8 different emoji per post. Without this limit, fake readers could make the answers very large.
 
