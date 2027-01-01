@@ -9,9 +9,11 @@ python3 protocol/lab/first_wave.py
 python3 protocol/lab/repeated.py
 python3 protocol/lab/merge.py
 python3 protocol/lab/spread.py
+python3 protocol/lab/circle.py
 ```
 
 - **One wave.** On a prepared path, calling the devices two and three positions to the right passes all 2,753 validation cases. Calling only the second misses 1,653. A failure means a surviving pair has no path immediately after the transition.
+- **Circular repair.** Start just after admission without inherited links. With 16 devices, no departures and a loss limit of one, retaining six neighbors per direction but calling every unlinked short-arc proposal repeatedly rebuilds discarded links. In six rounds this creates 88 links counting reopenings. Skipping proposals behind six linked neighbors reduces this to 40. The peak stays at three attempts per device: the first batch arrives when only five neighbors are linked in each direction.
 - **Repeated waves.** Compare fixed contacts, larger caches, full lists and refreshed neighborhoods. In the output, a number is the first disconnected round, `None` means no observed disconnection and `inadmissible` means the departures exceeded the [local limit](../MODEL.md) on that run’s links. Only compare repairs on schedules allowed for both methods.
 - **Two networks.** Check which links survive an introduction and subsequent departures. The script counts attempted calls, the largest incoming batch and the largest number of open links. Rejecting calls can reduce open links without reducing how many calls arrive.
 

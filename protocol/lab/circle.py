@@ -2,7 +2,7 @@
 from random import Random
 
 
-def run(n, k, window, initial, waves, narrow=False):
+def run(n, k, window, initial, waves, narrow=False, trim_calls=True):
     r = 3*k + 1
     live = set(initial)
     history = {x: [] for x in live}
@@ -28,9 +28,12 @@ def run(n, k, window, initial, waves, narrow=False):
         for x in live:
             history[x].append(len(adj[x] & gone))
             assert sum(history[x][-window:]) <= k
-        width = r if narrow and t else 2*r
+        width = r+k-1 if narrow and t else r+k+1
         keep = {x: set(select(x, adj[x], width) + select(x, adj[x], width, True)) for x in live}
         calls = {(x, y) for x, y in mail if 0 < gap(x, y) <= n//2 and y not in adj[x]}
+        if trim_calls:
+            calls = {(x, y) for x, y in calls if
+                     sum(gap(x, z) < gap(x, y) for z in adj[x]) < r+k+1}
         peak = max([peak] + [sum(a == x for a, _ in calls) for x in live])
         # The relay can mention a target departing during this send.
         mail = {(x, y) for v in live - gone for x in select(v, adj[v], r, True)
@@ -54,6 +57,9 @@ if __name__ == '__main__':
     args = (10, 1, 1, range(10), [set(), {1}])
     assert run(*args, narrow=True)[0] == (2, 0, 5)
     assert run(*args)[0] is None
+    quiet = (16, 1, 1, range(16), [set()]*6)
+    assert run(*quiet, trim_calls=False) == (None, 88, 3)
+    assert run(*quiet) == (None, 40, 3)
     rng = Random(9)
     for k, n in [(1, 11), (1, 24), (2, 32)]:
         total = peak = 0

@@ -135,12 +135,28 @@ structure Interval (k r : Nat) where
   wave : ∀ t, Wave (edge t) (size t) (size (t+1)) k
   seed : covers (edge 0) (size 0) (r+k)
   keep : ∀ t a b, a < b → b < size (t+1) →
-    (wave t).f b ≤ (wave t).f a + 2*r →
+    (wave t).f b ≤ (wave t).f a + r+k+1 →
     edge t ((wave t).f a) ((wave t).f b) → edge (t+1) a b
   relay : ∀ t, covers (edge t) (size t) r → ∀ a b, a < b → b < size (t+2) →
+    ¬ edge (t+1) ((wave (t+1)).f a) ((wave (t+1)).f b) →
+    (wave (t+1)).f b ≤ (wave (t+1)).f a+r+k+1 →
     dial (wave t) r ((wave (t+1)).f a) ((wave (t+1)).f b) → edge (t+2) a b
 
 variable {k r : Nat}
+
+/-- A link needed after the transition cannot have been arbitrarily long.
+The middle observer may itself depart, hence one extra position. -/
+theorem beforeExit {G : Graph} {m : Nat} (w : Wave G n m k)
+    (wide : 3*k+1 ≤ r) (band : covers G n r)
+    (a b : Nat) (ab : a < b) (hb : b < m) (near : b ≤ a+r) :
+    w.f b ≤ w.f a+r+k+1 := by
+  apply Classical.byContradiction
+  intro h
+  have := w.bound b hb
+  have c := w.charge a b (r+k+1) (w.f a+r) ab hb (by omega) (by omega) (by
+    intro z lo hi ne
+    apply band <;> omega)
+  split at c <;> omega
 
 theorem Interval.renew (s : Interval k r) (wide : 3*k+1 ≤ r) (t : Nat) :
     covers (s.edge t) (s.size t) r := by
@@ -157,10 +173,11 @@ theorem Interval.renew (s : Interval k r) (wide : 3*k+1 ≤ r) (t : Nat) :
   | succ t ih =>
     refine ⟨ih.2, ?_⟩
     intro a b ab hb near
-    rcases preserve (s.wave t) (s.wave (t+1)) wide ih.1 ih.2 a b ab hb near with
-      ⟨short, e⟩ | d
-    · exact s.keep (t+1) a b ab hb (by omega) e
-    exact s.relay t ih.1 a b ab hb d
+    by_cases e : s.edge (t+1) ((s.wave (t+1)).f a) ((s.wave (t+1)).f b)
+    · exact s.keep (t+1) a b ab hb (beforeExit _ wide ih.2 a b ab hb near) e
+    apply s.relay t ih.1 a b ab hb e (beforeExit _ wide ih.2 a b ab hb near)
+    exact (preserve (s.wave t) (s.wave (t+1)) wide ih.1 ih.2 a b ab hb near).resolve_left
+      (fun h => e h.2)
 
 /-- Each closest short arc has just its two endpoints left in its interval.
 Different arcs can use different intervals, but all project to the same graph. -/
