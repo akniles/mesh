@@ -87,4 +87,35 @@ theorem midpoint (H h k d : Nat) (width : 25*k+1 ≤ H) (radius : h = H-10*k)
     have hi := inside i (by simp [e])
     exact ⟨i, by simp, fun j hj => by omega⟩
 
+private theorem stopAtSelf [DecidableEq α] (x : α) (rest wrap : List α)
+    (b : Nat) (fresh : x ∉ rest) :
+    (((rest ++ x :: wrap).take b).takeWhile (· != x)) = rest.take b := by
+  induction rest generalizing b with
+  | nil => cases b <;> simp
+  | cons y ys ih =>
+    simp at fresh
+    cases b with
+    | zero => simp
+    | succ b => simp [Ne.symm fresh.1, ih b fresh.2]
+
+/-- The prefix through a responding peer and its same-direction packet
+recover the frozen view, even when the packet crosses the reader. -/
+theorem extendView [DecidableEq α] (x : α) (through rest wrap : List α)
+    (H h k b : Nat) (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (reply : h ≤ through.length + k) (packet : h ≤ b) (fresh : x ∉ rest) :
+    (through ++ (((rest ++ x :: wrap).take b).takeWhile (· != x))).take H =
+      (through ++ rest).take H := by
+  rw [stopAtSelf x rest wrap b fresh]
+  have cap : H ≤ through.length + b := by omega
+  clear reply radius width
+  induction through generalizing H with
+  | nil => simp at cap; simp [List.take_take, Nat.min_eq_left cap]
+  | cons y ys ih =>
+    cases H with
+    | zero => simp
+    | succ n =>
+      simp only [List.cons_append, List.take_succ_cons]
+      simp at cap
+      exact congrArg (List.cons y) (ih n (by omega))
+
 end MeshProtocol.Splice
