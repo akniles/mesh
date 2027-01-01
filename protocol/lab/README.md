@@ -8,6 +8,7 @@ Run from the repository root with Python 3 and assertions enabled:
 python3 protocol/lab/first_wave.py
 python3 protocol/lab/repeated.py
 python3 protocol/lab/merge.py
+python3 protocol/lab/spread.py
 ```
 
 - **One wave.** On a prepared path, calling the devices two and three positions to the right passes all 2,753 validation cases. Calling only the second misses 1,653. A failure means a surviving pair has no path immediately after the transition.
@@ -16,4 +17,8 @@ python3 protocol/lab/merge.py
 
 In the startup comparison, each path has 16 devices. The right endpoints introduce the networks. All 14 interior devices on each path leave in the first round, then both introducers leave in round five. Each device loses at most two neighbors in any two rounds. Sampling the last 15 IDs before the first departure misses the left endpoint on each side. All three crossing links then depend on the introducers. Sampling after the first round instead gives the two left endpoints a direct link before the introducers leave. Both variants send once in round two; the difference is when they choose the IDs.
 
-These are finite examples. The [neighbor selection proof](../lean/MeshProtocol/Neighbors.lean) checks a local property of an ordered network. Neither establishes that an arbitrary network can reach that layout, merge and maintain short routes at low cost.
+## Can forwarding overload a single device?
+
+Start with one device linked to the lowest ID in a stable ordered network. Every three rounds it sends its ID across all its crossing links, the recipients forward it within 11 positions including themselves, and everyone reached calls it once. Accept all calls and keep all links. With 96 peers, at most 11 new links arrive per batch, yet eventually all 96 call at once. Forwarding only to the six lowest IDs in each local packet instead keeps the peak at six. Neither run has departures.
+
+The [spread proof](../lean/MeshProtocol/Spread.lean) checks the general static recurrence, not its realization from preparation or the effect of departures. The [neighbor selection proof](../lean/MeshProtocol/Neighbors.lean) checks a local property of an ordered network. Neither establishes that an arbitrary network can reach that layout, merge and maintain short routes at low cost.
