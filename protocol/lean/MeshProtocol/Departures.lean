@@ -181,4 +181,67 @@ theorem crossingHandoff {Id : Type} {w : World Id} {edges : Nat → Id → Id �
   obtain ⟨b,hb,lb⟩ := relay
   exact ⟨a,ha,b,hb,la,lb,cross a ha b hb⟩
 
+/-- For each endpoint use only its own half of the ID order, nearest to
+    the cut first. Even if that half is short, the endpoint itself witnesses
+    survival. No balance between the two halves or networks is required. -/
+theorem prefixHandoff {Id : Type} {w : World Id} {edges : Nat → Id → Id → Prop}
+    {W k t : Nat} (pos : 0 < W) (budget : w.Budget edges W k)
+    {xs ys : List Id} (dx : xs.Nodup) (dy : ys.Nodup)
+    {x y : Id} (mx : x ∈ xs) (my : y ∈ ys)
+    (lx : w.live (t+3) x) (ly : w.live (t+3) y)
+    (left : ∀ a ∈ xs, w.live t a) (right : ∀ b ∈ ys, w.live t b)
+    (cross : ∀ a ∈ xs.take (2*k+1), ∀ b ∈ ys.take (2*k+1), edges t a b ∧ edges t b a)
+    (keep : ∀ a ∈ xs.take (2*k+1), ∀ b ∈ ys.take (2*k+1), w.live (t+1) a →
+      w.live (t+1) b → edges t a b → edges (t+1) a b) :
+    ∃ a ∈ xs.take (2*k+1), ∃ b ∈ ys.take (2*k+1), w.live (t+1) a ∧ w.live (t+2) b ∧
+      edges t a b ∧ edges t b a := by
+  refine crossingHandoff pos budget _ _ (dx.sublist (List.take_sublist _ _))
+    (dy.sublist (List.take_sublist _ _)) ?_ ?_
+    (fun a ha => left a (List.mem_of_mem_take ha))
+    (fun b hb => right b (List.mem_of_mem_take hb)) cross keep
+  · by_cases h : xs.length ≤ 2*k+1
+    · rw [List.take_of_length_le h]
+      exact Or.inr ⟨x,mx,w.earlier (by omega) lx⟩
+    left; rw [List.length_take]; omega
+  · by_cases h : ys.length ≤ 2*k+1
+    · rw [List.take_of_length_le h]
+      exact Or.inr ⟨y,my,w.earlier (by omega) ly⟩
+    left; rw [List.length_take]; omega
+
+/-- Track one half of a moving frontier backwards through a departure wave.
+    Only the old prefix needs a common observer. It can be a member of the
+    prefix and may leave in this wave: in that case its own loss costs one
+    extra slot. Internal band links, not the future bridge, must supply the
+    observation when the prefix extends beyond the old crossing rectangle. -/
+theorem prefixDrift {Id : Type} {w : World Id} {edges : Nat → Id → Id → Prop}
+    {W k t q : Nat} (pos : 0 < W) (budget : w.Budget edges W k)
+    {xs : List Id} (distinct : xs.Nodup) (live : ∀ a ∈ xs, w.live t a)
+    (stay : Id → Bool) (exactStay : ∀ a ∈ xs, stay a = true ↔ w.live (t+1) a)
+    {v : Id} (observer : w.live t v)
+    (watch : ∀ a ∈ xs.take (q+k+1), a ≠ v → edges t v a) :
+    (xs.filter stay).take q ⊆ xs.take (q+k+1) := by
+  by_cases short : xs.length ≤ q+k+1
+  · rw [List.take_of_length_le short]
+    exact fun _ h => (List.mem_filter.mp (List.mem_of_mem_take h)).1
+  let block := xs.take (q+k+1)
+  obtain ⟨lost,cap,pay⟩ := budget v t
+  have sub : block ⊆ block.filter stay ++ v :: lost := by
+    intro a ha
+    have mem := List.mem_of_mem_take ha
+    rw [List.mem_append, List.mem_cons]
+    by_cases h : w.live (t+1) a
+    · exact Or.inl (List.mem_filter.mpr ⟨ha,(exactStay a mem).mpr h⟩)
+    by_cases eq : a = v
+    · exact Or.inr (Or.inl eq)
+    exact Or.inr (Or.inr (pay t (by omega) (by omega) a observer (watch a ha eq) (live a mem) h))
+  have count := (distinct.sublist (List.take_sublist _ _)).length_le_of_subset sub
+  have enough : q ≤ (block.filter stay).length := by
+    change block.length ≤ (block.filter stay ++ v :: lost).length at count
+    rw [List.length_append, List.length_cons] at count
+    have size : block.length = q+k+1 := by unfold block; rw [List.length_take]; omega
+    omega
+  conv => lhs; rw [← List.take_append_drop (q+k+1) xs, List.filter_append,
+    List.take_append_of_le_length enough]
+  exact fun _ h => (List.mem_filter.mp (List.mem_of_mem_take h)).1
+
 end Mesh.Band
