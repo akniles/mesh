@@ -125,4 +125,60 @@ theorem relaySurvives {Id : Type} {w : World Id} {edges : Nat → Id → Id → 
   simp only [List.length_cons, List.length_append] at count
   omega
 
+/-- A complete rectangle of crossing links can sustain both hops without
+using any internal links for loss accounting. A short row or column works
+when it already contains the intended surviving endpoint: for example,
+when the frontier includes the entire small side. Only the chosen sender
+needs its surviving crossings retained for the second transition. -/
+theorem crossingHandoff {Id : Type} {w : World Id} {edges : Nat → Id → Id → Prop}
+    {W k t : Nat} (pos : 0 < W) (budget : w.Budget edges W k)
+    (senders relays : List Id) (distinct : senders.Nodup) (unique : relays.Nodup)
+    (send : k < senders.length ∨ ∃ a ∈ senders, w.live (t+1) a)
+    (forward : 2*k < relays.length ∨ ∃ b ∈ relays, w.live (t+2) b)
+    (left : ∀ a ∈ senders, w.live t a) (right : ∀ b ∈ relays, w.live t b)
+    (cross : ∀ a ∈ senders, ∀ b ∈ relays, edges t a b ∧ edges t b a)
+    (keep : ∀ a ∈ senders, ∀ b ∈ relays, w.live (t+1) a → w.live (t+1) b →
+      edges t a b → edges (t+1) a b) :
+    ∃ a ∈ senders, ∃ b ∈ relays, w.live (t+1) a ∧ w.live (t+2) b ∧
+      edges t a b ∧ edges t b a := by
+  classical
+  have sender : ∃ a ∈ senders, w.live (t+1) a := by
+    rcases send with many | done
+    · have nonempty : ∃ b, b ∈ relays := by
+        rcases forward with big | ⟨b,hb,_⟩
+        · cases relays with
+          | nil => simp at big
+          | cons b bs => exact ⟨b, by simp⟩
+        · exact ⟨b,hb⟩
+      obtain ⟨b,hb⟩ := nonempty
+      obtain ⟨lost, cap, pay⟩ := budget b t
+      apply Classical.byContradiction
+      intro none
+      have sub : senders ⊆ lost := fun a ha => pay t (by omega) (by omega) a
+        (right b hb) (cross a ha b hb).2 (left a ha) (fun h => none ⟨a,ha,h⟩)
+      have := distinct.length_le_of_subset sub
+      omega
+    · exact done
+  obtain ⟨a,ha,la⟩ := sender
+  have relay : ∃ b ∈ relays, w.live (t+2) b := by
+    rcases forward with many | done
+    · obtain ⟨first,c₁,p₁⟩ := budget a t
+      obtain ⟨second,c₂,p₂⟩ := budget a (t+1)
+      apply Classical.byContradiction
+      intro none
+      have sub : relays ⊆ first ++ second := by
+        intro b hb
+        rw [List.mem_append]
+        have old := (cross a ha b hb).1
+        by_cases lb : w.live (t+1) b
+        · exact Or.inr (p₂ (t+1) (by omega) (by omega) b la (keep a ha b hb la lb old)
+            lb (fun h => none ⟨b,hb,h⟩))
+        exact Or.inl (p₁ t (by omega) (by omega) b (left a ha) old (right b hb) lb)
+      have := unique.length_le_of_subset sub
+      rw [List.length_append] at this
+      omega
+    · exact done
+  obtain ⟨b,hb,lb⟩ := relay
+  exact ⟨a,ha,b,hb,la,lb,cross a ha b hb⟩
+
 end Mesh.Band
