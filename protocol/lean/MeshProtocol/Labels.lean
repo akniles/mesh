@@ -163,8 +163,8 @@ theorem archiveBands {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
     (archive : ∀ u ∈ live, ∀ v ∈ live, v ∈ A u ↔ u < v)
     (install : ∀ u ∈ live, ∀ v ∈ live, admit (inbox A live v) (r+k) u →
       e t u v ∧ e t v u)
-    (retain : ∀ u v, side u → side v → w.live (t+1) u → w.live (t+1) v →
-      e t u v → e (t+1) u v) :
+    (retain : ∀ i j, i < j → j < s.next.n → s.back j ≤ s.back i + (r+k) →
+      s.graph e (s.back i) (s.back j) → s.next.graph e i j) :
     covers (s.graph e) s.n (r+k) ∧ covers (s.next.graph e) s.next.n r := by
   have mem : ∀ i, i < s.n → s.name i ∈ live := fun i hi =>
     (exactLive _).mpr ((s.members _).mp ⟨i, hi, rfl⟩)
@@ -200,14 +200,12 @@ theorem archiveBands {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
   have bound : s.back j ≤ s.back i + (r+k) :=
     liftNear (s.wave pos budget) first i j ij hj (by omega)
   obtain ⟨p,q⟩ := first _ _ (s.mono i j ij hj) (s.bound j hj) bound
-  obtain ⟨si,li⟩ := (s.next.members _).mp ⟨i, hi, rfl⟩
-  obtain ⟨sj,lj⟩ := (s.next.members _).mp ⟨j, hj, rfl⟩
-  exact ⟨retain _ _ si sj li lj p, retain _ _ sj si lj li q⟩
+  exact retain i j ij hj bound ⟨p,q⟩
 
-/-- Start repair from an arbitrary inherited graph. Neither endpoint closes
-an internal link during admission or the following packet round: closing
-an inherited edge would veto even a successful call on that pair. The
-archive is kept separate from contacts learned during an introduction. -/
+/-- Closing during admission could veto a successful call on an inherited
+edge. On the following transition both endpoints can already discard links
+outside their local `r+k` lists. The first repair packet still uses radius
+`r`; using that smaller radius for retention could lose a needed backup. -/
 theorem archiveSeed {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
     {a : Roster w side (t+1)} (ord : Sorted a)
     (book : Nat → List Nat) (links : Nat → Nat → List Nat)
@@ -217,8 +215,9 @@ theorem archiveSeed {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
     (openRound : let calls := fun x => (book x).filter (fun y => x < y)
                  ∀ x ∈ live, ∀ y ∈ live, e (t+1) x y ↔ e t x y ∨
                    admit (inbox calls live y) (r+k) x ∨ admit (inbox calls live x) (r+k) y)
-    (waitRound : ∀ x y, side x → side y → w.live (t+2) x → w.live (t+2) y →
-      (e (t+2) x y ↔ e (t+1) x y))
+    (trimRound : let keep := fun x => packet (r+k) x (ns (t+1) x)
+                 ∀ x y, side x → side y → w.live (t+2) x → w.live (t+2) y →
+                   (e (t+2) x y ↔ e (t+1) x y ∧ y ∈ keep x ∧ x ∈ keep y))
     (observe : ∀ u, t+1 ≤ u → u ≤ t+2 → ∀ x, side x → w.live u x →
       (links u x).Nodup ∧ ∀ y, y ∈ links u x ↔ w.live u y ∧ e u x y ∧ e u y x)
     (record : ∀ u, t+1 ≤ u → u ≤ t+2 → ∀ x, side x → w.live u x →
@@ -231,12 +230,24 @@ theorem archiveSeed {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
     obtain ⟨sx,lx⟩ := (members x).mp hx
     obtain ⟨sy,ly⟩ := (members y).mp hy
     simp [calls, known x y sx lx ly, sy]
+  have acc : Accurate a e ns := archiveStart _ book (observe _ (by omega) (by omega)) known
+    (record _ (by omega) (by omega))
   obtain ⟨first, second⟩ := archiveBands (r := r) pos budget ord calls live nd members upward
     (fun x hx y hy h => ⟨(openRound x hx y hy).mpr (.inr (.inl h)),
       (openRound y hy x hx).mpr (.inr (.inr h))⟩)
-    (fun x y sx sy lx ly => (waitRound x y sx sy lx ly).mpr)
-  refine ⟨ord, archiveStart _ book (observe _ (by omega) (by omega)) known
-    (record _ (by omega) (by omega)), ?_, ?_, second⟩
+    (by
+      intro i j ij hj bound edge
+      have hi := Nat.lt_trans ij hj
+      have lt := a.mono i j ij hj
+      have xi := a.bound i hi
+      have yj := a.bound j hj
+      have p := listed ord acc xi yj edge (r := r+k) (by omega) (by omega)
+      have q := listed ord acc yj xi ⟨edge.2,edge.1⟩ (r := r+k) (by omega) (by omega)
+      obtain ⟨si,li⟩ := (a.next.members _).mp ⟨i, hi, rfl⟩
+      obtain ⟨sj,lj⟩ := (a.next.members _).mp ⟨j, hj, rfl⟩
+      exact ⟨(trimRound _ _ si sj li lj).mpr ⟨edge.1,p,q⟩,
+        (trimRound _ _ sj si lj li).mpr ⟨edge.2,q,p⟩⟩)
+  refine ⟨ord, acc, ?_, ?_, second⟩
   · exact archiveStart _ book (observe _ (by omega) (by omega))
       (fun x y sx lx ly => known x y sx (w.earlier (by omega) lx) (w.earlier (by omega) ly))
       (record _ (by omega) (by omega))
