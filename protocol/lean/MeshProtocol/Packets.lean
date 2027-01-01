@@ -322,4 +322,58 @@ theorem localOffer (ord : Sorted s) (acc : Accurate s e ns)
     unfold AtFront at b
     omega
 
+/-- Enumerate one half in increasing distance from the cut, for analysis only.
+    Filtering by survival keeps this order even when the anchor disappears. -/
+def half (s : Roster w side t) (cut : Nat) (lower : Bool) :=
+  (List.range (if lower then cut else s.n-cut)).map fun d =>
+    s.name (if lower then cut-1-d else cut+d)
+
+theorem halfRank {cut p x : Nat} {lower : Bool} (bound : cut ≤ s.n)
+    (hx : x ∈ (s.half cut lower).take p) :
+    ∃ j, j < s.n ∧ AtFront cut p j ∧ s.name j = x := by
+  unfold half at hx
+  rw [← List.map_take] at hx
+  obtain ⟨d,hd,rfl⟩ := List.mem_map.mp hx
+  rw [List.take_range] at hd
+  have := List.mem_range.mp hd
+  unfold AtFront
+  refine ⟨_,?_,?_,rfl⟩ <;> cases lower <;> simp at this ⊢ <;> omega
+
+/-- The immediate local offer already contains the nearest surviving IDs on
+    either half three transitions later. This does not install a crossing. -/
+theorem futureOffer (pos : 0 < W) (budget : w.Budget e W k) (positive : 0 < k)
+    (ord : Sorted s) (acc : Accurate s e ns)
+    (first : covers (s.graph e) s.n r)
+    (second : covers (s.next.graph e) s.next.n r)
+    (third : covers (s.next.next.graph e) s.next.next.n r)
+    {i cut z : Nat} (bound : cut ≤ s.n)
+    (splitAtID : ∀ a, a < s.n → (s.name a ≤ z ↔ a < cut))
+    (hi : i < s.n) (a : AtFront cut (5*k+1) i)
+    (width : 2*(5*k+1) ≤ r+1) (noLoop : ¬ e t (s.name i) (s.name i))
+    (stay : Nat → Bool) (exactStay : ∀ x, stay x = true ↔ w.live (t+3) x)
+    (lower : Bool) :
+    ((s.half cut lower).filter stay).take (2*k+1) ⊆
+      offer z (5*k+1) (s.name i :: packet r (s.name i) (ns t (s.name i))) := by
+  have live : ∀ x ∈ s.half cut lower, w.live t x := by
+    intro x hx
+    obtain ⟨j,hj,_,eq⟩ := halfRank bound (p := (s.half cut lower).length)
+      (lower := lower) (x := x) (by simpa using hx)
+    exact ((s.members x).mp ⟨j,hj,eq⟩).2
+  have nd : (s.half cut lower).Nodup := by
+    unfold half
+    rw [List.Nodup, List.pairwise_map]
+    apply List.pairwise_lt_range.imp_of_mem
+    intro d f hd hf lt eq
+    cases lower <;> simp at hd hf eq <;>
+      have same := s.unique _ _ (by omega) (by omega) eq <;> omega
+  intro x hx
+  have old := bandOffer pos budget positive nd live stay (fun y _ => exactStay y)
+    (s := s) (r := r) (by
+      intro y hy v hv
+      obtain ⟨j,hj,b,rfl⟩ := halfRank bound hy
+      obtain ⟨l,hl,c,rfl⟩ := halfRank bound hv
+      exact frontNear hj hl b c width) first second third hx
+  obtain ⟨j,hj,b,rfl⟩ := halfRank bound old
+  exact localOffer ord acc first splitAtID hi hj a b width noLoop
+
 end Mesh.Band.Roster
