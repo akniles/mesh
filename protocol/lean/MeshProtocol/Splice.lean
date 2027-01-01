@@ -1,4 +1,4 @@
-import Std
+import MeshProtocol.Flood
 
 namespace MeshProtocol.Splice
 
@@ -117,5 +117,47 @@ theorem extendView [DecidableEq α] (x : α) (through rest wrap : List α)
       simp only [List.cons_append, List.take_succ_cons]
       simp at cap
       exact congrArg (List.cons y) (ih n (by omega))
+
+private theorem lastPacket (received : α → Prop) (xs : List α) :
+    (∀ y ∈ xs, ¬ received y) ∨ ∃ pre y tail, xs = pre ++ y :: tail ∧
+      received y ∧ ∀ z ∈ tail, ¬ received z := by
+  classical
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+    rcases ih with none | ⟨pre, y, tail, eq, hy, ht⟩
+    · by_cases hx : received x
+      · exact Or.inr ⟨[], x, xs, rfl, hx, none⟩
+      · left; simp [hx]; exact none
+    · exact Or.inr ⟨x :: pre, y, tail, by rw [eq]; rfl, hy, ht⟩
+
+/-- A reader surviving the exchange can extend its view from its farthest
+reply. Silence is possible only for a short view. The window covers the
+whole graph, not just the links used for this direction. -/
+theorem replyBound {w : Mesh.World α} {E : Nat → α → α → Prop}
+    {W k t : Nat} (pos : 0 < W) (budget : w.Budget E W k)
+    (x : α) (xs : List α) (unique : xs.Nodup) (reader : w.live (t+1) x)
+    (linked : ∀ y ∈ xs, w.live t y ∧ E t x y)
+    (received : α → Prop) (delivery : ∀ y ∈ xs, w.live (t+1) y → received y) :
+    ((∀ y ∈ xs, ¬ received y) ∧ xs.length ≤ k) ∨
+    ∃ pre y tail, xs = pre ++ y :: tail ∧ received y ∧
+      (∀ z ∈ tail, ¬ received z) ∧ xs.length ≤ (pre ++ [y]).length + k := by
+  obtain ⟨lost, size, charge⟩ := budget x t
+  have count (ys : List α) (sub : ys ⊆ xs) (nd : ys.Nodup)
+      (silent : ∀ y ∈ ys, ¬ received y) : ys.length ≤ k := by
+    apply Nat.le_trans (nd.length_le_of_subset (l₂ := lost) _) size
+    intro y hy
+    obtain ⟨live, edge⟩ := linked y (sub hy)
+    exact charge t (by omega) (by omega) y (w.earlier (by omega) reader) edge live
+      (fun stays => silent y hy (delivery y (sub hy) stays))
+  rcases lastPacket received xs with none | ⟨pre, y, tail, eq, hy, silent⟩
+  · exact Or.inl ⟨none, count xs (fun _ h => h) unique none⟩
+  · right
+    refine ⟨pre, y, tail, eq, hy, silent, ?_⟩
+    subst xs
+    have nd := (List.nodup_append.mp unique).2.1
+    have := count tail (by intro z hz; simp [hz]) (List.nodup_cons.mp nd).2 silent
+    simp only [List.length_append, List.length_cons, List.length_nil]
+    omega
 
 end MeshProtocol.Splice
