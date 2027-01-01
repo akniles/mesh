@@ -1549,5 +1549,40 @@ theorem epochCover [DecidableEq α] {rev b : α → List α} {z r : α}
   obtain ⟨s, hs, hxs⟩ := cover x (w.earlier (by omega) hx) mem
   exact ⟨s, .inr hs, List.mem_filter.mpr ⟨hxs, decide_eq_true hx⟩⟩
 
+/-- Moving the cut changes neither device state nor links. -/
+theorem atIntroducer {rev : α → List α} {z : α}
+    (a : Band w E t H h row rev xs) (hz : z ∈ xs) :
+    ∃ u, Band w E t H h row rev (u ++ [z]) ∧ ∀ x, x ∈ u ++ [z] ↔ x ∈ xs := by
+  obtain ⟨l, r, rfl⟩ := List.append_of_mem hz
+  have eq : l ++ z :: r = (l ++ [z]) ++ r := by simp
+  rw [eq] at a ⊢
+  have same : ∀ x, x ∈ (r ++ l) ++ [z] ↔ x ∈ (l ++ [z]) ++ r := by
+    intro x
+    rw [List.append_assoc r, List.mem_append, List.mem_append (s := l ++ [z])]
+    exact or_comm
+  refine ⟨r ++ l, ⟨?_, ?_, fun x hx => a.2.2 x ((same x).mp hx)⟩, same⟩
+  · rw [List.append_assoc r]
+    exact recut _ _ a.1
+  have back := a.2.1
+  rw [List.reverse_append] at back
+  rw [List.append_assoc r, List.reverse_append]
+  exact recut _ _ back
+
+/-- Filtering cannot create overlap, even if several cycles become empty. -/
+theorem survivorSeparation (m : List α) (rest : List α → Prop)
+    (apart : ∀ s, rest s → ∀ x ∈ s, x ∉ m)
+    (sep : ∀ s, rest s → ∀ d, rest d → ∀ x ∈ s, x ∈ d → s = d)
+    (live : α → Bool) :
+    let next := fun u => ∃ s : List α, (s = m ∨ rest s) ∧ u = s.filter live
+    ∀ u, next u → ∀ v, next v → ∀ x ∈ u, x ∈ v → u = v := by
+  rintro next u ⟨s, hs, rfl⟩ v ⟨d, hd, rfl⟩ x hx hy
+  have a := (List.mem_filter.mp hx).1
+  have b := (List.mem_filter.mp hy).1
+  rcases hs with rfl | hs <;> rcases hd with rfl | hd
+  · rfl
+  · exact (apart d hd x b a).elim
+  · exact (apart s hs x a b).elim
+  · rw [sep s hs d hd x a b]
+
 end CycleRows
 end MeshProtocol.Splice
