@@ -584,5 +584,58 @@ theorem home {x : α} (c : CycleRows w E t H h row (xs ++ [x]))
   have p := (c.segment x reader ⟨xs, Or.inr rfl⟩).take xs.length
   simpa using p
 
+/-- Reception by the end of round four: retain the introducer's own
+packet, keep a direct copy, or receive a repeat from a first recipient. -/
+def Notice (w : Mesh.World α) (E : Nat → α → α → Prop) (t : Nat) (src dst : α) : Prop :=
+  w.live (t+4) src ∧ w.live (t+4) dst ∧
+    (src = dst ∨ E (t+2) src dst ∨
+      ∃ z, w.live (t+4) z ∧ E (t+2) src z ∧ E (t+3) z dst)
+
+open Classical in
+/-- Rotate either reading direction to start at the reader. Include
+an introducer exactly at the reverse insertion horizon. Only survival
+through the decision snapshot is needed, even for a departing caller. -/
+theorem notice {W k : Nat} (c : CycleRows w E t H h row xs)
+    (pos : 0 < W) (budget : w.Budget E W k) (keep : Hold w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (d : Nat) (a : 0 < xs.length) (b : d < xs.length) (range : d ≤ H)
+    (src : w.live (t+4) xs[d]) (dst : w.live (t+4) xs[0]) :
+    Notice w E t xs[d] xs[0] := by
+  refine ⟨src, dst, ?_⟩
+  by_cases zero : d = 0
+  · subst d; exact Or.inl rfl
+  right
+  by_cases close : d ≤ h
+  · exact Or.inl (keep.untilSwitch (c.symm _ _ (c.ahead 0 d a b (by omega) (by omega)))
+      2 (by omega) (w.earlier (by omega) src) (w.earlier (by omega) dst))
+  right
+  let mids := (xs.take (h+1)).drop (d-h)
+  have sub : mids.Sublist xs := (List.drop_sublist _ _).trans (List.take_sublist _ _)
+  have many : 4*k < mids.length := by
+    simp only [mids, List.length_drop, List.length_take]; omega
+  have both : ∀ z ∈ mids, E t xs[d] z ∧ E t z xs[0] := by
+    intro z hz
+    obtain ⟨i, hi, eq⟩ := List.mem_iff_getElem.mp hz
+    unfold mids at eq hi
+    rw [List.getElem_drop, List.getElem_take] at eq
+    rw [List.length_drop, List.length_take] at hi
+    subst z
+    exact ⟨c.symm _ _ (c.ahead _ d _ b (by omega) (by omega)),
+      c.symm _ _ (c.ahead 0 _ a _ (by omega) (by omega))⟩
+  have bound := starLoss pos budget _ mids (c.unique.sublist sub) src
+    (fun z hz => c.live z (sub.subset hz)) (fun i hi z hz _ now =>
+      keep.untilSwitch (both z hz).1 i (by omega) (w.earlier (by omega) src) now)
+  have nonempty : (mids.filter fun z => decide (w.live (t+4) z)) ≠ [] := by
+    intro empty
+    rw [empty, List.length_nil] at bound
+    omega
+  obtain ⟨z, hz⟩ := List.exists_mem_of_ne_nil _ nonempty
+  obtain ⟨mem, alive⟩ := List.mem_filter.mp hz
+  have live := of_decide_eq_true alive
+  exact ⟨z, live, keep.untilSwitch (both z mem).1 2 (by omega)
+    (w.earlier (by omega) src) (w.earlier (by omega) live),
+    keep.untilSwitch (both z mem).2 3 (by omega)
+    (w.earlier (by omega) live) (w.earlier (by omega) dst)⟩
+
 end CycleRows
 end MeshProtocol.Splice
