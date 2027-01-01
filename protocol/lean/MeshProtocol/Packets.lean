@@ -55,6 +55,80 @@ theorem listed (ord : Sorted s) (acc : Accurate s e ns) {i j : Nat}
   change mid.length < r
   omega
 
+/-- Extra links cannot concentrate repair traffic once the band is present.
+Every more distant peer has at least `r` closer intervening neighbors. -/
+theorem packetNear (ord : Sorted s) (acc : Accurate s e ns)
+    (band : covers (s.graph e) s.n r) {i j : Nat} (hi : i < s.n) (hj : j < s.n)
+    (p : s.name j ∈ packet r (s.name i) (ns t (s.name i))) :
+    max i j ≤ min i j + r := by
+  apply Classical.byContradiction
+  intro far
+  let start := if i < j then i+1 else i-r
+  let block := List.range' start r
+  have bounds : ∀ a ∈ block, min i j < a ∧ a < max i j ∧ a < s.n := by
+    intro a ha
+    obtain ⟨d, hd, eq⟩ := List.mem_range'.mp ha
+    simp [start] at eq; split at eq <;> omega
+  have nd : (block.map s.name).Nodup := by
+    apply List.pairwise_map.mpr
+    exact List.Pairwise.imp_of_mem (fun {a b} ha hb ne eq =>
+      ne (s.unique a b (bounds a ha).2.2 (bounds b hb).2.2 eq))
+      (show block.Nodup from List.nodup_range')
+  let mid := (ns t (s.name i)).filter fun z => decide
+    (min (s.name i) (s.name j) < z ∧ z < max (s.name i) (s.name j))
+  have sub : block.map s.name ⊆ mid := by
+    intro z hz
+    obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hz
+    obtain ⟨lo, up, valid⟩ := bounds a ha
+    refine List.mem_filter.mpr ⟨((acc i hi).2 _).mpr ⟨a, valid, rfl, ?_⟩, decide_eq_true ?_⟩
+    · obtain ⟨d, hd, eq⟩ := List.mem_range'.mp ha
+      simp [start] at eq
+      by_cases h : i < j
+      · simp only [h, ↓reduceIte] at eq
+        exact band i a (by omega) valid (by omega)
+      · simp only [h, ↓reduceIte] at eq
+        have g := band a i (by omega) hi (by omega)
+        exact ⟨g.2, g.1⟩
+    · by_cases h : i < j
+      · have := ord i a (by omega) valid; have := ord a j (by omega) hj; omega
+      · have := ord j a (by omega) valid; have := ord a i (by omega) hi; omega
+  have len := nd.length_le_of_subset sub
+  simp [block] at len
+  have short : mid.length < r := of_decide_eq_true (List.mem_filter.mp p).2
+  omega
+
+/-- Count either recipients or distinct senders by their ranks at send time. -/
+theorem trafficBound (ord : Sorted s) (acc : Accurate s e ns)
+    (band : covers (s.graph e) s.n r) {i : Nat} (hi : i < s.n)
+    (xs : List Nat) (nd : xs.Nodup)
+    (peers : ∀ x ∈ xs, ∃ j, j < s.n ∧ j ≠ i ∧ s.name j = x ∧
+      (x ∈ packet r (s.name i) (ns t (s.name i)) ∨
+       s.name i ∈ packet r x (ns t x))) : xs.length ≤ 2*r := by
+  let ranks := List.range' (i-r) r ++ List.range' (i+1) r
+  have sub : xs ⊆ ranks.map s.name := by
+    intro x hx
+    obtain ⟨j, hj, ne, rfl, p⟩ := peers x hx
+    have near : max i j ≤ min i j + r := by
+      rcases p with p|p
+      · exact packetNear ord acc band hi hj p
+      · have := packetNear ord acc band hj hi p; omega
+    refine List.mem_map.mpr ⟨j, List.mem_append.mpr ?_, rfl⟩
+    rcases Nat.lt_or_gt_of_ne ne with h|h
+    · exact .inl (List.mem_range'.mpr ⟨j-(i-r), by omega, by simp; omega⟩)
+    · exact .inr (List.mem_range'.mpr ⟨j-(i+1), by omega, by simp; omega⟩)
+  have len := nd.length_le_of_subset sub
+  simp [ranks] at len
+  omega
+
+theorem packetLength (ord : Sorted s) (acc : Accurate s e ns)
+    (band : covers (s.graph e) s.n r) {i : Nat} (hi : i < s.n)
+    (simple : ¬ e t (s.name i) (s.name i)) :
+    (packet r (s.name i) (ns t (s.name i))).length ≤ 2*r := by
+  apply trafficBound ord acc band hi _ ((acc i hi).1.filter _)
+  intro x hx
+  obtain ⟨j, hj, rfl, g⟩ := ((acc i hi).2 x).mp (List.mem_filter.mp hx).1
+  exact ⟨j, hj, by intro eq; subst j; exact simple g.1, rfl, .inl hx⟩
+
 /-- A call based on the previous round's inbox. The sender must survive
 delivery, not the subsequent round in which the caller acts. Here `ns`
 models one side's internal messaging layer (empty outside that side).
