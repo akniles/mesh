@@ -163,6 +163,51 @@ theorem runCover (hd : 0 < d) (hne : u ≠ v) (off : ¬init.link u v)
     (M.soloRun init L A (pre u (.inl rfl)) (one u))
     (M.soloRun init L A (pre v (.inr rfl)) (one v)) window
 
+def silentState (a : State) : Nat → State
+  | 0 => a
+  | t+1 => M.rule.alone (silentState a t)
+
+def exposes (f : Frame Id State) (radius : Nat) (x y : Id) :=
+  f.link x y ∨ ∃ t < 1 + radius, M.call (M.silentState (f.localState x) t) y
+
+/-- Read the row at q on the actual run A₀. Only the alternative pair run L
+needs a repair window; after q the row uses no further observations. -/
+theorem lateCover (A₀ : Nat → Id → Prop) (q : Nat) (ne : u ≠ v)
+    (pre : ∀ i ≤ q, L i = A₀ i)
+    (sym : ∀ t, (M.trace init L).edge t v u → (M.trace init L).edge t u v)
+    (two : ∀ t > q, ∀ y, L t y → y = u ∨ y = v)
+    (win : ∃ i, q+1 ≤ i ∧ i ≤ q+1+R ∧ Path ((M.trace init L).edge i) u v) :
+    M.exposes (M.run init A₀ q) R u v ∨ M.exposes (M.run init A₀ q) R v u := by
+  let f := M.run init A₀ q
+  let B := fun i => L (q+i)
+  have sameRun (i : Nat) (hi : i ≤ q) : M.run init L i = M.run init A₀ i := by
+    induction i with
+    | zero => rfl
+    | succ i ih => rw [run, run, pre _ hi, ih (by omega)]
+  have shift (i : Nat) : M.run f B i = M.run init L (q+i) := by
+    induction i with
+    | zero => exact (sameRun q (Nat.le_refl q)).symm
+    | succ i ih => exact congrArg (fun a => M.advance a (L (q+i+1))) ih
+  have edges (i : Nat) : (M.trace f B).edge i = (M.trace init L).edge (q+i) := by
+    simp only [trace, shift]
+  by_cases e : f.link u v
+  · exact .inl (.inl e)
+  have pair := M.pairRun f B (d := 1) (by decide) e
+    (fun t => by rw [edges]; exact sym _) (fun t ht => two (q+t) (by omega))
+  let row := fun t x => M.silentState (f.localState x) t
+  have solo (x : Id) : Solo M.rule (M.trace f B) row x 1 := by
+    constructor
+    · intro t ht
+      obtain rfl : t = 0 := by omega
+      rfl
+    · intros; rfl
+  have w : ∃ i, 1 ≤ i ∧ i ≤ 1+R ∧ Path ((M.trace f B).edge i) u v := by
+    obtain ⟨i, lo, hi, path⟩ := win
+    refine ⟨i-q, by omega, by omega, ?_⟩
+    rw [edges, show q+(i-q) = i by omega]
+    exact path
+  exact (cover (by decide) ne pair (solo u) (solo v) w).imp Or.inr Or.inr
+
 end Machine
 
 namespace Waves
@@ -321,6 +366,32 @@ theorem Repairs.lowerBound {M : Machine Nat State} {init : Frame Nat State} {m W
   rw [len] at count
   have := Nat.le_of_mul_le_mul_left (Nat.le_trans count bound) (by omega)
   omega
+
+/-- The second wave can be delayed arbitrarily without changing the budget W. -/
+theorem latePairs {M : Machine Nat State} {init : Frame Nat State} {n W k R q x y : Nat}
+    (hk : 1 ≤ k) (hq : W ≤ q)
+    (hx : x ≤ n) (hy : y ≤ n) (sx : x % 4 < 2) (sy : y % 4 < 2) (ne : x ≠ y)
+    (repair : ∀ keep, (plan n q keep).Budget (line n) W k →
+      (∀ t, (M.trace init (plan n q keep).live).edge t y x →
+        (M.trace init (plan n q keep).live).edge t x y) ∧
+      ((plan n q keep).live (q+1+R) x → (plan n q keep).live (q+1+R) y →
+        ∃ i, q+1 ≤ i ∧ i ≤ q+1+R ∧ Path ((M.trace init (plan n q keep).live).edge i) x y)) :
+    let f := M.run init (plan n W (fun _ => True)).live q
+    M.exposes f R x y ∨ M.exposes f R y x := by
+  let keep := fun z => z = x ∨ z = y
+  have ok : (plan n q keep).Budget (line n) W k := by
+    intro v hv b
+    obtain ⟨l, cap, mem⟩ := budget n q k hk keep v hv b
+    exact ⟨l, cap, fun z e a gone => mem z e a fun alive =>
+      gone ((plan n q keep).earlier (Nat.add_le_add_left hq b) alive)⟩
+  obtain ⟨sym, win⟩ := repair keep ok
+  refine M.lateCover init (plan n q keep).live (plan n W (fun _ => True)).live q ne
+    ?_ sym ?_ (win ⟨hx, .inr sx, .inr (.inl rfl)⟩ ⟨hy, .inr sy, .inr (.inr rfl)⟩)
+  · intro i hi
+    funext z
+    simp [plan, hi]
+  · intro t ht z hz
+    exact hz.2.2.resolve_left (by omega)
 
 end Waves
 end Mesh.S2.Calls
