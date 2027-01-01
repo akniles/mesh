@@ -2022,5 +2022,54 @@ theorem History.crossing [DecidableEq α] {rev : α → List α} {rel : α → �
   rw [required, slot]
   exact Or.inr (Or.inl ⟨left,right⟩)
 
+/-- A proof-side projection of round events. At boundary zero only round
+zero qualifies. No device needs access to other devices' introductions. -/
+def assign (starts : Nat → Option (α × α)) (n : Nat) :=
+  ((List.range' (n*5-4) 5).find? fun c =>
+    decide ((c+4)/5 = n) && (starts c).isSome).bind starts
+
+variable {starts : Nat → Option (α × α)}
+
+/-- Sequential introductions can start exactly at the previous deadline. -/
+def Sequential (starts : Nat → Option (α × α)) : Prop :=
+  ∀ c d, c < d → (starts c).isSome → (starts d).isSome → c+9 ≤ d
+
+theorem assigned (seq : Sequential starts) {n : Nat} {p : α × α} :
+    assign starts n = some p ↔ ∃ c, starts c = some p ∧ (c+4)/5 = n := by
+  unfold assign
+  cases h : (List.range' (n*5-4) 5).find? (fun c =>
+      decide ((c+4)/5 = n) && (starts c).isSome) with
+  | none =>
+    refine ⟨by simp, ?_⟩
+    rintro ⟨c,ev,eq⟩
+    have mem : c ∈ List.range' (n*5-4) 5 := by
+      rw [List.mem_range']
+      exact ⟨c-(n*5-4), by omega, by omega⟩
+    exact False.elim (List.find?_eq_none.mp h c mem (by simp [ev,eq]))
+  | some d =>
+    have ok := List.find?_some h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at ok
+    change starts d = some p ↔ _
+    refine ⟨fun ev => ⟨d,ev,ok.1⟩, ?_⟩
+    rintro ⟨c,ev,eq⟩
+    have yes : (starts c).isSome := by simp [ev]
+    rcases Nat.lt_trichotomy c d with lt|rfl|gt
+    · have := seq c d lt yes ok.2
+      omega
+    · exact ev
+    · have := seq d c gt ok.2 yes
+      omega
+
+/-- The selected exchange uses the temporary channel during its lifetime.
+Both endpoints are still present at installation, including a last-tick switch. -/
+theorem assignedProtection (seq : Sequential starts)
+    (guarded : ∀ c z r, starts c = some (z,r) → w.live (c+9) z ∧ w.live (c+9) r ∧
+      ∀ i, c ≤ i → i < c+9 → w.channel i z r ∧ w.channel i r z)
+    {n : Nat} {z r : α} (slot : assign starts n = some (z,r)) :
+    w.live (n*5+5) z ∧ w.live (n*5+5) r ∧ w.channel (n*5+1) z r ∧ w.channel (n*5+1) r z := by
+  obtain ⟨c,ev,rfl⟩ := (assigned seq).mp slot
+  obtain ⟨hz,hr,ch⟩ := guarded c z r ev
+  exact ⟨w.earlier (by omega) hz, w.earlier (by omega) hr, ch _ (by omega) (by omega)⟩
+
 end CycleRows
 end MeshProtocol.Splice
