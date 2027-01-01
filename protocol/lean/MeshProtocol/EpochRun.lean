@@ -122,5 +122,57 @@ theorem continuous
   simpa only [t] using h.paths pos budget width (quiet w H slots init (s/5)).hold
     (s%5) (by omega) x y (by rwa [t]) (by rwa [t]) joined
 
+/-- Each device reads its own founding roster in a common ID order. -/
+def seed (links : α → α → Prop) (ids : α → List α) : Boundary α :=
+  ⟨links, fun x => foundingRow x (ids x), fun x => foundingRow x (ids x).reverse⟩
+
+/-- From cliques and globally sequential round events, without supplying a
+history or an epoch schedule. The same trace pays for every loss window. -/
+theorem sequentialPaths {links : α → α → Prop} {ids : α → List α}
+    {starts : Nat → Option (α × α)}
+    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+    (cliques : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, links x y → w.live 0 x)
+    (seq : Sequential starts)
+    (guarded : ∀ c z r, starts c = some (z,r) → w.live (c+9) z ∧ w.live (c+9) r ∧
+      ∀ i, c ≤ i → i < c+9 → w.channel i z r ∧ w.channel i r z)
+    (distinct : ∀ c z r, starts c = some (z,r) →
+      ¬required groups (assign starts) ((c+4)/5) z r)
+    (pos : 0 < W) (budget : w.Budget (trace w H (assign starts) (seed links ids)) W k)
+    (width : 25*k+1 ≤ H) :
+    let E := trace w H (assign starts) (seed links ids)
+    (∀ x y, together groups x y → ∀ s, w.live s x → w.live s y → Mesh.Path (E s) x y) ∧
+    ∀ c z r, starts c = some (z,r) → ∀ x y,
+      required groups (assign starts) ((c+4)/5) x z →
+      required groups (assign starts) ((c+4)/5) y r →
+      ∃ a, c ≤ a ∧ a ≤ c+9 ∧ ∀ s, a ≤ s → w.live s x → w.live s y → Mesh.Path (E s) x y := by
+  let init := seed links ids
+  have base : History w (trace w H (assign starts) init) H groups (assign starts)
+      0 init.front init.back (together groups) := by
+    have zero : trace w H (assign starts) init 0 = links := boundary w H (assign starts) init 0
+    apply History.start ids cover
+    · rw [zero]; exact cliques
+    · rw [zero]; exact online
+  have events : ∀ n z r, assign starts n = some (z,r) →
+      ¬required groups (assign starts) n z r ∧ w.live (5*n+5) z ∧ w.live (5*n+5) r := by
+    intro n z r slot
+    obtain ⟨hz,hr,_⟩ := assignedProtection seq guarded slot
+    obtain ⟨c,ev,eq⟩ := (assigned seq).mp slot
+    rw [Nat.mul_comm 5 n]
+    exact ⟨eq ▸ distinct c z r ev,hz,hr⟩
+  have paths := continuous base events pos budget width
+  constructor
+  · intro x y pair s hx hy
+    exact paths s x y hx hy (required_mono (i := 0) (Nat.zero_le _) pair)
+  · intro c z r ev x y left right
+    obtain ⟨lo,_,hi,_⟩ := phaseBounds c
+    refine ⟨aligned c+5, by omega, hi, ?_⟩
+    intro s after hx hy
+    apply paths s x y hx hy
+    apply required_mono (i := (c+4)/5+1) (by unfold aligned at after; omega)
+    rw [required, (assigned seq).mpr ⟨c,ev,rfl⟩]
+    exact Or.inr (Or.inl ⟨left,right⟩)
+
 end Boundary
 end MeshProtocol.Splice.CycleRows
