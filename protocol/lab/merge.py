@@ -109,7 +109,9 @@ def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None
             closed += len(close[u])
             other[u] = set()
             for pkt in relay[u]:
-                for v in selected | {u}:
+                # The packet carries this side's fixed cut. Filter before
+                # forwarding, not only when the recipient decides to call.
+                for v in front(selected | {u}, pkt[0], p):
                     send[u, v].append(('dial', pkt))
             if not t and u in external:
                 targets = early[u] if stale else front(selected | {u}, u, p)
@@ -122,6 +124,15 @@ def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None
                         send[u, v].append(('relay', (remote, z, local)))
                     for _, _, targets in dial[u]:
                         other[u].update(targets)
+
+        # Count attempted work before departures, including stale targets.
+        for side in sides:
+            partners = {u for u in side & live if cross[u] or other[u]}
+            assert len(partners) <= 2*p
+            assert len(set().union(*(other[u] for u in partners))) <= 2*p
+            recipients = {v for (_, v), batch in send.items() if v in side
+                          and any(kind == 'dial' for kind, _ in batch)}
+            assert len(recipients) <= 2*p
 
         gone = waves.get(t+1, set())
         assert gone <= live and (t >= 3 or not gone & external.keys())
@@ -163,6 +174,8 @@ def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None
 
 
 def test_joint():
+    # With no losses, forwarding to all three local IDs would exceed two.
+    assert run(3, 0, 1, {}) is not None
     # Search all extra pairs at the protection boundary, including cross losses.
     accepted = 0
     for a, b in combinations(set(range(12)) - {6, 7}, 2):
