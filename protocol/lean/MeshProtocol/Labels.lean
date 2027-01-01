@@ -221,20 +221,67 @@ link absent from the sender's internal list at u. The receiver forwards
 to itself or an internal neighbor one round later. This checks provenance,
 not whether the policy actually proposes enough replacements. -/
 def Routed (w : World Nat) (e introLink : Nat → Nat → Nat → Prop)
+    (group : Nat → Bool)
     (ns propose : Nat → Nat → List Nat) (t : Nat) :=
   ∀ v > t, ∀ x y, w.live v x → y ∈ propose v x →
+    (v = t+1 ∧ ∃ b, w.live v b ∧ group y ≠ group b ∧ (x = b ∨ x ∈ ns t b)) ∨
     ∃ u a b, t ≤ u ∧ v = u+2 ∧ w.live (u+1) a ∧ w.live (u+2) b ∧
       (introLink u a b ∨ (e u a b ∧ e u b a ∧ b ∉ ns u a)) ∧
       (y = a ∨ y ∈ ns u a) ∧ (x = b ∨ x ∈ ns (u+1) b)
 
+/-- The first inbox receives offers across a bridge. The second receives
+forwarded targets, including a local copy. Both are replaced, not appended.
+At the first accurate snapshot a temporary offer may already have arrived;
+its sender can use the prepared address book before labels are available. -/
+structure BridgeMail (w : World Nat) (e introLink : Nat → Nat → Nat → Prop)
+    (ns propose : Nat → Nat → List Nat) (group : Nat → Bool) (t : Nat) where
+  relay : Nat → Nat → List Nat
+  ready : Nat → Nat → List Nat
+  offer : Nat → Nat → Nat → Nat → Prop
+  share : Nat → Nat → Nat → Nat → Prop
+  early : ∀ b y, w.live t b → y ∈ relay t b →
+    ∃ a, introLink (t-1) a b ∧ 0 < t ∧ group y = group a
+  receive : ∀ u ≥ t, ∀ b y, w.live (u+1) b → (y ∈ relay (u+1) b ↔
+    ∃ a, w.live (u+1) a ∧
+      (introLink u a b ∨ (e u a b ∧ e u b a ∧ b ∉ ns u a)) ∧
+      (y = a ∨ y ∈ ns u a) ∧ offer u a b y)
+  forward : ∀ u ≥ t, ∀ x y, w.live (u+1) x → (y ∈ ready (u+1) x ↔
+    ∃ b, w.live (u+1) b ∧ y ∈ relay u b ∧
+      (x = b ∨ (x ∈ ns u b ∧ e u b x ∧ e u x b)) ∧ share u b x y)
+  select : ∀ v > t, ∀ x y, w.live v x → y ∈ propose v x → y ∈ ready v x
+
+theorem BridgeMail.routed {group : Nat → Bool}
+    {introLink : Nat → Nat → Nat → Prop} {propose : Nat → Nat → List Nat}
+    (mail : BridgeMail w e introLink ns propose group t)
+    (external : ∀ u a b, introLink u a b → group a ≠ group b) :
+    Routed w e introLink group ns propose t := by
+  intro v later x y lx mem
+  obtain ⟨j,rfl⟩ := Nat.exists_eq_add_of_le later
+  rw [show t+1+j = t+j+1 by omega] at *
+  obtain ⟨b,lb,inbox,dest,_⟩ := (mail.forward (t+j) (by omega) x y lx).mp
+    (mail.select _ later x y lx mem)
+  have dst := dest.imp_right And.left
+  cases j with
+  | zero =>
+    obtain ⟨a,h,_,eq⟩ := mail.early b y (w.earlier (by omega) lb) inbox
+    exact Or.inl ⟨rfl,b,lb,eq ▸ external _ _ _ h,dst⟩
+  | succ j =>
+    obtain ⟨a,la,hop,target,_⟩ := (mail.receive (t+j) (by omega) b y
+      (w.earlier (by omega) lb)).mp inbox
+    exact Or.inr ⟨t+j,a,b,by omega,rfl,la,lb,hop,target,dst⟩
+
 private theorem routedForeign (group : Nat → Bool)
     {introLink : Nat → Nat → Nat → Prop} {propose : Nat → Nat → List Nat}
     (external : ∀ u a b, introLink u a b → group a ≠ group b)
-    (route : Routed w e introLink ns propose t) {v x y : Nat} (later : t < v)
+    (route : Routed w e introLink group ns propose t) {v x y : Nat} (later : t < v)
     (past : ∀ u, t ≤ u → u < v → ∀ c : Bool,
       ∃ a : Roster w (fun z => group z = c) u, Accurate a e ns)
     (lx : w.live v x) (mem : y ∈ propose v x) : group x ≠ group y := by
-  obtain ⟨u,a,b,ge,rfl,la,lb,hop,target,dest⟩ := route v later x y lx mem
+  rcases route v later x y lx mem with ⟨rfl,b,lb,ne,dst⟩ | ⟨u,a,b,ge,rfl,la,lb,hop,target,dest⟩
+  · obtain ⟨z,cur⟩ := past t (by omega) (by omega) (group b)
+    have eq : group x = group b := dst.elim (congrArg group)
+      (internal cur rfl (w.earlier (by omega) lb))
+    exact fun h => ne (h.symm.trans eq)
   obtain ⟨s,acc⟩ := past u ge (by omega) (group a)
   have alive : w.live u a := w.earlier (by omega) la
   have diff : group a ≠ group b := by
@@ -271,13 +318,14 @@ theorem maintain {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
     (archive : Nat → List Nat) (propose retain : Nat → Nat → List Nat)
     (introLink : Nat → Nat → Nat → Prop)
     (external : ∀ u a b, introLink u a b → group a ≠ group b)
-    (route : Routed w e introLink ns propose t)
+    (mail : BridgeMail w e introLink ns propose group t)
     (sym : ∀ u ≥ t, ∀ x y, e (u+1) x y → e (u+1) y x)
     (run : ∀ u ≥ t, ∀ x y, w.live (u+2) x → w.live (u+2) y →
       x ≠ y → (e (u+2) x y ↔ combinedStep e ns calls archive propose retain (u+1) r x y)) :
     ∀ d, ∀ b : Bool, ∃ a : Roster w (fun x => group x = b) (t+d),
       Sorted a ∧ Accurate a e ns ∧ Accurate a.next e ns ∧
       covers (a.graph e) a.n r ∧ covers (a.next.graph e) a.next.n r := by
+  have route := mail.routed external
   intro d
   induction d using Nat.strongRecOn with
   | ind d prior =>
