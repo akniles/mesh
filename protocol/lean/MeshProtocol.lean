@@ -29,3 +29,4 @@ import MeshProtocol.Untrained
 import MeshProtocol.Frontier
 import MeshProtocol.PriorLarge
 import MeshProtocol.LocalReset
+import MeshProtocol.Friends
