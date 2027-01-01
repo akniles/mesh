@@ -264,5 +264,47 @@ theorem merge {p q : Nat} (ra : A.Ready p) (rb : B.Ready q)
   have ba : Contact r B A y x c := ⟨my, mx, ly, lx, Nat.le_refl c, by omega, Or.inl ⟨rfl, rfl⟩⟩
   exact ⟨a.windows (w := r) sa 0, b.windows (w := r) sb 0,
     ab.windows a b 0, ba.windows b a 0⟩
+/-- A cover of length ≤ k counts distinct lost original neighbours, even
+    if the input enumeration repeats an ID. No liveness test on the observer. -/
+def Budget (w : World Id) (G : Net Id) (W k : Nat) :=
+  ∀ v ∈ G.nodes, ∀ b : Nat, ∃ lost : List Id, lost.length ≤ k ∧
+    ∀ z, G.edge v z → w.live b z → ¬ w.live (b+W) z → z ∈ lost
+
+def stable (nodes : List Id) : World Id where
+  live _ u := u ∈ nodes
+  earlier _ h := h
+  channel _ _ _ := False
+
+theorem stableBudget (nodes : List Id) (G : Net Id) (W k : Nat) :
+    (stable nodes).Budget G W k := fun _ _ _ =>
+  ⟨[], Nat.zero_le _, fun _ _ h n => False.elim (n h)⟩
+
+/-- The two mediators disappear together at D+1; everyone else stays. -/
+def exit (A B : Net Id) (x y : Id) (c : Nat) : World Id :=
+  join {
+    live := fun i u => (u ∈ A.nodes ∨ u ∈ B.nodes) ∧ (i ≤ c+2 ∨ (u ≠ x ∧ u ≠ y))
+    earlier := by
+      intro i j u ij h
+      exact ⟨h.1, h.2.imp_left (fun le => Nat.le_trans ij le)⟩
+    channel := fun _ _ _ => False } x y c
+
+theorem exitBudget (sep : ∀ z ∈ A.nodes, z ∉ B.nodes) (mx : x ∈ A.nodes)
+    (my : y ∈ B.nodes) (c W k : Nat) (hk : 1 ≤ k) :
+    (exit A B x y c).Budget A W k ∧ (exit A B x y c).Budget B W k := by
+  constructor
+  · intro v _ b
+    refine ⟨[x], hk, ?_⟩
+    intro z e _ gone
+    have m := (A.ends e).2.1
+    by_cases h : z = x
+    · simp [h]
+    · exact False.elim (gone ⟨Or.inl m, Or.inr ⟨h, fun eq => sep z m (eq.symm ▸ my)⟩⟩)
+  · intro v _ b
+    refine ⟨[y], hk, ?_⟩
+    intro z e _ gone
+    have m := (B.ends e).2.1
+    by_cases h : z = y
+    · simp [h]
+    · exact False.elim (gone ⟨Or.inr m, Or.inr ⟨fun eq => sep z (eq.symm ▸ mx) m, h⟩⟩)
 end World
 end Mesh.S2
