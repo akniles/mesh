@@ -936,4 +936,72 @@ theorem readerView [DecidableEq α] (before : Bool) (pivot : α)
       have step := ih n unique.2 b (by omega) (fun h => got (by simpa using h))
       cases packet <;> simp [applyNotice, Ne.symm unique.1] at step ⊢ <;> exact step
 
+/-- Each segment sees the other between its end and its beginning. -/
+def SegmentPlans (H : Nat) (us vs : List α) (alive : α → Bool) (f b : α → List α) : Prop :=
+  ∀ p x q, us = p ++ x :: q → alive x = true →
+    f x = (q ++ vs ++ p).take H ∧ b x = (p.reverse ++ vs.reverse ++ q.reverse).take H
+
+theorem joinPlans {H : Nat} {u v : List α} {alive : α → Bool} {f b : α → List α}
+    (left : SegmentPlans H u v alive f b) (right : SegmentPlans H v u alive f b) :
+    Plans H (u ++ v) alive f b := by
+  intro p x q eq ax
+  rcases List.append_eq_append_iff.mp eq with ⟨r, rfl, hv⟩ | ⟨r, rfl, hq⟩
+  · simpa using right r x q hv ax
+  · cases r with
+    | nil => simpa using right [] x q (by simpa using hq.symm) ax
+    | cons y r =>
+      simp only [List.cons_append, List.cons.injEq] at hq
+      obtain ⟨rfl, rfl⟩ := hq
+      simpa using left p x r rfl ax
+
+/-- The introducer cannot look for itself in its own row. -/
+def updateRow [DecidableEq α] (H : Nat) (back : Bool) (x pivot : α)
+    (old : List α) (packet : Option (List α)) : List α :=
+  match packet with
+  | none => old
+  | some ids => if x = pivot then
+      (if back then old ++ ids else ids ++ old).take H
+    else applyNotice back pivot ids H old
+
+theorem segmentUpdate [DecidableEq α] {H : Nat} {alive : α → Bool}
+    {f b : α → List α} {u : List α} {z : α} (remote : List α)
+    (old : Plans H (u ++ [z]) alive f b) (unique : z ∉ u)
+    (pf pb : α → Option (List α))
+    (source : pf z = some (remote.take H) ∧ pb z = some (remote.reverse.take H))
+    (received : ∀ p x q, u = p ++ x :: q → alive x = true →
+      (q.length < H → pf x = some (remote.take H)) ∧
+      (p.length < H → pb x = some (remote.reverse.take H))) :
+    SegmentPlans H (u ++ [z]) remote alive
+      (fun x => updateRow H false x z (f x) (pf x))
+      (fun x => updateRow H true x z (b x) (pb x)) := by
+  intro p x q eq ax
+  obtain ⟨hf, hb⟩ := old p x q eq ax
+  by_cases empty : q = []
+  · subst q
+    have l := congrArg List.length eq
+    simp at l
+    have e := List.append_inj_right eq l
+    simp at e
+    subst x
+    simpa [updateRow, source.1, source.2, hf, hb] using
+      And.intro (front p remote H H H (Nat.le_refl H) (Nat.le_refl H))
+        (front remote.reverse p.reverse H H H (Nat.le_refl H) (Nat.le_refl H))
+  rcases List.append_eq_append_iff.mp eq with ⟨r, rfl, h⟩ | ⟨r, rfl, h⟩
+  · have len := congrArg List.length h
+    simp at len
+    exact False.elim (empty (List.eq_nil_of_length_eq_zero (by omega)))
+  · cases r with
+    | nil => simp at h; exact False.elim (empty h.2)
+    | cons y r =>
+      simp only [List.cons_append, List.cons.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      simp at unique
+      obtain ⟨a, d⟩ := received p x r rfl ax
+      have fw := readerView false z r p remote H (pf x) unique.2.2 H (Nat.le_refl H) a
+      have bw := readerView true z p.reverse r.reverse remote.reverse H (pb x)
+        (by simpa using unique.1) H (Nat.le_refl H) (by simpa using d)
+      cases ef : pf x <;> cases eb : pb x <;>
+        simp [updateRow, hf, hb, ef, eb, Ne.symm unique.2.1] at fw bw ⊢ <;>
+        exact ⟨fw, bw⟩
+
 end MeshProtocol.Splice
