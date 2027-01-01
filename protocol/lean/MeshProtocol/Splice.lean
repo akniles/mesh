@@ -1434,5 +1434,46 @@ theorem renewalBand [DecidableEq α] {rev b : α → List α}
   intro x hx y
   exact (actual x y).symm.trans ((installed x (of_decide_eq_true (List.mem_filter.mp hx).2)).1 y)
 
+/-- A cycle with no source receives no notice, even if other cycles
+are broadcasting. Exact incident links rule out an incoming shortcut. -/
+theorem emptyInbox {rev : α → List α}
+    (a : CycleRows w E t H h row u) (ar : CycleRows w E t H h rev u.reverse)
+    (links : ∀ y ∈ u, ∀ x, E t y x ↔ x ∈ row y ∨ x ∈ rev y)
+    (q : Quiet w E t) (send : α → Packet α → Prop)
+    (away : ∀ x ∈ u, ∀ p, ¬ send x p) (mail : α → List (Packet α))
+    (received : ∀ y p, p ∈ mail y ↔
+      repeatMail w E (t+3) (repeatMail w E (t+2) send) y p)
+    (y : α) (hy : y ∈ u) : mail y = [] := by
+  have none : ∀ p, p ∉ mail y := by
+    intro p hp
+    have drop := isolated q (a.closed ar links) (fun _ _ => False) send away y hy p
+    simp only [false_or] at drop
+    obtain ⟨_, _, ⟨_, _, bad, _⟩, _⟩ := drop.mp ((received y p).mp hp)
+    exact bad
+  cases e : mail y with
+  | nil => rfl
+  | cons p ps => exact False.elim (none p (by simp [e]))
+
+/-- Supply the external caller witnesses for a splice from the other
+cycles covering the live population. The cover is used only in the proof. -/
+theorem outsidePlans [DecidableEq α] {rev : α → List α} (merged : List α)
+    (pos : 0 < W) (budget : w.Budget E W k) (q : Quiet w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (send : α → Packet α → Prop) (sources : ∀ x p, send x p → x ∈ merged)
+    (mail : α → List (Packet α)) (received : ∀ y p, p ∈ mail y ↔
+      repeatMail w E (t+3) (repeatMail w E (t+2) send) y p)
+    (cover : ∀ x, w.live t x → x ∉ merged → ∃ s : List α, x ∈ s ∧
+      (∀ y ∈ s, y ∉ merged) ∧ CycleRows w E t H h row s ∧ CycleRows w E t H h rev s.reverse ∧
+      ∀ y ∈ s, ∀ z, E t y z ↔ z ∈ row y ∨ z ∈ rev y)
+    (x : α) (hx : w.live (t+5) x) (out : x ∉ merged) :
+    ∃ s : List α, x ∈ s ∧ s.Nodup ∧ Plans H s (fun y => decide (w.live (t+5) y))
+      (fun y => readMail H false y (plan w E t H row y) (mail y))
+      (fun y => readMail H true y (plan w E t H rev y) (mail y)) := by
+  obtain ⟨s, mem, apart, a, ar, links⟩ := cover x (w.earlier (by omega) hx) out
+  refine ⟨s, mem, a.unique, a.renewalPlans ar pos budget width radius ?_⟩
+  intro y hy _
+  rw [a.emptyInbox ar links q send (fun z hz p hp => apart z hz (sources z p hp)) mail received y hy]
+  exact ⟨rfl, rfl⟩
+
 end CycleRows
 end MeshProtocol.Splice
