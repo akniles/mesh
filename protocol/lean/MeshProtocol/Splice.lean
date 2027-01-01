@@ -637,5 +637,36 @@ theorem notice {W k : Nat} (c : CycleRows w E t H h row xs)
     keep.untilSwitch (both z mem).2 3 (by omega)
     (w.earlier (by omega) live) (w.earlier (by omega) dst)⟩
 
+/-- One local broadcast step. A device keeps its packet and copies each
+received packet into the next snapshot. Duplicate copies coalesce. -/
+def repeatMail {β : Type} (w : Mesh.World α) (E : Nat → α → α → Prop)
+    (s : Nat) (mail : α → β → Prop) (y : α) (p : β) : Prop :=
+  w.live (s+1) y ∧ ∃ x, mail x p ∧ w.live (s+1) x ∧ (x = y ∨ E s x y)
+
+/-- Protected senders and no new links before the switch make the
+relay criterion exact. In particular a second-round direct transmission
+cannot introduce an additional recipient. -/
+theorem repeated {β : Type} (mail : α → β → Prop) (y : α) (p : β)
+    (protectedSrc : ∀ x, mail x p → w.live (t+4) x)
+    (noNew : ∀ x, E (t+3) x y → E (t+2) x y) :
+    repeatMail w E (t+3) (repeatMail w E (t+2) mail) y p ↔
+      ∃ x, mail x p ∧ Notice w E t x y := by
+  constructor
+  · rintro ⟨hy, z, ⟨_, x, hx, _, first⟩, hz, last⟩
+    refine ⟨x, hx, protectedSrc x hx, hy, ?_⟩
+    rcases first with eq | edge
+    · subst z
+      exact last.imp_right (fun e => Or.inl (noNew x e))
+    · rcases last with eq | e
+      · subst z; exact Or.inr (Or.inl edge)
+      · exact Or.inr (Or.inr ⟨z, hz, edge, e⟩)
+  · rintro ⟨x, hx, live, hy, route⟩
+    have early : w.live (t+3) x := w.earlier (by omega) live
+    rcases route with eq | edge | ⟨z, hz, first, last⟩
+    · subst x
+      exact ⟨hy, y, ⟨early, y, hx, early, Or.inl rfl⟩, hy, Or.inl rfl⟩
+    · exact ⟨hy, y, ⟨w.earlier (by omega) hy, x, hx, early, Or.inr edge⟩, hy, Or.inl rfl⟩
+    · exact ⟨hy, z, ⟨w.earlier (by omega) hz, x, hx, early, Or.inr first⟩, hz, Or.inr last⟩
+
 end CycleRows
 end MeshProtocol.Splice
