@@ -337,4 +337,59 @@ theorem installed (pre post : List α) (x y : α) (H : Nat)
       (remotePlan rfl).symm
     cases left <;> cases right <;> cases old <;> simp_all [switchLink]
 
+open Classical in
+/-- Charge a frozen set to one surviving observer. The last transition
+uses the links before the switch, not the new targets. The observer may
+itself occur in the list and needs no self-link. -/
+theorem starLoss {w : Mesh.World α} {E : Nat → α → α → Prop}
+    {W k t n : Nat} (pos : 0 < W) (budget : w.Budget E W k)
+    (x : α) (xs : List α) (unique : xs.Nodup) (reader : w.live (t+n) x)
+    (start : ∀ y ∈ xs, w.live t y)
+    (kept : ∀ i < n, ∀ y ∈ xs, y ≠ x → w.live (t+i) y → E (t+i) x y) :
+    xs.length ≤ (xs.filter fun y => decide (w.live (t+n) y)).length + n*k := by
+  let row := fun i => xs.filter fun y => decide (w.live (t+i) y)
+  have init : row 0 = xs := List.filter_eq_self.mpr fun y hy => decide_eq_true (start y hy)
+  apply Nat.le_trans (Nat.le_of_eq (congrArg List.length init.symm))
+  apply reserve row k n
+  intro i hi
+  obtain ⟨lost, size, charge⟩ := budget x (t+i)
+  have sub : row i ⊆ row (i+1) ++ lost := by
+    intro y hy
+    obtain ⟨mem, alive⟩ := List.mem_filter.mp hy
+    have now := of_decide_eq_true alive
+    apply List.mem_append.mpr
+    by_cases next : w.live (t+i+1) y
+    · exact Or.inl (List.mem_filter.mpr ⟨mem, decide_eq_true (by rwa [← Nat.add_assoc])⟩)
+    have ne : y ≠ x := fun eq => next (eq.symm ▸ w.earlier (by omega) reader)
+    exact Or.inr (charge (t+i) (by omega) (by omega) y (w.earlier (by omega) reader)
+      (kept i hi y mem ne now) now next)
+  have nd : (row i).Nodup := unique.filter _
+  have bound := nd.length_le_of_subset sub
+  rw [List.length_append] at bound
+  omega
+
+open Classical in
+/-- For a long arc, only the overlap needs direct links to the origin.
+Each candidate there covers the whole arc. Select a witness in the proof,
+not in the protocol, so no prediction of departures is necessary. -/
+theorem arcLoss {w : Mesh.World α} {E : Nat → α → α → Prop}
+    {W k t : Nat} (pos : 0 < W) (budget : w.Budget E W k)
+    (x : α) (arc mids : List α) (unique : arc.Nodup) (distinct : mids.Nodup)
+    (reader : w.live (t+5) x) (start : ∀ y ∈ arc, w.live t y)
+    (sub : mids ⊆ arc) (many : 5*k < mids.length)
+    (near : ∀ i < 5, ∀ y ∈ mids, y ≠ x → w.live (t+i) y → E (t+i) x y)
+    (span : ∀ z ∈ mids, ∀ i < 5, w.live (t+i) z →
+      ∀ y ∈ arc, y ≠ z → w.live (t+i) y → E (t+i) z y) :
+    arc.length ≤ (arc.filter fun y => decide (w.live (t+5) y)).length + 5*k := by
+  have bound := starLoss pos budget x mids distinct reader (fun y hy => start y (sub hy)) near
+  have nonempty : (mids.filter fun y => decide (w.live (t+5) y)) ≠ [] := by
+    intro empty
+    rw [empty, List.length_nil] at bound
+    omega
+  obtain ⟨z, hz⟩ := List.exists_mem_of_ne_nil _ nonempty
+  obtain ⟨mem, alive⟩ := List.mem_filter.mp hz
+  have live := of_decide_eq_true alive
+  exact starLoss pos budget z arc unique live start
+    (fun i hi => span z mem i hi (w.earlier (by omega) live))
+
 end MeshProtocol.Splice
