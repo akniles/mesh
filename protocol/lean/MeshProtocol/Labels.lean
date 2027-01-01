@@ -161,6 +161,50 @@ def combinedStep (e : Nat → Nat → Nat → Prop) (ns calls : Nat → Nat → 
   let dial := fun a b => b ∈ calls u a ∨ b ∈ propose u a ∧ b ∉ archive a
   keep x y ∧ keep y x ∧ (e u x y ∨ dial x y ∨ dial y x)
 
+/-- A repair target is on the caller's side even if it has since left.
+Both IDs came from one sender's internal list at the same snapshot. -/
+theorem localTarget (group : Nat → Bool)
+    (all : ∀ b : Bool, ∃ a : Roster w (fun x => group x = b) t, Accurate a e ns)
+    {x y : Nat} (h : request w ns t r x y) : group x = group y := by
+  obtain ⟨_, _, v, hv, p, q⟩ := h
+  obtain ⟨a, acc⟩ := all (group v)
+  have lv : w.live t v := w.earlier (by omega) hv
+  have hx : group x = group v := internal acc rfl lv (List.mem_filter.mp p).1
+  have hy : group y = group v := internal acc rfl lv (List.mem_filter.mp q).1
+  exact hx.trans hy.symm
+
+/-- On a crossing pair, only the bridge policy controls the next link.
+An old bridge still needs both retention votes, even if called again.
+The two accurate snapshots are supplied by internal maintenance. -/
+theorem bridgeStep (group : Nat → Bool)
+    (all : ∀ b : Bool, ∃ a : Roster w (fun x => group x = b) t,
+      Accurate a e ns ∧ Accurate a.next e ns)
+    (calls propose retain : Nat → Nat → List Nat) (archive : Nat → List Nat)
+    (foreign : ∀ a b, w.live (t+1) a → w.live (t+1) b → group a ≠ group b → b ∉ archive a)
+    (transport : ∀ a, w.live (t+1) a → ∃ src,
+      Received w e ns t r a src ∧ calls (t+1) a = repairCalls ns t r a src)
+    {x y : Nat} (lx : w.live (t+2) x) (ly : w.live (t+2) y) (cross : group x ≠ group y)
+    (run : e (t+2) x y ↔ combinedStep e ns calls archive propose retain (t+1) r x y) :
+    e (t+2) x y ↔ (¬ e (t+1) x y ∨ y ∈ retain (t+1) x) ∧
+      (¬ e (t+1) y x ∨ x ∈ retain (t+1) y) ∧
+      (e (t+1) x y ∨ y ∈ propose (t+1) x ∨ x ∈ propose (t+1) y) := by
+  have old : ∀ b : Bool, ∃ a : Roster w (fun x => group x = b) t, Accurate a e ns := by
+    intro b
+    obtain ⟨a, acc, _⟩ := all b
+    exact ⟨a, acc⟩
+  have separate : ∀ a b, w.live (t+2) a → w.live (t+2) b → group a ≠ group b →
+      b ∉ ns (t+1) a ∧ b ∉ calls (t+1) a ∧ b ∉ archive a := by
+    intro a b la lb diff
+    have prev : w.live (t+1) a := w.earlier (by omega) la
+    obtain ⟨_, _, cur⟩ := all (group a)
+    obtain ⟨src, received, eq⟩ := transport a prev
+    rw [eq, (fromTransport group old prev received).2 b]
+    exact ⟨fun h => diff (Eq.symm (internal cur rfl prev h)),
+      fun h => diff (localTarget group old h), foreign a b prev (w.earlier (by omega) lb) diff⟩
+  obtain ⟨nx, cx, ax⟩ := separate x y lx ly cross
+  obtain ⟨ny, cy, ay⟩ := separate y x ly lx (Ne.symm cross)
+  simp [run, combinedStep, nx, cx, ax, ny, cy, ay]
+
 private theorem projectKeep (cur : Accurate s e ns) {x y : Nat}
     (sx : side x) (sy : side y) (lx : w.live t x) (ly : w.live t y)
     (sym : e t x y → e t y x) (p q : Prop) :
