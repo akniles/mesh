@@ -394,4 +394,47 @@ theorem latePairs {M : Machine Nat State} {init : Frame Nat State} {n W k R q x 
     exact hz.2.2.resolve_left (by omega)
 
 end Waves
+
+namespace Machine
+variable {M : Machine Id State} {input : Id → Prop}
+
+/-- Ghost invariant, not an input directory. `safe` can depend on the input;
+only the machine (including its calls on failed attempts) is uniform. -/
+structure Discipline (M : Machine Id State) (input : Id → Prop) where
+  safe : State → Prop
+  dial : ∀ a, safe a → ∀ y, M.call a y → input y
+  step : ∀ a, safe a → ∀ inbox : Id → State → Prop → Prop,
+    (∀ y b bit, inbox y b bit → input y ∧ safe b) → safe (M.update a inbox)
+
+/-- Includes any preparation prefix; no constraint on dormant states. -/
+theorem safeRun (D : Discipline M input) (init : Frame Id State)
+    (start : ∀ x, input x → D.safe (init.localState x))
+    (L : Nat → Id → Prop) (inside : ∀ i x, L i x → input x)
+    (q : Nat) (x : Id) (hx : input x) : D.safe ((M.run init L q).localState x) := by
+  induction q generalizing x with
+  | zero => exact start x hx
+  | succ t ih =>
+    rw [run]
+    apply D.step _ (ih x hx)
+    rintro y b bit ⟨c, rfl, _⟩
+    have hy := inside _ y c.2.1
+    exact ⟨hy, ih y hy⟩
+
+theorem exposedInput (D : Discipline M input) (init : Frame Id State)
+    (start : ∀ x, input x → D.safe (init.localState x))
+    (links : ∀ x y, init.link x y → input y)
+    (L : Nat → Id → Prop) (inside : ∀ i x, L i x → input x)
+    (q R : Nat) (x y : Id) (hx : input x)
+    (hit : M.exposes (M.run init L q) R x y) : input y := by
+  rcases hit with e | ⟨t, ht, call⟩
+  · cases q with
+    | zero => exact links x y e
+    | succ i => exact inside (i+1) y e.1.2.1
+  · apply D.dial _ _ y call
+    clear ht call
+    induction t with
+    | zero => exact safeRun D init start L inside q x hx
+    | succ i ih => exact D.step _ ih (fun _ _ _ => False) (fun _ _ _ h => False.elim h)
+
+end Machine
 end Mesh.S2.Calls
