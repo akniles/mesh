@@ -250,6 +250,39 @@ structure BridgeMail (w : World Nat) (e introLink : Nat → Nat → Nat → Prop
       (x = b ∨ (x ∈ ns u b ∧ e u b x ∧ e u x b)) ∧ share u b x y)
   select : ∀ v > t, ∀ x y, w.live v x → y ∈ propose v x → y ∈ ready v x
 
+/-- A fresh offer reaches an installed bridge three rounds later. The
+sender need only survive delivery, and the relay need only survive forwarding.
+To cover a changing frontier one must still show that its surviving pairs
+are offered, forwarded and selected by the local filters. -/
+theorem BridgeMail.install {group : Nat → Bool}
+    {introLink : Nat → Nat → Nat → Prop} {propose : Nat → Nat → List Nat}
+    (mail : BridgeMail w e introLink ns propose group t)
+    {u a b x y : Nat} (start : t ≤ u)
+    (la : w.live (u+1) a) (lb : w.live (u+2) b)
+    (lx : w.live (u+3) x) (ly : w.live (u+3) y) (cross : group x ≠ group y)
+    (hop : introLink u a b ∨ (e u a b ∧ e u b a ∧ b ∉ ns u a))
+    (target : y = a ∨ y ∈ ns u a) (sent : mail.offer u a b y)
+    (dest : x = b ∨ (x ∈ ns (u+1) b ∧ e (u+1) b x ∧ e (u+1) x b))
+    (shared : mail.share (u+1) b x y)
+    (select : y ∈ mail.ready (u+2) x → y ∈ propose (u+2) x)
+    (all : ∀ c : Bool, ∃ s : Roster w (fun z => group z = c) (u+1),
+      Accurate s e ns ∧ Accurate s.next e ns)
+    (calls retain : Nat → Nat → List Nat)
+    (transport : ∀ z, w.live (u+2) z → ∃ src,
+      Received w e ns (u+1) r z src ∧ calls (u+2) z = repairCalls ns (u+1) r z src)
+    (keep : e (u+2) x y → y ∈ retain (u+2) x)
+    (back : e (u+2) y x → x ∈ retain (u+2) y)
+    (run : e (u+3) x y ↔ combinedStep e ns calls (fun _ => []) propose retain (u+2) r x y) :
+    e (u+3) x y := by
+  have inbox := (mail.receive u start b y (w.earlier (by omega) lb)).mpr
+    ⟨a,la,hop,target,sent⟩
+  have dial := select ((mail.forward (u+1) (by omega) x y (w.earlier (by omega) lx)).mpr
+    ⟨b,lb,inbox,dest,shared⟩)
+  apply (bridgeStep group all calls propose retain (fun _ => []) (by simp)
+    transport lx ly cross run).mpr
+  exact ⟨(Classical.em _).symm.imp_right keep, (Classical.em _).symm.imp_right back,
+    Or.inr (Or.inl dial)⟩
+
 theorem BridgeMail.routed {group : Nat → Bool}
     {introLink : Nat → Nat → Nat → Prop} {propose : Nat → Nat → List Nat}
     (mail : BridgeMail w e introLink ns propose group t)
