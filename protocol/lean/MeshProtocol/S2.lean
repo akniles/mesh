@@ -335,4 +335,56 @@ theorem exitWitness (sep : ∀ z ∈ A.nodes, z ∉ B.nodes) (mx : x ∈ A.nodes
   · exact ⟨Or.inr mv, Or.inr ⟨fun e => sep v (e.symm ▸ mx) mv, vy⟩⟩
   · exact fun e => sep u mu (e.symm ▸ mv)
 end World
+
+/-- Finite support for memory, calls (a subset of memory), and ordinary edges.
+    The cover is used only in the proof, never by the local transition. -/
+def Supported (C : List Id) (s : State Id) :=
+  ∀ ⦃u v⦄, s.knows u v ∨ s.edge u v → u ∈ C ∧ v ∈ C
+
+theorem Net.support (G : Net Id) (t : Nat) : Supported G.nodes (G.start t) := by
+  intro u v h
+  rcases h with m | e
+  · exact ⟨m.1, G.sound m.1 m.2⟩
+  · exact ⟨(G.ends e).1, (G.ends e).2.1⟩
+
+theorem World.support {C : List Id} {w : World Id} {s : State Id}
+    (init : Supported C s) (port : ∀ i u v, w.channel i u v → v ∈ C) (t : Nat) :
+    Supported C (w.run s t) := by
+  induction t with
+  | zero => exact init
+  | succ i ih =>
+    intro u z h
+    rw [run] at h
+    rcases h with ⟨_, old | ⟨v, _, msg | call⟩⟩ | ⟨_, _, edge | fwd | rev⟩
+    · exact ih (.inl old)
+    · refine ⟨?_, (ih (.inl msg.2)).2⟩
+      exact msg.1.elim (fun e => (ih (.inr e)).2) (port i v u)
+    · obtain ⟨dial, rfl⟩ := call
+      exact (ih (.inl dial.2)).symm
+    · exact ih (.inr edge)
+    · exact ih (.inl fwd.2)
+    · exact (ih (.inl rev.2)).symm
+
+theorem World.singleSupport (G : Net Id) (w : World Id)
+    (off : ∀ i u v, ¬w.channel i u v) (p t : Nat) :
+    Supported G.nodes (w.run (G.start p) t) :=
+  support (G.support p) (fun i u v h => (off i u v h).elim) t
+
+theorem World.mergeSupport (A B : Net Id) (w : World Id) {x y : Id}
+    (mx : x ∈ A.nodes) (my : y ∈ B.nodes) (p q c t : Nat) :
+    Supported (A.nodes ++ B.nodes)
+      ((w.join x y c).run ((A.start p).union (B.start q)) t) := by
+  apply support
+  · intro u v h
+    simp only [List.mem_append]
+    rcases h with (a | b) | (a | b)
+    · exact (A.support p (.inl a)).imp Or.inl Or.inl
+    · exact (B.support q (.inl b)).imp Or.inr Or.inr
+    · exact (A.support p (.inr a)).imp Or.inl Or.inl
+    · exact (B.support q (.inr b)).imp Or.inr Or.inr
+  · intro i u v h
+    rcases h.2.2 with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    · exact List.mem_append.mpr (.inr my)
+    · exact List.mem_append.mpr (.inl mx)
+
 end Mesh.S2
