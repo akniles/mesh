@@ -27,6 +27,14 @@ Once prepared, every device calls every other ID it knows in each round and acce
 
 If the introducers leave in the next round, the other devices can already call one another. There is no gap in connectivity. The proof needs the introducers to stay through the second round, but does not otherwise limit how many devices can leave.
 
+## Why the first departure can be expensive
+
+Suppose the ready network is a chain of `N` devices and the loss limit is at least two. Any subset can leave in the first round: even a departing device has at most two neighbors to lose. No later rewiring can change this if nobody else leaves.
+
+For each device, record its outgoing attempts when it alone survives. Now leave two nonadjacent devices online instead. Until one calls the other, each sees exactly what it saw alone. They need a direct link by snapshot `1 + R`, so one of their two records must contain the other’s ID in rounds `0` through `R`. Different pairs can connect at different times.
+
+[The Lean bound](lean/MeshProtocol/Startup.lean) counts these records for a local machine with fixed choices, symmetric links and the required recovery window. If each record has at most `B` attempts per round, then `N ≤ 2(R + 1)B + 3`: each attempt covers two ordered pairs, and each device gets itself and up to two original neighbors for free. Even unlimited preparation memory cannot make this peak sublinear for fixed recovery time. This counts attempts, including failed ones, not new links or ongoing traffic.
+
 ## What remains open
 
 In a network of a million devices, Flood can ask one device to contact 999,999 others in a single round. The [experiments](lab/README.md) explore whether keeping a few nearby devices connected in ID order can reduce that cost. Preserving local links alone doesn't establish that two networks can merge cheaply or that routes stay short.
