@@ -216,8 +216,45 @@ private theorem projectKeep (cur : Accurate s e ns) {x y : Nat}
     simp [mem]
   · simp [edge]
 
-/-- Track both sides together. No packet purity or list accuracy is
-assumed after the first two snapshots of the repair pipeline. -/
+/-- A proposal at u+2 comes from a temporary introduction or an open
+link absent from the sender's internal list at u. The receiver forwards
+to itself or an internal neighbor one round later. This checks provenance,
+not whether the policy actually proposes enough replacements. -/
+def Routed (w : World Nat) (e introLink : Nat → Nat → Nat → Prop)
+    (ns propose : Nat → Nat → List Nat) (t : Nat) :=
+  ∀ v > t, ∀ x y, w.live v x → y ∈ propose v x →
+    ∃ u a b, t ≤ u ∧ v = u+2 ∧ w.live (u+1) a ∧ w.live (u+2) b ∧
+      (introLink u a b ∨ (e u a b ∧ e u b a ∧ b ∉ ns u a)) ∧
+      (y = a ∨ y ∈ ns u a) ∧ (x = b ∨ x ∈ ns (u+1) b)
+
+private theorem routedForeign (group : Nat → Bool)
+    {introLink : Nat → Nat → Nat → Prop} {propose : Nat → Nat → List Nat}
+    (external : ∀ u a b, introLink u a b → group a ≠ group b)
+    (route : Routed w e introLink ns propose t) {v x y : Nat} (later : t < v)
+    (past : ∀ u, t ≤ u → u < v → ∀ c : Bool,
+      ∃ a : Roster w (fun z => group z = c) u, Accurate a e ns)
+    (lx : w.live v x) (mem : y ∈ propose v x) : group x ≠ group y := by
+  obtain ⟨u,a,b,ge,rfl,la,lb,hop,target,dest⟩ := route v later x y lx mem
+  obtain ⟨s,acc⟩ := past u ge (by omega) (group a)
+  have alive : w.live u a := w.earlier (by omega) la
+  have diff : group a ≠ group b := by
+    rcases hop with h | ⟨ab,ba,missing⟩
+    · exact external _ _ _ h
+    intro eq
+    obtain ⟨i,hi,ai⟩ := (s.members a).mpr ⟨rfl,alive⟩
+    obtain ⟨j,hj,bj⟩ := (s.members b).mpr ⟨eq.symm,w.earlier (by omega) lb⟩
+    apply missing
+    rw [← ai, (acc i hi).2 b]
+    exact ⟨j,hj,bj,by simp only [graph, ai, bj]; exact ⟨ab,ba⟩⟩
+  obtain ⟨z,cur⟩ := past (u+1) (by omega) (by omega) (group b)
+  have gx : group x = group b := dest.elim (congrArg group)
+    (internal cur rfl (w.earlier (by omega) lb))
+  have gy : group y = group a := target.elim (congrArg group) (internal acc rfl alive)
+  rw [gx,gy]
+  exact Ne.symm diff
+
+/-- Track both sides together. With routed proposals, the archive filter
+can be empty after seeding. Accuracy is proved at both packet send times. -/
 theorem maintain {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
     (wide : 3*k+1 ≤ r) (group : Nat → Bool)
     (seed : ∀ b : Bool, ∃ a : Roster w (fun x => group x = b) t,
@@ -232,7 +269,9 @@ theorem maintain {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
       ns (u+2) x = classify (links (u+2) x) (ns (u+1) x) (calls (u+1) x))
     (simple : ∀ u ≥ t, ∀ x, ¬ e (u+2) x x)
     (archive : Nat → List Nat) (propose retain : Nat → Nat → List Nat)
-    (known : ∀ x y, w.live t x → w.live t y → group x = group y → y ∈ archive x)
+    (introLink : Nat → Nat → Nat → Prop)
+    (external : ∀ u a b, introLink u a b → group a ≠ group b)
+    (route : Routed w e introLink ns propose t)
     (sym : ∀ u ≥ t, ∀ x y, e (u+1) x y → e (u+1) y x)
     (run : ∀ u ≥ t, ∀ x y, w.live (u+2) x → w.live (u+2) y →
       x ≠ y → (e (u+2) x y ↔ combinedStep e ns calls archive propose retain (u+1) r x y)) :
@@ -240,9 +279,18 @@ theorem maintain {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
       Sorted a ∧ Accurate a e ns ∧ Accurate a.next e ns ∧
       covers (a.graph e) a.n r ∧ covers (a.next.graph e) a.next.n r := by
   intro d
-  induction d with
-  | zero => exact seed
-  | succ d ih =>
+  induction d using Nat.strongRecOn with
+  | ind d prior =>
+    cases d with
+    | zero => exact seed
+    | succ d =>
+    have ih := prior d (by omega)
+    have past : ∀ u, t ≤ u → u < t+d+1 → ∀ c : Bool,
+        ∃ a : Roster w (fun z => group z = c) u, Accurate a e ns := by
+      intro u ge lt c
+      obtain ⟨j,rfl⟩ := Nat.exists_eq_add_of_le ge
+      obtain ⟨a,_,acc,_⟩ := prior j (by omega) c
+      exact ⟨a,acc⟩
     intro b
     obtain ⟨a, ord, acc, cur, old, now⟩ := ih b
     have ge : t ≤ t+d := by omega
@@ -263,8 +311,10 @@ theorem maintain {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
     have step : ∀ x y, group x = b → group y = b → w.live (t+d+2) x →
         w.live (t+d+2) y → x ≠ y → (e (t+d+2) x y ↔ update w e ns (t+d) r x y) := by
       intro x y hx hy lx ly ne
-      have xy := known x y (w.earlier (by omega) lx) (w.earlier (by omega) ly) (hx.trans hy.symm)
-      have yx := known y x (w.earlier (by omega) ly) (w.earlier (by omega) lx) (hy.trans hx.symm)
+      have xy : y ∉ propose (t+d+1) x := fun h =>
+        routedForeign group external route (by omega) past (w.earlier (by omega) lx) h (hx.trans hy.symm)
+      have yx : x ∉ propose (t+d+1) y := fun h =>
+        routedForeign group external route (by omega) past (w.earlier (by omega) ly) h (hy.trans hx.symm)
       have px := projectKeep cur hx hy (w.earlier (by omega) lx) (w.earlier (by omega) ly)
         (sym _ ge x y)
       have py := projectKeep cur hy hx (w.earlier (by omega) ly) (w.earlier (by omega) lx)
