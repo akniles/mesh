@@ -35,6 +35,14 @@ For each device, record its outgoing attempts when it alone survives. Now leave 
 
 [The Lean bound](lean/MeshProtocol/Startup.lean) counts these records for a local machine with fixed choices, symmetric links and the required recovery window. If each record has at most `B` attempts per round, then `N ≤ 2(R + 1)B + 3`: each attempt covers two ordered pairs, and each device gets itself and up to two original neighbors for free. Even unlimited preparation memory cannot make this peak sublinear for fixed recovery time. This counts attempts, including failed ones, not new links or ongoing traffic.
 
+## Can a costly first round still create few links?
+
+Yes. Use the complete ID list from preparation as a circle of `N` positions in sorted order. Each device calls the next `⌊N/2⌋` positions clockwise, including existing neighbors in that range. Each survivor accepts only the closest caller behind it. Neither endpoint closes any link in this round. With no departures, each device receives exactly `⌊N/2⌋` calls, one from each position in the preceding half-circle.
+
+[The one-round proof](lean/MeshProtocol/Semicircle.lean) assumes accepted calls install two-way links. Every pair of survivors has a direction within half a turn. If that call is rejected, a closer caller splits the arc into two shorter arcs. Recursing gives a path at the same snapshot. A device cannot have two outgoing calls accepted: the nearer recipient would also call the farther one and outrank the original caller. Thus each device gains at most two new links, regardless of departures. Inherited links are separate.
+
+This does not initialize every repair rule. With positions 0 through 4 and survivors 0, 1 and 4, the accepted edges are 0–1 and 4–0. The consecutive survivors 1 and 4 in **linear** order need not be linked. A repair rule relying on that edge needs another argument.
+
 ## What remains open
 
 In a network of a million devices, Flood can ask one device to contact 999,999 others in a single round. The [experiments](lab/README.md) explore whether keeping a few nearby devices connected in ID order can reduce that cost. Preserving local links alone doesn't establish that two networks can merge cheaply or that routes stay short.
