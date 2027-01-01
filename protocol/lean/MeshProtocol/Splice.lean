@@ -1685,5 +1685,84 @@ theorem Partition.refresh [DecidableEq α] {rev : α → List α}
   exact congrArg (List.filter keep) (p.separate s hs d hd x
     (List.mem_filter.mp hx).1 (List.mem_filter.mp hy).1)
 
+/-- Read the local founding roster from just past self, wrapping once. -/
+def foundingRow [DecidableEq α] (x : α) (s : List α) : List α :=
+  s.drop (s.idxOf x + 1) ++ s.take (s.idxOf x)
+
+private theorem foundingSplit [DecidableEq α] (x : α) (a b : List α)
+    (fresh : x ∉ a) : (a ++ x :: b).idxOf x = a.length := by
+  induction a with
+  | nil => simp
+  | cons y ys ih =>
+    simp only [List.mem_cons, not_or] at fresh
+    simp [List.idxOf_cons, Ne.symm fresh.1, ih fresh.2]
+
+private theorem foundingView [DecidableEq α] (s : List α) (nd : s.Nodup)
+    (i : Nat) (hi : i < s.length) :
+    foundingRow s[i] s = s.drop (i+1) ++ s.take i ∧
+    ∀ y, y ∈ foundingRow s[i] s ↔ y ∈ s ∧ y ≠ s[i] := by
+  have split := List.take_append_drop i s
+  rw [List.drop_eq_getElem_cons hi] at split
+  generalize s[i] = x, s.take i = a, s.drop (i+1) = b at split ⊢
+  rw [← split] at nd ⊢
+  obtain ⟨_, hb, dis⟩ := List.nodup_append.mp nd
+  have ha : x ∉ a := fun hx => dis x hx x (by simp) rfl
+  have hn := (List.nodup_cons.mp hb).1
+  have eq : foundingRow x (a ++ x :: b) = b ++ a := by
+    simp [foundingRow, foundingSplit x a b ha, List.drop_add_one_eq_tail_drop]
+  rw [eq]
+  refine ⟨rfl, fun y => ?_⟩
+  by_cases e : y = x
+  · simp [e, ha, hn]
+  · simp [e, or_comm]
+
+private theorem foundingCycle [DecidableEq α] {s : List α} {localIDs : α → List α}
+    (nd : s.Nodup) (live : ∀ x ∈ s, w.live 0 x)
+    (roster : ∀ x ∈ s, localIDs x = s)
+    (edges : ∀ x ∈ s, ∀ y, E 0 x y ↔ y ∈ s ∧ y ≠ x)
+    (sym : ∀ x y, E 0 x y → E 0 y x) (size : s.length ≤ H+1) (le : h ≤ H) :
+    CycleRows w E 0 H h (fun x => foundingRow x (localIDs x)) s ∧
+    ∀ x ∈ s, ∀ y, E 0 x y ↔ y ∈ foundingRow x (localIDs x) := by
+  have exactRow : ∀ x ∈ s, ∀ y, E 0 x y ↔ y ∈ foundingRow x (localIDs x) := by
+    intro x hx y
+    rw [roster x hx, edges x hx]
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+    exact ((foundingView s nd i hi).2 y).symm
+  refine ⟨⟨nd, live, ?_, fun x hx y hy => (exactRow x hx y).mpr hy, sym⟩, exactRow⟩
+  intro i hi
+  refine ⟨H, le, Nat.le_refl _, ?_⟩
+  rw [roster _ (List.getElem_mem hi), (foundingView s nd i hi).1]
+  exact (List.take_of_length_le (by simp; omega)).symm
+
+/-- Each device starts with its own group's IDs in common sorted order.
+No device needs to know the other groups or perform an initial dial. -/
+theorem Partition.founding [DecidableEq α] {parts : List α → Prop}
+    (localIDs : α → List α) (le : h ≤ H)
+    (cover : ∀ x, w.live 0 x → ∃ s, parts s ∧ x ∈ s)
+    (groups : ∀ s, parts s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ localIDs x = s ∧ ∀ y, E 0 x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, E 0 x y → w.live 0 x) :
+    Partition w E 0 H h (fun x => foundingRow x (localIDs x))
+      (fun x => foundingRow x (localIDs x).reverse) parts := by
+  refine ⟨?_, cover, fun s hs d hd x hx hy =>
+    ((groups s hs).2.2 x hx).2.1.symm.trans ((groups d hd).2.2 x hy).2.1⟩
+  have sym : ∀ x y, E 0 x y → E 0 y x := by
+    intro x y e
+    obtain ⟨s, hs, hx⟩ := cover x (online x y e)
+    have g := (groups s hs).2.2
+    obtain ⟨hy, ne⟩ := ((g x hx).2.2 y).mp e
+    exact ((g y hy).2.2 x).mpr ⟨hx, Ne.symm ne⟩
+  intro s hs
+  obtain ⟨nd, size, g⟩ := groups s hs
+  obtain ⟨f, ef⟩ := foundingCycle (localIDs := localIDs) nd (fun x hx => (g x hx).1)
+    (fun x hx => (g x hx).2.1) (fun x hx => (g x hx).2.2) sym size le
+  obtain ⟨b, eb⟩ := foundingCycle (localIDs := fun x => (localIDs x).reverse)
+    (s := s.reverse) ((List.reverse_perm s).symm.nodup nd) (fun x hx => (g x (List.mem_reverse.mp hx)).1)
+    (fun x hx => congrArg List.reverse (g x (List.mem_reverse.mp hx)).2.1)
+    (fun x hx y => by simpa using (g x (List.mem_reverse.mp hx)).2.2 y)
+    sym (by simpa using size) le
+  refine ⟨f, b, fun x hx y => ?_⟩
+  simp only [← ef x hx y, ← eb x (List.mem_reverse.mpr hx) y, or_self]
+
 end CycleRows
 end MeshProtocol.Splice
