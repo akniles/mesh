@@ -75,6 +75,7 @@ def run(k, window, size, count, seed, saturate=False):
                 assert sum(history[x]) <= k
                 if len(history[x]) == window:
                     history[x].pop(0)
+            before = active.copy()
             active -= gone
             exits += len(gone)
             if step == 0:
@@ -92,7 +93,8 @@ def run(k, window, size, count, seed, saturate=False):
             if step == 4:
                 targets = {}
                 plans = {}
-                for x in active:
+                # Departures suppress delivery, not the choice of attempts.
+                for x in before:
                     rows = plan[x]
                     if x in informed:
                         pivot, remote = informed[x]
@@ -101,11 +103,15 @@ def run(k, window, size, count, seed, saturate=False):
                     targets[x] = set(sum(rows, []))
                     peak = max(peak, len(targets[x] - edges[x]))
                     plans[x] = rows
+                incoming = {x: set() for x in active}
+                for x in active:
+                    for y in (targets[x] - edges[x]) & active:
+                        incoming[y].add(x)
                 for x in active:
                     # A unilateral close vetoes even a successful call.
                     kept_old = {y for y in edges[x] & active
                                 if x in targets[y] and y in targets[x]}
-                    new = kept_old | ((targets[x] - edges[x]) & active)
+                    new = kept_old | incoming[x] | ((targets[x] - edges[x]) & active)
                     assert all(x in targets[y] for y in new)
                     assert new == targets[x] & active
                     f, rev = plans[x]
@@ -129,6 +135,8 @@ def run(k, window, size, count, seed, saturate=False):
 
 
 if __name__ == '__main__':
+    # Device 4 chooses three calls on its last transition; survivors peak at two.
+    assert run(1, 1, 2, 3, 112) == (0, 6, 3, 8)
     # Each clique can lose five non-introducers before the first crossing.
     assert run(1, 1, 6, 2, 42, True)[1] == 12
     for params in [(0, 1, 1, 50), (1, 3, 4, 60), (2, 1, 6, 80), (2, 4, 5, 65)]:
