@@ -1004,4 +1004,71 @@ theorem segmentUpdate [DecidableEq α] {H : Nat} {alive : α → Bool}
         simp [updateRow, hf, hb, ef, eb, Ne.symm unique.2.1] at fw bw ⊢ <;>
         exact ⟨fw, bw⟩
 
+abbrev Packet (α : Type) := α × List α × List α
+
+/-- Use one copy for both directions. No cut ID is needed on silence. -/
+def readMail [DecidableEq α] (H : Nat) (back : Bool) (x : α) (old : List α)
+    (mail : List (Packet α)) : List α :=
+  match mail with
+  | [] => old
+  | (z, f, b) :: _ => updateRow H back x z old (some (if back then b else f))
+
+private theorem firstCopy {mail : List (Packet α)} {p : Packet α}
+    (copies : ∀ v, v ∈ mail ↔ v = p) : mail.head? = some p := by
+  cases mail with
+  | nil => exact False.elim (List.not_mem_nil ((copies p).mpr rfl))
+  | cons a l => simp [(copies a).mp (by simp)]
+
+/-- Even where delivery is optional, the tag must be local: a wrong
+pivot could trigger insertion inside an otherwise unaffected row. -/
+theorem segmentMail [DecidableEq α] {H : Nat} {alive : α → Bool}
+    {f b : α → List α} {u : List α} {z : α} (remote : List α)
+    (old : Plans H (u ++ [z]) alive f b) (unique : z ∉ u)
+    (mail : α → List (Packet α))
+    (tags : ∀ x ∈ u ++ [z], alive x = true → ∀ v ∈ mail x, v.1 = z)
+    (source : ∀ v, v ∈ mail z ↔ v = (z, remote.take H, remote.reverse.take H))
+    (near : ∀ p x q, u = p ++ x :: q → alive x = true →
+      q.length < H ∨ p.length < H →
+      ∀ v, v ∈ mail x ↔ v = (z, remote.take H, remote.reverse.take H)) :
+    SegmentPlans H (u ++ [z]) remote alive
+      (fun x => readMail H false x (f x) (mail x))
+      (fun x => readMail H true x (b x) (mail x)) := by
+  let pf := fun x => (mail x).head?.map (fun v => v.2.1)
+  let pb := fun x => (mail x).head?.map (fun v => v.2.2)
+  have rows := segmentUpdate remote old unique pf pb
+    (by simp [pf, pb, firstCopy source]) (by
+      intro p x q eq ax
+      constructor
+      · intro h; simp [pf, firstCopy (near p x q eq ax (.inl h))]
+      · intro h; simp [pb, firstCopy (near p x q eq ax (.inr h))])
+  intro p x q eq ax
+  have result := rows p x q eq ax
+  have tag := tags x (by rw [eq]; simp) ax
+  cases e : mail x with
+  | nil => simpa [pf, pb, e, updateRow, readMail] using result
+  | cons v l =>
+    have hz := tag v (by rw [e]; simp)
+    rcases v with ⟨a, s, d⟩
+    change a = z at hz
+    subst a
+    simpa [pf, pb, e, readMail] using result
+
+namespace CycleRows
+
+/-- No distance restriction: isolation fixes the tag even for extra copies. -/
+theorem localTag {w : Mesh.World α} {E : Nat → α → α → Prop} {t H h : Nat}
+    {row rev : α → List α} {xs : List α} (c : CycleRows w E t H h row xs)
+    (opposite : CycleRows w E t H h rev xs.reverse)
+    (exactLinks : ∀ y ∈ xs, ∀ x, E t y x ↔ x ∈ row y ∨ x ∈ rev y)
+    (q : Quiet w E t) {z r y : α} (apart : r ∉ xs) (hy : y ∈ xs)
+    {f b lf lb : List α} {p : Packet α}
+    (got : repeatMail w E (t+3) (repeatMail w E (t+2) (fun x v =>
+      exchange w t H z r f b x v ∨ exchange w t H r z lf lb x v)) y p) :
+    p.1 = z := by
+  have only := (isolated q (c.closed opposite exactLinks) (exchange w t H z r f b)
+    (exchange w t H r z lf lb) (fun x hx _ e => apart (e.1 ▸ hx)) y hy p).mp got
+  obtain ⟨_, _, ⟨_, _, ⟨_, _, _, rfl⟩, _⟩, _⟩ := only
+  rfl
+
+end CycleRows
 end MeshProtocol.Splice
