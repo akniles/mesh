@@ -780,6 +780,44 @@ theorem planned [DecidableEq α] {W k : Nat} {x : α}
     exact ⟨c.live y (List.mem_cons_of_mem _ (List.mem_of_mem_take hy)),
       c.linked x (by simp) y (eq.symm ▸ hy)⟩
 
+/-- At the switch, filtering both plans by the new links accounts for
+every incident link, including incoming calls to previously unlinked IDs.
+Agreement must cover those callers too, not just the local targets. -/
+theorem exactRows (f b : List α) (old live left right : α → Bool)
+    (targets : ∀ y, left y = true ↔ y ∈ f ∨ y ∈ b)
+    (agree : ∀ y, live y = true → right y = left y) (y : α) :
+    let linked := fun z => switchLink (old z) (live z) (left z) (right z)
+    linked y = true ↔ y ∈ f.filter linked ∨ y ∈ b.filter linked := by
+  intro linked
+  simp only [List.mem_filter]
+  constructor
+  · intro edge
+    have chosen : left y = true := by
+      unfold linked switchLink at edge
+      cases l : live y with
+      | false => simp [l] at edge
+      | true =>
+        rw [agree y l] at edge
+        cases o : old y <;> cases a : left y <;> simp_all
+    exact ((targets y).mp chosen).imp (fun h => ⟨h, edge⟩) (fun h => ⟨h, edge⟩)
+  · exact fun h => h.elim And.right And.right
+
+private theorem inside (c : CycleRows w E t H h row xs) {x y : α}
+    (hx : x ∈ xs) (hy : y ∈ row x) : y ∈ xs := by
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+  obtain ⟨_, _, _, eq⟩ := c.cover i hi
+  rw [eq] at hy
+  exact (List.mem_append.mp (List.mem_of_mem_take hy)).elim
+    List.mem_of_mem_drop List.mem_of_mem_take
+
+theorem closed (c : CycleRows w E t H h row xs) {rev : α → List α}
+    (other : CycleRows w E t H h rev xs.reverse)
+    (exactLinks : ∀ y ∈ xs, ∀ x, E t y x ↔ x ∈ row y ∨ x ∈ rev y)
+    (y : α) (hy : y ∈ xs) (x : α) (edge : E t x y) : x ∈ xs := by
+  rcases (exactLinks y hy x).mp (c.symm _ _ edge) with f | b
+  · exact c.inside hy f
+  · exact List.mem_reverse.mp (other.inside (List.mem_reverse.mpr hy) b)
+
 /-- The remote device uses only replies to its own first-round exchange.
 The two orientations need not store prefixes of equal length. -/
 theorem fromRows [DecidableEq α] {W k : Nat} (c : CycleRows w E t H h row xs)
@@ -790,7 +828,8 @@ theorem fromRows [DecidableEq α] {W k : Nat} (c : CycleRows w E t H h row xs)
     (r : α) (other : w.live (t+5) r) (peers : List α) (f back : α → List α)
     (cf : CycleRows w E t H h f (r :: peers))
     (cb : CycleRows w E t H h back (r :: peers.reverse))
-    (closed : ∀ y ∈ xs, ∀ x, E t x y → x ∈ xs) (apart : r ∉ xs)
+    {rev : α → List α} (opposite : CycleRows w E t H h rev xs.reverse)
+    (exactLinks : ∀ y ∈ xs, ∀ x, E t y x ↔ x ∈ row y ∨ x ∈ rev y) (apart : r ∉ xs)
     (lf lb : List α) (p : α × List α × List α) :
     repeatMail w E (t+3) (repeatMail w E (t+2) (fun x v =>
       exchange w t H xs[d] r (plan w E t H f r) (plan w E t H back r) x v ∨
@@ -799,7 +838,7 @@ theorem fromRows [DecidableEq α] {W k : Nat} (c : CycleRows w E t H h row xs)
   have live : w.live (t+1) r := w.earlier (by omega) other
   exact c.bothReceived pos budget q width radius d a b range src dst r other peers _ _
     (cf.planned pos budget width radius live) (cb.planned pos budget width radius live)
-    closed apart lf lb p
+    (c.closed opposite exactLinks) apart lf lb p
 
 end CycleRows
 
