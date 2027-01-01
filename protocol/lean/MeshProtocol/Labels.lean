@@ -172,6 +172,30 @@ theorem skipLinked {x y u : Nat} (calls propose retain : Nat → Nat → List Na
     combinedStep e ns calls archive propose retain u r x y := by
   by_cases old : e u x y <;> simp [combinedStep, left, right, old]
 
+/-- Old internal contacts are already classified, even if the device skips
+the corresponding calls. This preserves the entire ordered output list. -/
+theorem classifyMissing (links old calls : List Nat) :
+    classify links old (calls.filter fun b => b ∉ old) = classify links old calls := by
+  apply List.filter_congr
+  intro b _
+  apply Bool.eq_iff_iff.mpr
+  by_cases h : b ∈ old <;> simp [h]
+
+/-- Retention must use the original repair intentions. Only remove existing
+internal neighbors at transmission time, after both closure decisions. -/
+theorem dialMissing {x y u : Nat} (calls propose retain : Nat → Nat → List Nat)
+    (archive : Nat → List Nat) (left : y ∈ ns u x → e u x y)
+    (right : x ∈ ns u y → e u x y) :
+    (let keep := fun a b => ¬ e u a b ∨
+       if b ∈ ns u a then b ∈ packet r a (ns u a) ∨ b ∈ calls u a else b ∈ retain u a
+     let dial := fun a b => b ∈ (calls u a).filter (fun v => v ∉ ns u a) ∨
+       b ∈ propose u a ∧ b ∉ archive a
+     keep x y ∧ keep y x ∧ (e u x y ∨ dial x y ∨ dial y x)) ↔
+    combinedStep e ns calls archive propose retain u r x y := by
+  by_cases old : e u x y
+  · simp [combinedStep, old]
+  · simp [combinedStep, old, mt left old, mt right old]
+
 /-- A repair target is on the caller's side even if it has since left.
 Both IDs came from one sender's internal list at the same snapshot. -/
 theorem localTarget (group : Nat → Bool)

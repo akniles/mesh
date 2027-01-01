@@ -13,7 +13,7 @@ def near(ids, u, d):
 
 
 def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None,
-        costs=None):
+        costs=None, peaks=None):
     p, q = 7*k+1, 2*k+1
     r, h = 2*p, 2*p+k
     sides = [set(range(i, 2*n, 2)) for i in range(2)]
@@ -108,6 +108,8 @@ def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None
             calls[u] = (band[u] - {u}) | {v for _, v in jumps[u]}
             close[u] = inside[u] - near(inside[u], u, h if not t else r) - calls[u]
             closed += len(close[u])
+            # Keep the full intent for retention above, but only dial missing peers.
+            calls[u] -= inside[u]
             other[u] = set()
             for pkt in relay[u]:
                 # The packet carries this side's fixed cut. Filter before
@@ -129,6 +131,13 @@ def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None
         proposed = sum(map(len, other.values()))
         for u in live:
             other[u] -= cross[u]
+        if peaks is not None:
+            messages = defaultdict(int)
+            for (u, v), batch in send.items():
+                if u != v:
+                    messages[u] += len(batch)
+            peaks[t] = (max((len(calls[u] | other[u]) for u in live), default=0),
+                        max(messages.values(), default=0))
         # Count attempted work before departures, including stale targets.
         for side in sides:
             partners = {u for u in side & live if cross[u] or other[u]}
@@ -186,6 +195,9 @@ def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None
 
 
 def test_joint():
+    peaks = {}
+    assert run(6, 0, 1, {}, peaks=peaks) is not None
+    assert peaks[1] == (2, 7) and peaks[5] == (0, 11)
     # A proposal can refer to an existing link or to a departed target.
     costs = {}
     assert run(4, 1, 1, {4: {4}}, costs=costs) is not None
