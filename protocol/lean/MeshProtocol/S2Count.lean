@@ -123,4 +123,61 @@ theorem longRow {m n : Nat} (s : List Nat) (nd : s.Nodup) (size : s.length = 2*m
   have := Nat.le_of_mul_le_mul_left (Nat.le_trans count cap) (by omega)
   omega
 
+private theorem assignment {n i : Nat} {w : List Nat}
+    (hw : w ∈ words n (fun _ => none) i) :
+    ∃ f : Nat → Nat, (∀ j < i, f j < n) ∧ ∀ d : Nat → Option Nat,
+      (∀ j < i, ∀ a, d j = some a → a = f j) → w ∈ words n d i := by
+  induction i generalizing w with
+  | zero => exact ⟨fun _ => 0, by simp, fun _ _ => hw⟩
+  | succ i ih =>
+    rw [words] at hw
+    obtain ⟨a, ha, h⟩ := List.mem_flatMap.mp hw
+    obtain ⟨v, hv, rfl⟩ := List.mem_map.mp h
+    obtain ⟨f, bound, fit⟩ := ih hv
+    have lt : a < n := List.mem_range.mp ha
+    refine ⟨fun j => if j = i then a else f j, ?_, ?_⟩
+    · intro j hj
+      dsimp only
+      split
+      · exact lt
+      · exact bound j (by omega)
+    intro d ok
+    rw [words]
+    refine List.mem_flatMap.mpr ⟨a, ?_, List.mem_map.mpr ⟨v, fit d ?_, rfl⟩⟩
+    · cases e : d i with
+      | none => exact ha
+      | some b => simpa [Option.elim] using (ok i (by omega) b e).symm
+    · intro j hj b e
+      simpa [Nat.ne_of_lt hj] using ok j (by omega) b e
+
+/-- `readID c i a` reveals the ID (i,a). No decoder or common choice of
+    a long row is required from the protocol. -/
+theorem viewBound {Code : Type} {m n : Nat} (hn : 0 < n) (codes : List Code)
+    (s : List Nat) (nd : s.Nodup) (size : s.length = 2*m) (pos : 0 < m)
+    (valid : ∀ x ∈ s, x < n) (readID : Code → Nat → Nat → Prop)
+    (views : ∀ f : Nat → Nat, (∀ i < n, f i < n) → ∃ c : Nat → Code,
+      (∀ x ∈ s, c x ∈ codes) ∧
+      (∀ x ∈ s, ∀ i < n, ∀ a, readID (c x) i a → a = f i) ∧
+      (∀ x ∈ s, readID (c x) x (f x)) ∧
+      (∀ x ∈ s, ∀ y ∈ s, x ≠ y → readID (c x) y (f y) ∨ readID (c y) x (f x))) :
+    n ^ (m+1) ≤ codes.length := by
+  classical
+  let decode := fun c i => if h : ∃ a, readID c i a then some h.choose else none
+  have hit (c i a) (h : readID c i a) : (decode c i).isSome = true := by
+    simp [decode, show ∃ b, readID c i b from ⟨a,h⟩]
+  apply stateBound n (m+1) hn codes decode
+  intro w hw
+  obtain ⟨f, bound, fit⟩ := assignment hw
+  obtain ⟨c, mem, sound, own, pairs⟩ := views f bound
+  obtain ⟨x, hx, len⟩ := longRow s nd size pos valid (fun x => decode (c x))
+    (fun x hx => hit _ _ _ (own x hx)) (fun x hx y hy ne =>
+      (pairs x hx y hy ne).imp (hit _ _ _) (hit _ _ _))
+  refine ⟨c x, mem x hx, len, fit _ ?_⟩
+  intro j hj a e
+  unfold decode at e
+  split at e
+  · rename_i h
+    exact (Option.some.inj e).symm.trans (sound x hx j hj _ h.choose_spec)
+  · contradiction
+
 end Mesh.S2.Count
