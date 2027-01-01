@@ -748,5 +748,58 @@ theorem bothReceived {W k : Nat} (c : CycleRows w E t H h row xs)
     (fun _ hx _ e => apart (e.1 ▸ hx)) _ (List.getElem_mem a) p).trans
     (c.received pos budget q width radius d a b range src dst r other peers f back hf hb p)
 
+private theorem atSplit (pre post : List α) (y : α)
+    (c : CycleRows w E t H h row (pre ++ y :: post)) :
+    Covers H h (row y) (post ++ pre) := by
+  have a := c.cover pre.length (by simp)
+  rw [List.getElem_append_right (Nat.le_refl _),
+    ← List.drop_drop, List.drop_left, List.take_left] at a
+  simp only [Nat.sub_self] at a
+  exact a
+
+open Classical in
+noncomputable def plan [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α → Prop)
+    (t H : Nat) (row : α → List α) (x : α) : List α :=
+  let mail := fun y => if E t x y ∧ w.live (t+1) y then some (row y) else none
+  ((scan x mail (row x)).getD (row x)).take H
+
+theorem planned [DecidableEq α] {W k : Nat} {x : α}
+    (c : CycleRows w E t H h row (x :: xs))
+    (pos : 0 < W) (budget : w.Budget E W k)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k) (reader : w.live (t+1) x) :
+    plan w E t H row x = xs.take H := by
+  have first := c.cover 0 (by simp)
+  simp at first
+  refine renew pos budget width radius x xs c.unique row first ?_ reader ?_
+  · intro pre y post eq
+    subst xs
+    exact atSplit (x :: pre) post y c
+  · intro y hy
+    obtain ⟨_, _, _, eq⟩ := first
+    rw [eq] at hy
+    exact ⟨c.live y (List.mem_cons_of_mem _ (List.mem_of_mem_take hy)),
+      c.linked x (by simp) y (eq.symm ▸ hy)⟩
+
+/-- The remote device uses only replies to its own first-round exchange.
+The two orientations need not store prefixes of equal length. -/
+theorem fromRows [DecidableEq α] {W k : Nat} (c : CycleRows w E t H h row xs)
+    (pos : 0 < W) (budget : w.Budget E W k) (q : Quiet w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (d : Nat) (a : 0 < xs.length) (b : d < xs.length) (range : d ≤ H)
+    (src : w.live (t+5) xs[d]) (dst : w.live (t+4) xs[0])
+    (r : α) (other : w.live (t+5) r) (peers : List α) (f back : α → List α)
+    (cf : CycleRows w E t H h f (r :: peers))
+    (cb : CycleRows w E t H h back (r :: peers.reverse))
+    (closed : ∀ y ∈ xs, ∀ x, E t x y → x ∈ xs) (apart : r ∉ xs)
+    (lf lb : List α) (p : α × List α × List α) :
+    repeatMail w E (t+3) (repeatMail w E (t+2) (fun x v =>
+      exchange w t H xs[d] r (plan w E t H f r) (plan w E t H back r) x v ∨
+      exchange w t H r xs[d] lf lb x v)) xs[0] p ↔
+      p = (xs[d], (peers ++ [r]).take H, (r :: peers.reverse).take H) := by
+  have live : w.live (t+1) r := w.earlier (by omega) other
+  exact c.bothReceived pos budget q width radius d a b range src dst r other peers _ _
+    (cf.planned pos budget width radius live) (cb.planned pos budget width radius live)
+    closed apart lf lb p
+
 end CycleRows
 end MeshProtocol.Splice
