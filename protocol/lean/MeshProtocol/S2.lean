@@ -306,5 +306,33 @@ theorem exitBudget (sep : ∀ z ∈ A.nodes, z ∉ B.nodes) (mx : x ∈ A.nodes)
     by_cases h : z = y
     · simp [h]
     · exact False.elim (gone ⟨Or.inr m, Or.inr ⟨fun eq => sep z (eq.symm ▸ mx) m, h⟩⟩)
+
+/-- The survivor edge and both absences hold on the very schedule whose budgets we check. -/
+theorem exitWitness (sep : ∀ z ∈ A.nodes, z ∉ B.nodes) (mx : x ∈ A.nodes)
+    (my : y ∈ B.nodes) (mu : u ∈ A.nodes) (mv : v ∈ B.nodes) (ux : u ≠ x) (vy : v ≠ y)
+    (c W k : Nat) (hk : 1 ≤ k) :
+    ∃ p q, A.Ready p ∧ B.Ready q ∧
+      let r := exit A B x y c
+      let init := (A.start p).union (B.start q)
+      r.Budget A W k ∧ r.Budget B W k ∧ r.live (c+2) x ∧ r.live (c+2) y ∧
+      ¬ r.live (c+3) x ∧ ¬ r.live (c+3) y ∧ (r.run init (c+3)).edge u v := by
+  obtain ⟨p, hp⟩ := A.prepared
+  obtain ⟨q, hq⟩ := B.prepared
+  have ra := hp p (Nat.le_refl _)
+  have rb := hq q (Nat.le_refl _)
+  let r := exit A B x y c
+  let init := (A.start p).union (B.start q)
+  have a : Side init A := ⟨fun ma mb => Or.inl ((sideStart ra).lists ma mb), Or.inl⟩
+  have b : Side init B := ⟨fun ma mb => Or.inr ((sideStart rb).lists ma mb), Or.inr⟩
+  have h : Contact r A B x y c :=
+    ⟨mx, my, ⟨Or.inl mx, Or.inl (Nat.le_refl _)⟩, ⟨Or.inr my, Or.inl (Nat.le_refl _)⟩,
+      (Nat.le_refl _), by omega, Or.inr ⟨rfl, rfl⟩⟩
+  obtain ⟨ba, bb⟩ := exitBudget sep mx my c W k hk
+  refine ⟨p, q, ra, rb, ba, bb, h.hx, h.hy, ?_, ?_, h.afterDeadline a b (Nat.le_refl _) mu mv ?_ ?_ ?_⟩
+  · exact fun l => l.2.elim (by omega) (fun n => n.1 rfl)
+  · exact fun l => l.2.elim (by omega) (fun n => n.2 rfl)
+  · exact ⟨Or.inl mu, Or.inr ⟨ux, fun e => sep u mu (e.symm ▸ my)⟩⟩
+  · exact ⟨Or.inr mv, Or.inr ⟨fun e => sep v (e.symm ▸ mx) mv, vy⟩⟩
+  · exact fun e => sep u mu (e.symm ▸ mv)
 end World
 end Mesh.S2
