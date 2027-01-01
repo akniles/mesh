@@ -316,6 +316,59 @@ theorem reciprocal (pre post : List α) (x y : α) (H : Nat)
     inPrefix pre.reverse post.reverse x H (by simpa using hx.1)]
   simp [or_comm]
 
+/-- Each reader computes its two prefixes independently. The cycle is a
+proof witness, not an input to the call decision. -/
+def Plans (H : Nat) (xs : List α) (alive : α → Bool) (f b : α → List α) : Prop :=
+  ∀ pre x post, xs = pre ++ x :: post → alive x = true →
+    f x = (post ++ pre).take H ∧ b x = (pre.reverse ++ post.reverse).take H
+
+theorem Plans.agree {H : Nat} {xs : List α} {alive : α → Bool} {f b : α → List α}
+    (plans : Plans H xs alive f b) (unique : xs.Nodup)
+    {x y : α} (hx : x ∈ xs) (hy : y ∈ xs) (ax : alive x = true) (ay : alive y = true) :
+    (y ∈ f x ∨ y ∈ b x) ↔ (x ∈ f y ∨ x ∈ b y) := by
+  have atReader : ∀ a z c, xs = a ++ z :: c → alive z = true → ∀ u,
+      (u ∈ f z ∨ u ∈ b z) ↔ wants H (c ++ a) u := by
+    intro a z c eq az u
+    obtain ⟨hf, hb⟩ := plans a z c eq az
+    simp only [hf, hb, wants, List.reverse_append]
+  obtain ⟨a, c, eq⟩ := List.append_of_mem hx
+  rw [eq] at hy unique
+  rcases List.mem_append.mp hy with ha | hc
+  · obtain ⟨p, q, rfl⟩ := List.append_of_mem ha
+    rw [atReader _ _ _ eq ax, atReader p y (q ++ x :: c) (by simp [eq]) ay]
+    have nd := List.perm_append_comm.nodup unique
+    simpa only [List.append_assoc, List.cons_append] using
+      reciprocal (c ++ p) q x y H (by simpa using nd)
+  · rcases List.mem_cons.mp hc with rfl | hc
+    · rfl
+    obtain ⟨p, q, rfl⟩ := List.append_of_mem hc
+    rw [atReader _ _ _ eq ax, atReader (a ++ x :: p) y q (by simp [eq]) ay]
+    have nd := List.perm_append_comm.nodup unique
+    simpa only [List.append_assoc, List.cons_append] using
+      reciprocal p (q ++ a) x y H (by simpa using nd)
+
+/-- Even for a caller outside the receiver's network, any positive
+selection puts both endpoints on the selecting reader's cycle. -/
+theorem mutualTargets {H : Nat} {alive : α → Bool} {f b : α → List α}
+    (cycles : ∀ x, alive x = true → ∃ xs : List α,
+      x ∈ xs ∧ xs.Nodup ∧ Plans H xs alive f b)
+    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ y ∈ f x ∨ y ∈ b x)
+    {x y : α} (ax : alive x = true) (ay : alive y = true) : choose y x = choose x y := by
+  have back : ∀ u v, alive u = true → alive v = true →
+      choose u v = true → choose v u = true := by
+    intro u v au av picked
+    obtain ⟨xs, hu, nd, plans⟩ := cycles u au
+    have mem := (targets u v).mp picked
+    have hv : v ∈ xs := by
+      obtain ⟨p, q, eq⟩ := List.append_of_mem hu
+      obtain ⟨hf, hb⟩ := plans p u q eq au
+      rw [hf, hb] at mem
+      rw [eq]
+      rcases mem with a | a <;> have sub := List.mem_of_mem_take a <;>
+        simp at sub ⊢ <;> grind
+    exact (targets v u).mpr ((plans.agree nd hu hv au av).mp mem)
+  exact Bool.eq_iff_iff.mpr ⟨back y x ay ax, back x y ax ay⟩
+
 /-- Both survivors accept every call. Closures apply to old links only. -/
 def switchLink (old live left right : Bool) : Bool :=
   let close := fun p => old && !p
