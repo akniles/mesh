@@ -97,6 +97,21 @@ theorem packetNear (ord : Sorted s) (acc : Accurate s e ns)
   have short : mid.length < r := of_decide_eq_true (List.mem_filter.mp p).2
   omega
 
+private theorem rankBound {i d : Nat} (xs : List Nat) (nd : xs.Nodup)
+    (peers : ∀ x ∈ xs, ∃ j, j ≠ i ∧ s.name j = x ∧ max i j ≤ min i j + d) :
+    xs.length ≤ 2*d := by
+  let ranks := List.range' (i-d) d ++ List.range' (i+1) d
+  have sub : xs ⊆ ranks.map s.name := by
+    intro x hx
+    obtain ⟨j, ne, rfl, near⟩ := peers x hx
+    refine List.mem_map.mpr ⟨j, List.mem_append.mpr ?_, rfl⟩
+    rcases Nat.lt_or_gt_of_ne ne with h|h
+    · exact .inl (List.mem_range'.mpr ⟨j-(i-d), by omega, by simp; omega⟩)
+    · exact .inr (List.mem_range'.mpr ⟨j-(i+1), by omega, by simp; omega⟩)
+  have len := nd.length_le_of_subset sub
+  simp [ranks] at len
+  omega
+
 /-- Count either recipients or distinct senders by their ranks at send time. -/
 theorem trafficBound (ord : Sorted s) (acc : Accurate s e ns)
     (band : covers (s.graph e) s.n r) {i : Nat} (hi : i < s.n)
@@ -104,21 +119,13 @@ theorem trafficBound (ord : Sorted s) (acc : Accurate s e ns)
     (peers : ∀ x ∈ xs, ∃ j, j < s.n ∧ j ≠ i ∧ s.name j = x ∧
       (x ∈ packet r (s.name i) (ns t (s.name i)) ∨
        s.name i ∈ packet r x (ns t x))) : xs.length ≤ 2*r := by
-  let ranks := List.range' (i-r) r ++ List.range' (i+1) r
-  have sub : xs ⊆ ranks.map s.name := by
-    intro x hx
-    obtain ⟨j, hj, ne, rfl, p⟩ := peers x hx
-    have near : max i j ≤ min i j + r := by
-      rcases p with p|p
-      · exact packetNear ord acc band hi hj p
-      · have := packetNear ord acc band hj hi p; omega
-    refine List.mem_map.mpr ⟨j, List.mem_append.mpr ?_, rfl⟩
-    rcases Nat.lt_or_gt_of_ne ne with h|h
-    · exact .inl (List.mem_range'.mpr ⟨j-(i-r), by omega, by simp; omega⟩)
-    · exact .inr (List.mem_range'.mpr ⟨j-(i+1), by omega, by simp; omega⟩)
-  have len := nd.length_le_of_subset sub
-  simp [ranks] at len
-  omega
+  apply rankBound (s := s) (i := i) xs nd
+  intro x hx
+  obtain ⟨j, hj, ne, rfl, p⟩ := peers x hx
+  refine ⟨j, ne, rfl, ?_⟩
+  rcases p with p|p
+  · exact packetNear ord acc band hi hj p
+  · have := packetNear ord acc band hj hi p; omega
 
 theorem packetLength (ord : Sorted s) (acc : Accurate s e ns)
     (band : covers (s.graph e) s.n r) {i : Nat} (hi : i < s.n)
@@ -137,6 +144,67 @@ suppress a required call. -/
 def request (w : World Nat) (ns : Nat → Nat → List Nat) (t r x y : Nat) :=
   x ≠ y ∧ w.live (t+1) x ∧ ∃ v, w.live (t+1) v ∧
     x ∈ packet r v (ns t v) ∧ y ∈ packet r v (ns t v)
+
+private def distinctIDs : List Nat → List Nat
+  | [] => []
+  | a :: rest => if a ∈ rest then distinctIDs rest else a :: distinctIDs rest
+
+private theorem distinctSpec (xs : List Nat) :
+    (distinctIDs xs).Nodup ∧ ∀ y, y ∈ distinctIDs xs ↔ y ∈ xs := by
+  induction xs with
+  | nil => simp [distinctIDs]
+  | cons a xs ih =>
+    rw [distinctIDs]
+    split
+    · rename_i h
+      refine ⟨ih.1, fun y => ?_⟩
+      rw [ih.2, List.mem_cons]
+      exact ⟨Or.inr, fun p => p.elim (fun eq => eq.symm ▸ h) id⟩
+    · rename_i h
+      simp [List.nodup_cons, ih.1, ih.2, h]
+
+/-- Process the delivered packets locally, without querying target liveness. -/
+def targets (x : Nat) (box : List (List Nat)) :=
+  distinctIDs (box.flatten.filter fun y => decide (x ≠ y))
+
+theorem targetsSpec {x : Nat} (live : w.live (t+1) x) (box : List (List Nat))
+    (delivery : ∀ p, p ∈ box ↔ ∃ v, w.live (t+1) v ∧
+      x ∈ packet r v (ns t v) ∧ p = packet r v (ns t v)) :
+    (targets x box).Nodup ∧ ∀ y, y ∈ targets x box ↔ request w ns t r x y := by
+  refine ⟨(distinctSpec _).1, fun y => ?_⟩
+  unfold targets
+  rw [(distinctSpec _).2, List.mem_filter, List.mem_flatten, decide_eq_true_eq]
+  constructor
+  · rintro ⟨⟨p, hp, hy⟩, ne⟩
+    obtain ⟨v, lv, hx, rfl⟩ := (delivery p).mp hp
+    exact ⟨ne, live, v, lv, hx, hy⟩
+  · rintro ⟨ne, _, v, lv, hx, hy⟩
+    exact ⟨⟨_, (delivery _).mpr ⟨v, lv, hx, rfl⟩, hy⟩, ne⟩
+
+/-- Count the union of callers and targets, including attempts to stale IDs.
+Only internal senders contribute: the other side uses a separate inbox. -/
+theorem requestBound (ord : Sorted s) (acc : Accurate s e ns)
+    (band : covers (s.graph e) s.n r) (isolated : ∀ v, ¬ side v → ns t v = [])
+    {i : Nat} (hi : i < s.n) (xs : List Nat) (nd : xs.Nodup)
+    (peers : ∀ x ∈ xs, request w ns t r (s.name i) x ∨ request w ns t r x (s.name i)) :
+    xs.length ≤ 4*r := by
+  suffices xs.length ≤ 2*(2*r) by omega
+  apply rankBound (s := s) (i := i) xs nd
+  intro x hx
+  obtain ⟨ne, v, lv, p, q⟩ : s.name i ≠ x ∧ ∃ v, w.live (t+1) v ∧
+      s.name i ∈ packet r v (ns t v) ∧ x ∈ packet r v (ns t v) := by
+    rcases peers x hx with ⟨ne, _, h⟩ | ⟨ne, _, v, lv, q, p⟩
+    · exact ⟨ne, h⟩
+    · exact ⟨Ne.symm ne, v, lv, p, q⟩
+  have sv : side v := by
+    apply Classical.byContradiction
+    intro h
+    simp [isolated v h, packet] at p
+  obtain ⟨a, ha, rfl⟩ := (s.members v).mpr ⟨sv, w.earlier (by omega) lv⟩
+  obtain ⟨j, hj, rfl, _⟩ := ((acc a ha).2 x).mp (List.mem_filter.mp q).1
+  have := packetNear ord acc band ha hi p
+  have := packetNear ord acc band ha hj q
+  exact ⟨j, by intro eq; subst j; contradiction, rfl, by omega⟩
 
 /-- Internal link transition on surviving distinct endpoints. Both ends can
  veto retention. A caller never vetoes its own call; all calls are accepted. -/
