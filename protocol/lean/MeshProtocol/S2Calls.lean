@@ -287,7 +287,7 @@ theorem Repairs.cover {M : Machine Nat State} {init : Frame Nat State} {n W k R 
   · intro z t ht a ha
     exact ha.2.2.resolve_left (by omega)
 
-private theorem flatBound {α : Type} (l : List Nat) (f : Nat → List α) (b : Nat)
+theorem flatBound {α : Type} (l : List Nat) (f : Nat → List α) (b : Nat)
     (h : ∀ i ∈ l, (f i).length ≤ b) : (l.flatMap f).length ≤ l.length * b := by
   induction l with
   | nil => simp
@@ -297,7 +297,7 @@ private theorem flatBound {α : Type} (l : List Nat) (f : Nat → List α) (b : 
     have := h i (by simp)
     omega
 
-private theorem square (l s : List Nat) (hl : l.Nodup) (hs : s.Nodup) :
+theorem square (l s : List Nat) (hl : l.Nodup) (hs : s.Nodup) :
     let p := l.flatMap fun x => s.map (Prod.mk x)
     p.Nodup ∧ p.length = l.length * s.length := by
   induction l with

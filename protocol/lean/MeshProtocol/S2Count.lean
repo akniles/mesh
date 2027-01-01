@@ -76,4 +76,51 @@ theorem stateBound {Code : Type} (n r : Nat) (hn : 0 < n) (codes : List Code)
   rw [Nat.mul_comm (n ^ r)]
   exact Nat.le_trans (Nat.mul_le_mul_right _ h) (cap codes)
 
+private theorem filled (d : Nat → Option Nat) (n : Nat) :
+    ((List.range n).filter fun i => (d i).isSome).length + blanks d n = n := by
+  induction n with
+  | zero => simp [blanks]
+  | succ n ih =>
+    rw [List.range_succ, List.filter_append, List.length_append, blanks]
+    cases h : d n <;> simp [h, Option.elim] <;> omega
+
+/-- Count the diagonal only once: each owner reveals its own position. -/
+theorem longRow {m n : Nat} (s : List Nat) (nd : s.Nodup) (size : s.length = 2*m)
+    (pos : 0 < m) (valid : ∀ x ∈ s, x < n) (d : Nat → Nat → Option Nat)
+    (own : ∀ x ∈ s, (d x x).isSome = true)
+    (pairs : ∀ x ∈ s, ∀ y ∈ s, x ≠ y →
+      (d x y).isSome = true ∨ (d y x).isSome = true) :
+    ∃ x ∈ s, blanks (d x) n + (m+1) ≤ n := by
+  apply Classical.byContradiction
+  intro bad
+  let row := fun x => (List.range n).filter fun i => (d x i).isSome
+  let entries := fun x => (row x).map (Prod.mk x) ++
+    ((row x).erase x).map fun y => (y,x)
+  have hit : ∀ x, ∀ y ∈ s, (d x y).isSome = true → y ∈ row x := by
+    intro x y hy h
+    exact List.mem_filter.mpr ⟨List.mem_range.mpr (valid y hy), h⟩
+  have cap := Calls.Waves.flatBound s entries (2*m-1) (by
+    intro x hx
+    have no : ¬ blanks (d x) n + (m+1) ≤ n := fun h => bad ⟨x,hx,h⟩
+    have len : (row x).length + blanks (d x) n = n := filled _ _
+    simp only [entries, List.length_append, List.length_map,
+      List.length_erase_of_mem (hit x x hx (own x hx))]
+    omega)
+  obtain ⟨unique, len⟩ := Calls.Waves.square s s nd nd
+  have count := unique.length_le_of_subset (l₂ := s.flatMap entries) (by
+    intro p hp
+    obtain ⟨x, hx, e⟩ := List.mem_flatMap.mp hp
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp e
+    apply List.mem_flatMap.mpr
+    by_cases ne : x = y
+    · subst y
+      exact ⟨x,hx, by simp [entries, hit x x hx (own x hx)]⟩
+    rcases pairs x hx y hy ne with a | a
+    · exact ⟨x,hx, by simp [entries, hit x y hy a]⟩
+    · have mem := (List.mem_erase_of_ne ne).mpr (hit y x hx a)
+      exact ⟨y,hy, by simp [entries, mem]⟩)
+  rw [len] at count
+  have := Nat.le_of_mul_le_mul_left (Nat.le_trans count cap) (by omega)
+  omega
+
 end Mesh.S2.Count
