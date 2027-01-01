@@ -7,4 +7,5 @@ import MeshProtocol.Survivors
 import MeshProtocol.Packets
 import MeshProtocol.Exposure
 import MeshProtocol.Labels
+import MeshProtocol.BridgePeak
 import MeshProtocol.Spread
