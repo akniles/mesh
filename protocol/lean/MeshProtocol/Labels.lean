@@ -337,6 +337,70 @@ theorem BridgeMail.refresh {group : Nat → Bool} {W k u i cut fresh z b x y : N
   obtain ⟨d,_,rfl,edge⟩ := ((accurate j hj).2 x).mp inside
   exact edge
 
+/-- One renewal cycle, for any choice of half on each side. The old
+rectangle supplies the route; neither its sender nor its relay has to
+last until installation. Iteration still needs a seed and link lifetimes. -/
+theorem BridgeMail.renew {group : Nat → Bool} {W k u z h : Nat}
+    {introLink : Nat → Nat → Nat → Prop} {propose : Nat → Nat → List Nat}
+    (mail : BridgeMail w e introLink ns propose group t) (start : t ≤ u)
+    (pos : 0 < W) (budget : w.Budget e W k) (positive : 0 < k)
+    {s : Roster w (fun v => group v = false) u}
+    {p : Roster w (fun v => group v = true) u}
+    {q : Roster w (fun v => group v = false) (u+3)}
+    {d : Roster w (fun v => group v = true) (u+3)}
+    (os : Sorted s) (op : Sorted p) (oq : Sorted q) (od : Sorted d)
+    (acc : Accurate s e ns) (later : Accurate p.next e ns)
+    (simple : ∀ v, ¬ e u v v) (nextSimple : ∀ v, ¬ e (u+1) v v)
+    (width : 2*(5*k+1) ≤ r+1)
+    (s0 : covers (s.graph e) s.n r) (s1 : covers (s.next.graph e) s.next.n r)
+    (s2 : covers (s.next.next.graph e) s.next.next.n r)
+    (p0 : covers (p.graph e) p.n r) (p1 : covers (p.next.graph e) p.next.n r)
+    (p2 : covers (p.next.next.graph e) p.next.next.n r)
+    {i j m n : Nat} (ci : i ≤ s.n) (cj : j ≤ p.n) (cm : m ≤ q.n) (cn : n ≤ d.n)
+    (si : ∀ l, l < s.n → (s.name l ≤ z ↔ l < i))
+    (pj : ∀ l, l < p.n → (p.name l ≤ h ↔ l < j))
+    (qm : ∀ l, l < q.n → (q.name l ≤ z ↔ l < m))
+    (dn : ∀ l, l < d.n → (d.name l ≤ h ↔ l < n)) (f g : Bool)
+    (old : ∀ a ∈ (s.half i f).take (2*k+1), ∀ b ∈ (p.half j g).take (2*k+1),
+      e u a b ∧ e u b a)
+    (hold : ∀ a ∈ (s.half i f).take (2*k+1), ∀ b ∈ (p.half j g).take (2*k+1),
+      w.live (u+1) a → w.live (u+1) b → e u a b → e (u+1) a b)
+    (send : ∀ a b, group a = false → e u a b → b ∉ ns u a →
+      ∀ v ∈ Mesh.Band.Roster.offer z (5*k+1) (a :: packet r a (ns u a)), mail.offer u a b v)
+    (share : ∀ b, group b = true →
+      ∀ v ∈ Mesh.Band.Roster.offer h (5*k+1) (b :: packet r b (ns (u+1) b)),
+      ∀ y, mail.share (u+1) b v y)
+    (dial : ∀ x, mail.ready (u+2) x ⊆ propose (u+2) x)
+    (all : ∀ c : Bool, ∃ a : Roster w (fun v => group v = c) (u+1),
+      Accurate a e ns ∧ Accurate a.next e ns)
+    (calls retain : Nat → Nat → List Nat)
+    (transport : ∀ v, w.live (u+2) v → ∃ src,
+      Received w e ns (u+1) r v src ∧ calls (u+2) v = repairCalls ns (u+1) r v src)
+    {x y : Nat} (tx : x ∈ (d.half n g).take (2*k+1)) (ty : y ∈ (q.half m f).take (2*k+1))
+    (keep : e (u+2) x y → y ∈ retain (u+2) x)
+    (back : e (u+2) y x → x ∈ retain (u+2) y)
+    (run : e (u+3) x y ↔ combinedStep e ns calls (fun _ => []) propose retain (u+2) r x y) :
+    e (u+3) x y := by
+  obtain ⟨sx,lx⟩ := ((halfMem cn dn g x).mp (List.mem_of_mem_take tx)).1
+  obtain ⟨sy,ly⟩ := (halfMem cm qm f y).mp (List.mem_of_mem_take ty)
+  have my := (halfMem ci si f y).mpr ⟨⟨sy.1,w.earlier (by omega) sy.2⟩,ly⟩
+  have nd : (s.half i f).Nodup := (halfOrder os ci f).imp (by
+    intro a b lt; cases f <;> simp at lt <;> omega)
+
+  obtain ⟨a,ma,b,mb,la,lb,ab,ba,dest⟩ := relayPacket pos budget positive op later nextSimple
+    p0 p1 p2 cj pj width od cn dn g tx nd my sy.2
+    (fun v hv => ((halfMem ci si f v).mp hv).1.2) old hold
+  have ga := ((halfMem ci si f a).mp (List.mem_of_mem_take ma)).1.1
+  have gb := ((halfMem cj pj g b).mp (List.mem_of_mem_take mb)).1.1
+  have foreign : b ∉ ns u a := fun mem => by
+    have bad : group b = false := internal acc ga (w.earlier (by omega) la) mem
+    simp [gb] at bad
+  obtain ⟨l,hl,front,rfl⟩ := halfRank ci ma
+  exact mail.refresh start pos budget positive os acc s0 s1 s2 ci si hl
+    (by unfold AtFront at front ⊢; omega) width (simple _) oq cm qm f ty la lb lx sy.2
+    (by simp [sx,sy.1]) (.inr ⟨ab,ba,foreign⟩) (send _ _ ga ab foreign) dest (share b gb)
+    (dial x) all calls retain transport keep back run
+
 theorem BridgeMail.routed {group : Nat → Bool}
     {introLink : Nat → Nat → Nat → Prop} {propose : Nat → Nat → List Nat}
     (mail : BridgeMail w e introLink ns propose group t)

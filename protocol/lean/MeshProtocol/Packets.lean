@@ -376,7 +376,7 @@ theorem futureOffer (pos : 0 < W) (budget : w.Budget e W k) (positive : 0 < k)
   obtain ⟨j,hj,b,rfl⟩ := halfRank bound old
   exact localOffer ord acc first splitAtID hi hj a b width noLoop
 
-private theorem halfOrder (ord : Sorted s) {cut : Nat} (bound : cut ≤ s.n)
+theorem halfOrder (ord : Sorted s) {cut : Nat} (bound : cut ≤ s.n)
     (lower : Bool) : (s.half cut lower).Pairwise
       (fun x y => if lower then y < x else x < y) := by
   unfold half
@@ -385,7 +385,7 @@ private theorem halfOrder (ord : Sorted s) {cut : Nat} (bound : cut ≤ s.n)
   intro d f hd hf lt
   cases lower <;> simp at hd hf ⊢ <;> apply ord <;> omega
 
-private theorem halfMem {cut z : Nat} (bound : cut ≤ s.n)
+theorem halfMem {cut z : Nat} (bound : cut ≤ s.n)
     (splitID : ∀ i, i < s.n → (s.name i ≤ z ↔ i < cut)) (lower : Bool) (x : Nat) :
     x ∈ s.half cut lower ↔ (side x ∧ w.live t x) ∧ (x ≤ z ↔ lower = true) := by
   rw [← s.members]
