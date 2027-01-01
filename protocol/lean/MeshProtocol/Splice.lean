@@ -234,4 +234,58 @@ theorem schedule (c : Nat) :
   unfold epochStart
   omega
 
+/-- A stored direction covers a prefix of the current order. The order
+is a proof witness; the device keeps only the row. -/
+def Covers (H h : Nat) (row peers : List α) : Prop :=
+  ∃ b, h ≤ b ∧ b ≤ H ∧ row = peers.take b
+
+/-- Filter by installed links, not by an online oracle. Agreement with
+survival is needed only on planned targets, including the switch round. -/
+theorem afterSwitch (peers : List α) (linked alive : α → Bool) (H h : Nat)
+    (le : h ≤ H)
+    (installed : ∀ y ∈ peers.take H, linked y = alive y)
+    (loss : (peers.take H).length ≤ ((peers.take H).filter linked).length + (H-h)) :
+    Covers H h ((peers.take H).filter linked) (peers.filter alive) := by
+  have eq := List.filter_congr installed
+  rw [eq] at loss ⊢
+  by_cases short : peers.length ≤ H
+  · rw [List.take_of_length_le short]
+    exact ⟨H, le, Nat.le_refl _, (List.take_of_length_le
+      (Nat.le_trans (List.length_filter_le _ _) short)).symm⟩
+  · simp only [List.length_take, Nat.min_eq_left (Nat.le_of_not_ge short)] at loss
+    refine ⟨((peers.take H).filter alive).length, by omega, ?_, ?_⟩
+    · exact Nat.le_trans (List.length_filter_le _ _) (by simp; omega)
+    · conv => rhs; arg 2; rw [← List.take_append_drop H peers, List.filter_append]
+      simp
+
+open Classical in
+/-- Each neighbor sends its own stored row. A single cyclic order at the
+switch suffices even if different senders retained different lengths. -/
+theorem renew [DecidableEq α] {w : Mesh.World α} {E : Nat → α → α → Prop}
+    {W k t H h : Nat} (pos : 0 < W) (budget : w.Budget E W k)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (x : α) (peers : List α) (unique : (x :: peers).Nodup)
+    (state : α → List α) (localRow : Covers H h (state x) peers)
+    (others : ∀ pre y post, peers = pre ++ y :: post →
+      Covers H h (state y) (post ++ x :: pre))
+    (reader : w.live (t+1) x)
+    (linked : ∀ y ∈ state x, w.live t y ∧ E t x y) :
+    let mail := fun y => if E t x y ∧ w.live (t+1) y then some (state y) else none
+    ((scan x mail (state x)).getD (state x)).take H = peers.take H := by
+  obtain ⟨b, hb, _, row⟩ := localRow
+  have splitRow : state x ++ peers.drop b = peers := by rw [row, List.take_append_drop]
+  obtain ⟨fresh, nd⟩ := List.nodup_cons.mp unique
+  rw [← splitRow] at fresh nd
+  intro mail
+  refine (refresh pos budget width radius x (state x) (peers.drop b)
+    (List.nodup_append.mp nd).1 fresh ?_ reader linked mail ?_).trans (by rw [splitRow])
+  · by_cases small : peers.length ≤ b
+    · exact Or.inl (List.drop_eq_nil_of_le small)
+    · right; rw [row, List.length_take]; omega
+  · intro pre y tail eq
+    have edge := (linked y (by simp [eq])).2
+    obtain ⟨a, ha, _, packet⟩ := others pre y (tail ++ peers.drop b)
+      (splitRow.symm.trans (by simp [eq]))
+    exact ⟨a, ha, by simp [mail, edge, packet]⟩
+
 end MeshProtocol.Splice
