@@ -1174,5 +1174,60 @@ theorem receivedSegment [DecidableEq α] {W k : Nat} {u : List α} {z r : α}
         List.getElem_append_right (show p.reverse.length ≤ p.length by simp),
         List.length_reverse, Nat.sub_self, List.getElem_cons_zero]
 
+/-- One inbox per reader suffices on both sides. The boundary moves only in
+    the proof of the sender's view, never in the local state. -/
+theorem mergedPlans [DecidableEq α] {W k : Nat} {u v : List α} {z r : α}
+    (a : CycleRows w E t H h row (u ++ [z]))
+    (ar : CycleRows w E t H h rev (u ++ [z]).reverse)
+    (b : CycleRows w E t H h row (v ++ [r]))
+    (br : CycleRows w E t H h rev (v ++ [r]).reverse)
+    (links : ∀ y ∈ (u ++ [z]) ++ (v ++ [r]), ∀ x, E t y x ↔ x ∈ row y ∨ x ∈ rev y)
+    (unique : ((u ++ [z]) ++ (v ++ [r])).Nodup)
+    (pos : 0 < W) (budget : w.Budget E W k) (quiet : Quiet w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (src : w.live (t+5) z) (other : w.live (t+5) r)
+    {alive : α → Bool} (still : ∀ x, alive x = true → w.live (t+4) x)
+    (mail : α → List (Packet α))
+    (received : ∀ y p, p ∈ mail y ↔
+      repeatMail w E (t+3) (repeatMail w E (t+2) (fun x q =>
+        exchange w t H z r (plan w E t H row r) (plan w E t H rev r) x q ∨
+        exchange w t H r z (plan w E t H row z) (plan w E t H rev z) x q)) y p) :
+    Plans H ((u ++ [z]) ++ (v ++ [r])) alive
+      (fun x => readMail H false x (plan w E t H row x) (mail x))
+      (fun x => readMail H true x (plan w E t H rev x) (mail x)) := by
+  have front {s : List α} {x : α} (c : CycleRows w E t H h row (s ++ [x])) :
+      CycleRows w E t H h row (x :: s) := recut s [x] c
+  have sep := (List.nodup_append.mp unique).2.2
+  apply joinPlans
+  · exact receivedSegment a ar (fun y hy => links y (List.mem_append_left _ hy))
+      pos budget quiet width radius src other (fun hr => sep r hr r (by simp) rfl)
+      (front b) (by simpa using br) still _ _ mail received
+  · refine receivedSegment b br (fun y hy => links y (List.mem_append_right _ hy))
+      pos budget quiet width radius other src (fun hz => sep z (by simp) z hz rfl)
+      (front a) (by simpa using ar) still (plan w E t H row r) (plan w E t H rev r) mail ?_
+    intro y p
+    rw [received]
+    conv => lhs; arg 4; arg 4; ext x q; rw [or_comm]
+
 end CycleRows
+
+/-- Apply the switch to every surviving sender, including callers from
+    independent cycles. Only installed links are used to prune local state. -/
+theorem switchRows {H : Nat} {live : α → Bool} {f b : α → List α}
+    (cycles : ∀ x, live x = true → ∃ xs : List α,
+      x ∈ xs ∧ xs.Nodup ∧ Plans H xs live f b)
+    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ y ∈ f x ∨ y ∈ b x)
+    (old : α → Bool) {x : α} (ax : live x = true) :
+    let linked := fun y => switchLink (old y) (live y) (choose x y) (choose y x)
+    (∀ y, linked y = true ↔ y ∈ (f x).filter linked ∨ y ∈ (b x).filter linked) ∧
+    (∀ y, y ∈ f x ∨ y ∈ b x → linked y = live y) := by
+  intro linked
+  have agree := fun y ay => mutualTargets cycles choose targets ax (y := y) ay
+  refine ⟨CycleRows.exactRows _ _ old live _ _ (targets x) agree, ?_⟩
+  intro y hy
+  unfold linked switchLink
+  cases l : live y with
+  | false => simp
+  | true => rw [agree y l, (targets x y).mpr hy]; cases old y <;> rfl
+
 end MeshProtocol.Splice
