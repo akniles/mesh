@@ -387,4 +387,52 @@ theorem World.mergeSupport (A B : Net Id) (w : World Id) {x y : Id}
     · exact List.mem_append.mpr (.inr my)
     · exact List.mem_append.mpr (.inl mx)
 
+/-- Through the opening tick even the caller's disclosure stays on its own side.
+    Ordinary edges keep this property for one more transition. -/
+theorem World.isolation {A B : Net Id} (sep : ∀ z ∈ A.nodes, z ∉ B.nodes)
+    (w : World Id) (x y : Id) (p q c : Nat) :
+    let r := (w.join x y c).run ((A.start p).union (B.start q))
+    ∀ i ≤ c, ∀ ⦃u z⦄, (r i).knows u z ∨ (r i).edge u z ∨ (r (i+1)).edge u z →
+      (u ∈ A.nodes ↔ z ∈ A.nodes) := by
+  intro r i
+  induction i with
+  | zero =>
+    intro _ u z h
+    have base : ∀ ⦃a b⦄, (r 0).knows a b ∨ (r 0).edge a b →
+        (a ∈ A.nodes ↔ b ∈ A.nodes) := by
+      intro a b hab
+      have left : a ∈ A.nodes ∧ b ∈ A.nodes ∨ a ∈ B.nodes ∧ b ∈ B.nodes := by
+        rcases hab with (m | m) | (e | e)
+        · exact .inl (A.support p (.inl m))
+        · exact .inr (B.support q (.inl m))
+        · exact .inl (A.support p (.inr e))
+        · exact .inr (B.support q (.inr e))
+      rcases left with l | l
+      · exact ⟨fun _ => l.2, fun _ => l.1⟩
+      · exact ⟨fun ma => (sep a ma l.1).elim, fun mb => (sep b mb l.2).elim⟩
+    rcases h with m | e | ⟨_, _, old | fwd | rev⟩
+    · exact base (.inl m)
+    · exact base (.inr e)
+    · exact base (.inr old)
+    · exact base (.inl fwd.2)
+    · exact (base (.inl rev.2)).symm
+  | succ i ih =>
+    intro t u z h
+    specialize ih (by omega)
+    have mem : ∀ ⦃a b⦄, (r (i+1)).knows a b → (a ∈ A.nodes ↔ b ∈ A.nodes) := by
+      intro a b m
+      rcases m with ⟨_, old | ⟨v, _, msg | call⟩⟩
+      · exact ih (.inl old)
+      · rcases msg.1 with edge | port
+        · exact (ih (.inr (.inl edge))).symm.trans (ih (.inl msg.2))
+        · exact (Nat.not_le_of_lt t port.1).elim
+      · obtain ⟨dial, rfl⟩ := call
+        exact (ih (.inl dial.2)).symm
+    rcases h with m | e | ⟨_, _, old | fwd | rev⟩
+    · exact mem m
+    · exact ih (.inr (.inr e))
+    · exact ih (.inr (.inr old))
+    · exact mem fwd.2
+    · exact (mem rev.2).symm
+
 end Mesh.S2
