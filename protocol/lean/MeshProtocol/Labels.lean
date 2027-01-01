@@ -283,8 +283,8 @@ theorem BridgeMail.install {group : Nat → Bool}
   exact ⟨(Classical.em _).symm.imp_right keep, (Classical.em _).symm.imp_right back,
     Or.inr (Or.inl dial)⟩
 
-/-- Send the local frontier, forward the whole received offer to the
-relay's internal packet and itself, and dial every forwarded ID. The
+/-- Send the local frontier, forward the received offer only to the
+relay's local frontier at its own anchor, and dial every forwarded ID. The
 future roster is used only to describe which links result. Repetition
 still needs a surviving route and a bounded retention policy. -/
 theorem BridgeMail.refresh {group : Nat → Bool} {W k u i cut fresh z b x y : Nat}
@@ -307,8 +307,10 @@ theorem BridgeMail.refresh {group : Nat → Bool} {W k u i cut fresh z b x y : N
       (e u (s.name i) b ∧ e u b (s.name i) ∧ b ∉ ns u (s.name i)))
     (send : ∀ v ∈ Mesh.Band.Roster.offer z (5*k+1) (s.name i :: packet r (s.name i) (ns u (s.name i))),
       mail.offer u (s.name i) b v)
-    (dest : x ∈ b :: packet r b (ns (u+1) b))
-    (share : ∀ d ∈ b :: packet r b (ns (u+1) b), ∀ v, mail.share (u+1) b d v)
+    {anchor : Nat}
+    (dest : x ∈ Mesh.Band.Roster.offer anchor (5*k+1) (b :: packet r b (ns (u+1) b)))
+    (share : ∀ d ∈ Mesh.Band.Roster.offer anchor (5*k+1) (b :: packet r b (ns (u+1) b)),
+      ∀ v, mail.share (u+1) b d v)
     (dial : mail.ready (u+2) x ⊆ propose (u+2) x)
     (all : ∀ h : Bool, ∃ a : Roster w (fun v => group v = h) (u+1),
       Accurate a e ns ∧ Accurate a.next e ns)
@@ -325,7 +327,7 @@ theorem BridgeMail.refresh {group : Nat → Bool} {W k u i cut fresh z b x y : N
     (fun h => dial h) all calls retain transport keep back run
   · exact (List.mem_cons.mp (List.mem_filter.mp mem).1).imp_right
       (fun h => (List.mem_filter.mp h).1)
-  rcases List.mem_cons.mp dest with eq | h
+  rcases List.mem_cons.mp (List.mem_filter.mp dest).1 with eq | h
   · exact .inl eq
   have inside := (List.mem_filter.mp h).1
   obtain ⟨a,accurate,_⟩ := all (group b)

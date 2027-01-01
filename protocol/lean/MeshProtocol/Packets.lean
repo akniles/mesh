@@ -447,14 +447,55 @@ theorem refreshedOffer (pos : 0 < W) (budget : w.Budget e W k) (positive : 0 < k
   exact futureOffer pos budget positive ord acc first second third bound before hi a width
     noLoop stay exactStay lower
 
-/-- A surviving crossing reaches the future caller through the relay's
-    next internal packet or locally. The relay need not survive the dial. -/
+private theorem keptPrefix {x p : Nat} {xs : List Nat} (f : Nat → Bool)
+    (hx : x ∈ xs.take p) (keep : f x = true) : x ∈ (xs.filter f).take p := by
+  induction xs generalizing p with
+  | nil => simp at hx
+  | cons y ys ih =>
+    cases p with
+    | zero => simp at hx
+    | succ p =>
+      rw [List.take_succ_cons] at hx
+      rcases List.mem_cons.mp hx with rfl | h
+      · simp [keep]
+      have m := ih h
+      cases hy : f y with
+      | true => simp [hy,m]
+      | false => simpa [List.filter_cons,hy] using
+          List.take_subset_take_left (ys.filter f) (Nat.le_succ p) m
+
+theorem Sorted.cutAt (ord : Sorted s) (z : Nat) :
+    ∃ c ≤ s.n, ∀ i, i < s.n → (s.name i ≤ z ↔ i < c) := by
+  suffices ∀ n ≤ s.n, ∃ c ≤ n, ∀ i, i < n → (s.name i ≤ z ↔ i < c) from
+    this _ (Nat.le_refl _)
+  intro n
+  induction n with
+  | zero => exact fun _ => ⟨0, by omega, by intros; omega⟩
+  | succ n ih =>
+    intro hn
+    by_cases h : s.name n ≤ z
+    · refine ⟨n+1, by omega, fun i hi => iff_of_true ?_ hi⟩
+      by_cases eq : i = n
+      · exact eq ▸ h
+      have := ord i n (by omega) hn
+      omega
+    obtain ⟨c,hc,m⟩ := ih (by omega)
+    refine ⟨c, by omega, fun i hi => ?_⟩
+    by_cases eq : i = n
+    · subst i; omega
+    exact m i (by omega)
+
+/-- The relay filters its own packet at the same fixed ID cut. Deletions
+    can only improve the positions of both the relay and the future caller.
+    The relay need not survive the dial. -/
 theorem relayPacket (pos : 0 < W) (budget : w.Budget e W k) (positive : 0 < k)
     (ord : Sorted s) (later : Accurate s.next e ns)
+    (simple : ∀ b, ¬ e (t+1) b b)
     (first : covers (s.graph e) s.n r) (second : covers (s.next.graph e) s.next.n r)
     (third : covers (s.next.next.graph e) s.next.next.n r)
     {cut fresh z x y : Nat} (bound : cut ≤ s.n)
     (before : ∀ i, i < s.n → (s.name i ≤ z ↔ i < cut))
+
     (width : 2*(5*k+1) ≤ r+1)
     {q : Roster w side (t+3)} (now : Sorted q) (c : fresh ≤ q.n)
     (afterID : ∀ j, j < q.n → (q.name j ≤ z ↔ j < fresh)) (lower : Bool)
@@ -467,7 +508,7 @@ theorem relayPacket (pos : 0 < W) (budget : w.Budget e W k) (positive : 0 < k)
       w.live (t+1) a → w.live (t+1) b → e t a b → e (t+1) a b) :
     ∃ a ∈ xs.take (2*k+1), ∃ b ∈ (s.half cut lower).take (2*k+1),
       w.live (t+1) a ∧ w.live (t+2) b ∧ e t a b ∧ e t b a ∧
-      x ∈ b :: packet r b (ns (t+1) b) := by
+      x ∈ offer z (5*k+1) (b :: packet r b (ns (t+1) b)) := by
   classical
   have lx := ((halfMem c afterID lower x).mp (List.mem_of_mem_take target)).1.2
   let stay := fun v => decide (w.live (t+3) v)
@@ -478,25 +519,22 @@ theorem relayPacket (pos : 0 < W) (budget : w.Budget e W k) (positive : 0 < k)
     intro a b h; cases lower <;> simp at h <;> omega)
   have live := fun v hv => ((halfMem bound before lower v).mp hv).1.2
   obtain ⟨a,ha,b,hb,la,lb,ab,ba⟩ := prefixHandoff pos budget dx nd my mx ly lx left live cross keep
-  refine ⟨a,ha,b,hb,la,lb,ab,ba,List.mem_cons.mpr ?_⟩
-  by_cases eq : x = b
-  · exact .inl eq
-  right
+  refine ⟨a,ha,b,hb,la,lb,ab,ba,?_⟩
   have old := bandOffer pos budget positive nd live stay (fun v _ => exactStay v)
     (s := s) (r := r) (by
       intro u hu v hv
       obtain ⟨i,hi,f,rfl⟩ := halfRank bound hu
       obtain ⟨j,hj,g,rfl⟩ := halfRank bound hv
       exact frontNear hi hj f g width) first second third target
-  obtain ⟨i,hi,f,rfl⟩ := halfRank bound hb
-  obtain ⟨j,hj,g,rfl⟩ := halfRank bound old
-  have near := frontNear hi hj (by unfold AtFront at f ⊢; omega) g width
-  have pair := near.next (w.earlier (by omega) lb) (w.earlier (by omega) lx)
-  have edge := pair.link (Ne.symm eq) second
-  obtain ⟨l,m,hl,hm,el,em,lo,up⟩ := pair
-  have rev : s.next.NearPair r (s.name j) (s.name i) := ⟨m,l,hm,hl,em,el,up,lo⟩
-  have back := rev.link eq second
-  rw [← el,← em] at edge back ⊢
-  exact listed ord.next later hl hm ⟨edge,back⟩ (by omega) (by omega)
+  obtain ⟨mid,cm,middle⟩ := ord.next.cutAt z
+  let alive := fun v => decide (w.live (t+1) v)
+  have liveNow : ∀ v, alive v = true ↔ w.live (t+1) v := fun _ => decide_eq_true_iff
+  have mb := keptPrefix alive hb ((liveNow b).mpr (w.earlier (by omega) lb))
+  have mc := keptPrefix alive old ((liveNow x).mpr (w.earlier (by omega) lx))
+  rw [halfSurvivors (by omega) ord ord.next bound cm before middle alive liveNow lower] at mb mc
+  obtain ⟨i,hi,f,rfl⟩ := halfRank cm mb
+  obtain ⟨j,hj,g,rfl⟩ := halfRank cm mc
+  exact localOffer ord.next later second middle hi hj (by unfold AtFront at f ⊢; omega)
+    g width (simple _)
 
 end Mesh.Band.Roster
