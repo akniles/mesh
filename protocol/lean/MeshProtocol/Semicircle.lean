@@ -82,4 +82,46 @@ theorem unique (bounds : ∀ i, live i → i < n) {z : Nat} (a : take n live x y
     by_cases h : x ≤ y <;> by_cases i : z ≤ y <;>
       simp only [h,i, ↓reduceIte] at r s <;> omega
 
+private theorem prefixCase {xs : List Nat} {m : Nat} {R : Nat → Nat → Prop}
+    (sorted : xs.Pairwise R) (h : x ∈ xs) :
+    x ∈ xs.take m ∨ (xs.take m).length = m ∧ ∀ z ∈ xs.take m, R z x := by
+  induction xs generalizing m with
+  | nil => simp at h
+  | cons a xs ih =>
+    cases m with
+    | zero => simp
+    | succ m =>
+      simp only [List.take_succ_cons, List.mem_cons] at h ⊢
+      rcases h with eq | h
+      · exact .inl (.inl eq)
+      obtain ⟨first, rest⟩ := List.pairwise_cons.mp sorted
+      rcases ih (m := m) rest h with hit | ⟨len, before⟩
+      · exact .inl (.inr hit)
+      right
+      refine ⟨by simp [len], ?_⟩
+      intro z hz
+      rcases hz with rfl | hz
+      · exact first x h
+      exact before z hz
+
+/-- Accept the first k+1 callers in increasing arc distance. At a later snapshot
+within one loss window, every closest surviving caller is still linked.
+The loss bound is only needed on the installed prefix at the receiver. -/
+theorem retained {k : Nat} {inbox : Nat → List Nat}
+    (bounds : ∀ i, live i → i < n)
+    (received : ∀ i j, live i → live j → call n i j → i ∈ inbox j)
+    (sorted : ∀ j, (inbox j).Pairwise (fun i l => dist n i j < dist n l j))
+    (valid : ∀ i j, i ∈ inbox j → call n i j)
+    (loss : ∀ j, live j → (∀ i ∈ (inbox j).take (k+1), ¬live i) →
+      ((inbox j).take (k+1)).length ≤ k)
+    (keep : ∀ i j, live i → live j → i ∈ (inbox j).take (k+1) → E i j ∧ E j i)
+    (hx : live x) (hy : live y) : Path E x y := by
+  refine connected bounds ?_ hx hy
+  rintro i j ⟨hi,hj,c,nearest⟩
+  rcases prefixCase (m := k+1) (sorted j) (received i j hi hj c) with hit | ⟨len,before⟩
+  · exact keep i j hi hj hit
+  have small := loss j hj fun z hz alive =>
+    Nat.not_lt_of_le (nearest z alive (valid z j (List.mem_of_mem_take hz))) (before z hz)
+  omega
+
 end Mesh.Semicircle

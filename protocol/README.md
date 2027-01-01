@@ -43,6 +43,12 @@ Yes. Use the complete ID list from preparation as a circle of `N` positions in s
 
 This does not initialize every repair rule. With positions 0 through 4 and survivors 0, 1 and 4, the accepted edges are 0–1 and 4–0. The consecutive survivors 1 and 4 in **linear** order need not be linked. A repair rule relying on that edge needs another argument.
 
+## How long can these links last without fresh calls?
+
+Accept the nearest `k + 1` callers instead (all if fewer), and keep those links. For the next `W` transitions after installation, every surviving receiver still has a link to its nearest surviving caller, if any. Otherwise that caller was rejected behind `k + 1` closer callers who all left. Each departure would cost the receiver one loss because the link stayed open until departure. This exceeds the sliding limit even without counting other losses. Installation does not reset the window.
+
+The `retained` theorem in [Semicircle.lean](lean/MeshProtocol/Semicircle.lean) proves connectivity from sorted inboxes, retention and this bound on lost callers. The argument charging the links to the execution is on paper. Extra links can also exclude departure schedules. This buys time for repair within one network; it does not replenish the reserve or bound the diameter.
+
 ## What remains open
 
 In a network of a million devices, Flood can ask one device to contact 999,999 others in a single round. The [experiments](lab/README.md) explore whether keeping a few nearby devices connected in ID order can reduce that cost. Preserving local links alone doesn't establish that two networks can merge cheaply or that routes stay short.
