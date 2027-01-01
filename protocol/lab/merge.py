@@ -12,6 +12,18 @@ def near(ids, u, d):
     return front(ids - {u}, u, d)
 
 
+def ids(batch):
+    total = 0
+    for kind, data in batch:
+        if kind == 'band':
+            total += len(data)
+        elif kind == 'jump':
+            total += 1
+        else:
+            total += len(data) - 1 + len(data[-1])
+    return total
+
+
 def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None,
         costs=None, peaks=None):
     p, q = 7*k+1, 2*k+1
@@ -132,23 +144,27 @@ def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None
         proposed = sum(map(len, other.values()))
         for u in live:
             other[u] -= cross[u]
-        # A present frame with no payload repeats a nonempty batch. Silence
-        # never repeats it: either endpoint might be departing this round.
-        wire = {key: None if tx.get(key) == batch else batch
-                for key, batch in send.items()}
+        # A marker repeats just this position. Missing tail slots expire.
+        wire = {key: [None if i < len(tx.get(key, ())) and tx[key][i] == item else item
+                      for i, item in enumerate(batch)] for key, batch in send.items()}
         if peaks is not None:
-            messages = defaultdict(int)
-            payload, repeats = defaultdict(int), defaultdict(int)
+            messages, payload, repeats, whole, partial, cache = [defaultdict(int) for _ in range(6)]
+            for (u, v), batch in tx.items():
+                cache[u] += ids(batch)
+                cache[v] += ids(rx[u, v])
             for (u, v), batch in send.items():
                 if u != v:
                     messages[u] += len(batch)
-                    if wire[u, v] is None:
-                        repeats[u] += 1
-                    else:
-                        payload[u] += len(batch)
+                    changed = [item for item in wire[u, v] if item is not None]
+                    repeats[u] += len(batch) - len(changed)
+                    payload[u] += len(changed)
+                    if tx.get((u, v)) != batch:
+                        whole[u] += ids(batch)
+                    partial[u] += ids(changed)
             peaks[t] = (max((len(calls[u] | other[u]) for u in live), default=0),
                         max(messages.values(), default=0), max(payload.values(), default=0),
-                        max(repeats.values(), default=0))
+                        max(repeats.values(), default=0), max(whole.values(), default=0),
+                        max(partial.values(), default=0), max(cache.values(), default=0))
         # Count attempted work before departures, including stale targets.
         for side in sides:
             partners = {u for u in side & live if cross[u] or other[u]}
@@ -174,7 +190,7 @@ def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None
         for (u, v), frame in wire.items():
             if u not in live or v not in live:
                 continue
-            batch = rx[u, v] if frame is None else frame
+            batch = [rx[u, v][i] if item is None else item for i, item in enumerate(frame)]
             assert batch == send[u, v]
             received[u, v] = batch
             for kind, data in batch:
@@ -217,11 +233,15 @@ def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None
 
 def test_joint():
     peaks = {}
+    assert run(2, 1, 1, {}, peaks=peaks) is not None
+    assert peaks[1][4:6] == (5, 4) and peaks[2][4:6] == (1, 0)
     assert run(6, 0, 1, {}, peaks=peaks) is not None
-    assert peaks[1][:2] == (2, 7) and peaks[5] == (0, 11, 0, 6)
+    assert peaks[1][:2] == (2, 7) and peaks[5] == (0, 11, 0, 11, 0, 0, 58)
     assert run(64, 1, 1, {6: {64}}, peaks=peaks) is not None
-    assert peaks[6][1:3] == (71, 71)
-    assert peaks[max(peaks)] == (0, 73, 0, 48)
+    assert peaks[6][4:6] == (1590, 1371)
+    assert peaks[max(peaks)] == (0, 73, 0, 73, 0, 0, 3182)
+    print('post-loss peak outgoing IDs (whole vs positional), quiet cache IDs:',
+          peaks[6][4:6], peaks[max(peaks)][6])
     # A proposal can refer to an existing link or to a departed target.
     costs = {}
     assert run(4, 1, 1, {4: {4}}, costs=costs) is not None

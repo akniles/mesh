@@ -48,4 +48,29 @@ theorem exactMail (batch : Nat → Option α) (alive keep : Nat → Bool)
     | succ s ih => exact (step _ _ (batch s) _ _ ih (retained s)).2
   exact (step _ _ (batch t) _ _ (sync t) (retained t)).1
 
+/-- A slot indexes sender, recipient and record position. Include the graph
+    and loss queues in the state. With the same external events, decisions
+    using decoded records produce the same state as uncompressed delivery.
+    Cache retention can depend on the resulting graph. -/
+theorem sameRun {State Slot : Type}
+    (send : Nat → State → Slot → Option α) (alive keep : Nat → Slot → Bool)
+    (advance : Nat → State → (Slot → Option α) → State)
+    (plain packed : Nat → State) (initial : packed 0 = plain 0)
+    (retained : ∀ t i, keep t i = true → alive t i = true)
+    (raw : ∀ t, plain (t+1) = advance t (plain t)
+      (fun i => pass (alive t i) (send t (plain t) i)))
+    (coded : ∀ t, packed (t+1) = advance t (packed t) (fun i =>
+      let c := caches (fun s => send s (packed s) i)
+        (fun s => alive s i) (fun s => keep s i) t
+      decode c.2 (pass (alive t i) (encode c.1 (send t (packed t) i))))) :
+    packed = plain := by
+  funext t
+  induction t with
+  | zero => exact initial
+  | succ t ih =>
+    rw [coded, raw]
+    have mail := fun i => exactMail (fun s => send s (packed s) i)
+      (fun s => alive s i) (fun s => keep s i) (fun s => retained s i) t
+    rw [funext mail, ih]
+
 end Mesh.DeltaMail
