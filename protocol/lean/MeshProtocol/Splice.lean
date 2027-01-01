@@ -1366,5 +1366,73 @@ theorem renewalRows [DecidableEq α] (a : CycleRows w E t H h row u)
   subst u
   exact (recut l (x :: r) a).planned pos budget width radius (w.earlier (by omega) ax)
 
+/-- A cycle not participating in the splice uses its neighbor replies unchanged.
+The decision functions can still differ from simple renewal on other cycles. -/
+theorem renewalPlans [DecidableEq α] {rev b : α → List α}
+    (a : CycleRows w E t H h row u) (ar : CycleRows w E t H h rev u.reverse)
+    (pos : 0 < W) (budget : w.Budget E W k) (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (plain : ∀ x ∈ u, w.live (t+5) x →
+      f x = plan w E t H row x ∧ b x = plan w E t H rev x) :
+    Plans H u (fun x => decide (w.live (t+5) x)) f b := by
+  intro l x r cut ax
+  obtain ⟨hf, hb⟩ := plain x (by rw [cut]; simp) (of_decide_eq_true ax)
+  rw [hf, hb]
+  exact a.frozenPlans ar pos budget width radius
+    (alive := fun y => decide (w.live (t+5) y))
+    (fun _ hy => w.earlier (by omega) (of_decide_eq_true hy)) l x r cut ax
+
+/-- Renew both directions under the same switch as any concurrent splice.
+Each survivor needs a witness for its own decisions only. -/
+theorem renewalBand [DecidableEq α] {rev b : α → List α}
+    (a : CycleRows w E t H h row u) (ar : CycleRows w E t H h rev u.reverse)
+    (pos : 0 < W) (budget : w.Budget E W k) (keep : Hold w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (plain : ∀ x ∈ u, w.live (t+5) x →
+      f x = plan w E t H row x ∧ b x = plan w E t H rev x)
+    (outside : ∀ x, w.live (t+5) x → x ∉ u →
+      ∃ xs, x ∈ xs ∧ xs.Nodup ∧ Plans H xs (fun y => decide (w.live (t+5) y)) f b)
+    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ y ∈ f x ∨ y ∈ b x)
+    (linked : α → α → Bool) (actual : ∀ x y, linked x y = true ↔ E (t+5) x y)
+    (symm : ∀ x y, E (t+5) x y → E (t+5) y x)
+    (step : ∀ x, w.live (t+5) x → ∀ y, linked x y = switchLink (decide (E (t+4) x y))
+      (decide (w.live (t+5) y)) (choose x y) (choose y x)) :
+    let xs := u.filter fun y => decide (w.live (t+5) y)
+    let next := fun (d : α → List α) x => (d x).filter (linked x)
+    CycleRows w E (t+5) H h (next f) xs ∧ CycleRows w E (t+5) H h (next b) xs.reverse ∧
+      ∀ x ∈ xs, ∀ y, E (t+5) x y ↔ y ∈ next f x ∨ y ∈ next b x := by
+  intro xs next
+  let live := fun y => decide (w.live (t+5) y)
+  have all : ∀ x, live x = true → ∃ s : List α, x ∈ s ∧ s.Nodup ∧ Plans H s live f b := by
+    intro x hx
+    by_cases mem : x ∈ u
+    · exact ⟨_, mem, a.unique, a.renewalPlans ar pos budget width radius plain⟩
+    exact outside x (of_decide_eq_true hx) mem
+  have installed (x : α) (hx : w.live (t+5) x) :
+      (∀ y, linked x y = true ↔ y ∈ next f x ∨ y ∈ next b x) ∧
+      (∀ y, y ∈ f x ∨ y ∈ b x → linked x y = live y) := by
+    unfold next
+    rw [funext (step x hx)]
+    exact switchRows all choose targets _ (decide_eq_true hx)
+  have renew {d p : α → List α} {s : List α} (c : CycleRows w E t H h d s)
+      (same : ∀ x ∈ s, w.live (t+5) x → p x = plan w E t H d x)
+      (sub : ∀ x y, y ∈ p x → y ∈ f x ∨ y ∈ b x) :
+      CycleRows w E (t+5) H h (next p) (s.filter live) := by
+    have empty : CycleRows w E t H h d [] := ⟨by simp, by simp, by simp, by simp, c.symm⟩
+    rw [← List.append_nil s]
+    refine mergedRows c empty (by simp) (fun x _ ax => ⟨x, by constructor <;> simp [ax]⟩)
+      (by simpa using c.unique) pos budget keep width radius ?_ linked actual symm
+      (fun x hx y hy => (installed x hx).2 y (sub x y hy))
+    intro l x r cut ax
+    rw [List.append_nil] at cut
+    rw [same x (by rw [cut]; simp) ax]
+    subst s
+    exact (recut l (x :: r) c).planned pos budget width radius (w.earlier (by omega) ax)
+  refine ⟨renew a (fun x hx ax => (plain x hx ax).1) (fun _ _ hy => .inl hy), ?_, ?_⟩
+  · unfold xs
+    rw [← List.filter_reverse]
+    exact renew ar (fun x hx ax => (plain x (List.mem_reverse.mp hx) ax).2) (fun _ _ hy => .inr hy)
+  intro x hx y
+  exact (actual x y).symm.trans ((installed x (of_decide_eq_true (List.mem_filter.mp hx).2)).1 y)
+
 end CycleRows
 end MeshProtocol.Splice
