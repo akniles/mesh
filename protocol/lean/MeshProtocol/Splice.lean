@@ -708,5 +708,45 @@ theorem received {W k : Nat} (c : CycleRows w E t H h row xs)
   · rintro ⟨_, ⟨_, _, _, eq⟩, _⟩; exact eq
   · exact fun eq => ⟨_, ⟨rfl, w.earlier (by omega) src, w.earlier (by omega) other, eq⟩, route⟩
 
+/-- The two broadcasts can run concurrently. Even an out-of-range
+reader cannot see the other side's locally tagged notice. -/
+theorem isolated {β : Type} (q : Quiet w E t)
+    (closed : ∀ y ∈ xs, ∀ x, E t x y → x ∈ xs)
+    (mail extra : α → β → Prop) (outside : ∀ x ∈ xs, ∀ p, ¬ extra x p)
+    (y : α) (hy : y ∈ xs) (p : β) :
+    repeatMail w E (t+3) (repeatMail w E (t+2)
+      (fun x v => mail x v ∨ extra x v)) y p ↔
+    repeatMail w E (t+3) (repeatMail w E (t+2) mail) y p := by
+  have step : ∀ i < 4, ∀ z ∈ xs, ∀ x, x = z ∨ E (t+i) x z → x ∈ xs := by
+    intro i hi z hz x hop
+    rcases hop with rfl | edge
+    · exact hz
+    apply closed z hz x
+    induction i with
+    | zero => exact edge
+    | succ i ih => exact ih (by omega) ((q i (by omega) x z).mp edge).1
+  constructor
+  · rintro ⟨a, z, ⟨b, x, hx, c, u⟩, d, v⟩
+    have hz := step 3 (by decide) y hy z v
+    exact ⟨a, z, ⟨b, x, hx.resolve_right (outside x (step 2 (by decide) z hz x u) p), c, u⟩, d, v⟩
+  · rintro ⟨a, z, ⟨b, x, hx, c, u⟩, d, v⟩
+    exact ⟨a, z, ⟨b, x, Or.inl hx, c, u⟩, d, v⟩
+
+theorem bothReceived {W k : Nat} (c : CycleRows w E t H h row xs)
+    (pos : 0 < W) (budget : w.Budget E W k) (q : Quiet w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (d : Nat) (a : 0 < xs.length) (b : d < xs.length) (range : d ≤ H)
+    (src : w.live (t+5) xs[d]) (dst : w.live (t+4) xs[0])
+    (r : α) (other : w.live (t+5) r) (peers f back : List α)
+    (hf : f = peers.take H) (hb : back = peers.reverse.take H)
+    (closed : ∀ y ∈ xs, ∀ x, E t x y → x ∈ xs) (apart : r ∉ xs)
+    (lf lb : List α) (p : α × List α × List α) :
+    repeatMail w E (t+3) (repeatMail w E (t+2) (fun x v =>
+      exchange w t H xs[d] r f back x v ∨ exchange w t H r xs[d] lf lb x v)) xs[0] p ↔
+      p = (xs[d], (peers ++ [r]).take H, (r :: peers.reverse).take H) := by
+  exact (isolated q closed (exchange w t H xs[d] r f back) (exchange w t H r xs[d] lf lb)
+    (fun _ hx _ e => apart (e.1 ▸ hx)) _ (List.getElem_mem a) p).trans
+    (c.received pos budget q width radius d a b range src dst r other peers f back hf hb p)
+
 end CycleRows
 end MeshProtocol.Splice
