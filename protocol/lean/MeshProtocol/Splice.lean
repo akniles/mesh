@@ -2159,6 +2159,41 @@ theorem cutover_symm [DecidableEq α] (witness : ∀ u v, E t u v → E t v u)
   simp only [cutover, propext (swap 4 (by decide)), switchLink]
   ac_rfl
 
+/-- Transport symmetry does not depend on any group remaining inhabited. -/
+theorem History.symmetric [DecidableEq α] {rev : α → List α} {rel : α → α → Prop}
+    (run : History w E H groups slots t row rev rel) : ∀ x y, E t x y → E t y x := by
+  cases run with
+  | start ids cover init online =>
+    intro x y e
+    obtain ⟨s, hs, hx⟩ := cover x (online x y e)
+    have base := (init s hs).2.2
+    obtain ⟨hy, ne⟩ := ((base x hx).2.2 y).mp e
+    exact ((base y hy).2.2 x).mpr ⟨hx, Ne.symm ne⟩
+  | advance _ _ _ _ _ _ _ _ _ _ symm _ => exact symm
+
+/-- Renewal needs no protected device, even when the last group disappears.
+The loss limit is used for coverage, not to define the transition. -/
+theorem History.renewStep [DecidableEq α] {rev : α → List α} {rel : α → α → Prop}
+    (run : History w E H groups slots t row rev rel) (q : Quiet w E t)
+    (slot : slots (t/5) = none) :
+    let f := plan w E t H row
+    let b := plan w E t H rev
+    let next := cutover w E t f b
+    (∀ x y, E (t+5) x y ↔ next x y = true) →
+      History w E H groups slots (t+5) (fun x => (f x).filter (next x))
+        (fun x => (b x).filter (next x)) rel := by
+  intro f b next trace
+  refine run.advance q f b rel (.inl ⟨slot,rfl,rfl,rfl⟩)
+    (fun x y => decide (y ∈ f x ∨ y ∈ b x)) next (fun _ _ => by simp)
+    (fun x y => (trace x y).symm) ?_ ?_
+  · intro x y e
+    apply (trace y x).mpr
+    unfold next
+    rw [cutover_symm run.symmetric q f b y x]
+    exact (trace x y).mp e
+  · intro x hx y
+    simp only [next, cutover, decide_eq_true hx, Bool.true_and]
+
 /-- A merge from the previous lists and the transport trace. No external
 mailbox, target agreement or output symmetry certificate is needed. -/
 theorem History.spliceStep [DecidableEq α] {rev : α → List α} {rel : α → α → Prop}
