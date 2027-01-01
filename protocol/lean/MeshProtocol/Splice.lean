@@ -1928,5 +1928,44 @@ theorem History.paths [DecidableEq α] {rev : α → List α} {rel : α → α �
   · exact (paths i j a b le hx hy).1
   · exact (paths j i b a (by omega) hy hx).2
 
+/-- At every snapshot strictly before the final boundary, recover the actual
+start of the covering epoch. Its installed reserve is less than five rounds
+old. The next transition supplies retention; the observer need not assume it. -/
+theorem History.covering [DecidableEq α] {rev : α → List α} {rel : α → α → Prop}
+    (run : History w E H t row rev rel) (pos : 0 < W) (budget : w.Budget E W k)
+    (width : 25*k+1 ≤ H) (s : Nat) (before : s < t) :
+    ∃ a f b joined parts, a ≤ s ∧ s < a+5 ∧ a+5 ≤ t ∧
+      History w E H a f b joined ∧ Partition w E a H (H-10*k) f b parts ∧
+      (∀ x y, joined x y → rel x y) ∧
+      ∀ x y, w.live s x → w.live s y → joined x y → Mesh.Path (E s) x y := by
+  induction run with
+  | start => omega
+  | @advance t row rev rel prior q f b out event choose linked targets actual symm step ih =>
+    have persists : ∀ x y, rel x y → out x y := by
+      intro x y hxy
+      rcases event with ⟨_, _, rfl⟩ | ⟨_, _, _, _, _, _, _, _, _, rfl⟩
+      · exact hxy
+      · exact Or.inl hxy
+    by_cases early : s < t
+    · obtain ⟨a,u,v,j,p,lo,hi,done,hist,part,sub,path⟩ := ih early
+      exact ⟨a,u,v,j,p,lo,hi,by omega,hist,part,fun x y hxy => persists x y (sub x y hxy),path⟩
+    obtain ⟨parts,p,_⟩ := prior.reserves pos budget width rfl
+    refine ⟨t,row,rev,rel,parts,by omega,before,Nat.le_refl _,prior,p,persists,?_⟩
+    have paths := prior.paths pos budget width q.hold (s-t) (by omega)
+    rwa [Nat.add_sub_of_le (by omega : t ≤ s)] at paths
+
+/-- The first aligned start never requires a longer introduction, and the
+next introduction at the deadline cannot reuse this same work interval. -/
+def aligned (c : Nat) := (c+4)/5*5
+
+theorem phaseBounds (c : Nat) :
+    c ≤ aligned c ∧ aligned c % 5 = 0 ∧ aligned c + 5 ≤ c + 9 ∧
+    c + 9 < aligned c + 10 ∧ aligned c + 5 ≤ aligned (c+9) ∧
+    ∀ a, c ≤ a → a % 5 = 0 → aligned c ≤ a := by
+  unfold aligned
+  refine ⟨by omega, by omega, by omega, by omega, by omega, ?_⟩
+  intro a lo div
+  omega
+
 end CycleRows
 end MeshProtocol.Splice
