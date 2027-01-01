@@ -212,5 +212,57 @@ theorem cross (t : c+2 ≤ i) (mu : u ∈ A.nodes) (mv : v ∈ B.nodes)
       · subst v; exact .here
       · exact .step .here (h.afterDeadline a b (by omega) mu mv hu hv eq)
 end Contact
+
+/-- The window tests survival at its right endpoint (no returns). -/
+def Windows (w : World Id) (s : State Id) (u v : Id) (a R : Nat) :=
+  Path (w.run s a).edge u v ∧ ∀ j ≥ a, w.live (j+R) u → w.live (j+R) v →
+    ∃ t, j ≤ t ∧ t ≤ j+R ∧ Path (w.run s t).edge u v
+
+private theorem continuous {a R : Nat} (hu : w.live a u) (hv : w.live a v)
+    (p : ∀ t ≥ a, w.live t u → w.live t v → Path (w.run s t).edge u v) :
+    Windows w s u v a R :=
+  ⟨p a (Nat.le_refl _) hu hv, fun j hj lu lv =>
+    ⟨j, Nat.le_refl _, Nat.le_add_right _ _, p j hj
+      (w.earlier (Nat.le_add_right _ _) lu) (w.earlier (Nat.le_add_right _ _) lv)⟩⟩
+
+def Inside (w : World Id) (s : State Id) (G : Net Id) (R : Nat) :=
+  ∀ u ∈ G.nodes, ∀ v ∈ G.nodes, Windows w s u v 0 R
+
+theorem Side.windows (h : Side s G) (start : ∀ z ∈ G.nodes, w.live 0 z) (R : Nat) :
+    Inside w s G R := fun u mu v mv =>
+  continuous (start u mu) (start v mv) fun _ _ => h.internal mu mv
+
+theorem single {t : Nat} (ready : G.Ready t) (start : ∀ z ∈ G.nodes, w.live 0 z) :
+    Inside w (G.start t) G 0 := (sideStart ready).windows start 0
+
+def Across (w : World Id) (s : State Id) (A B : Net Id) (c R : Nat) :=
+  ∀ u ∈ A.nodes, ∀ v ∈ B.nodes, w.live (c+2) u → w.live (c+2) v →
+    ∃ a, c ≤ a ∧ a ≤ c+2 ∧ Windows w s u v a R
+
+theorem Contact.windows (h : Contact w A B x y c) (a : Side s A) (b : Side s B)
+    (R : Nat) : Across w s A B c R := fun _ mu _ mv hu hv =>
+  ⟨c+2, by omega, Nat.le_refl _, continuous hu hv fun _ ht => h.cross a b ht mu mv⟩
+
+/-- Exactly two rounds on one bidirectional external channel. -/
+def join (w : World Id) (x y : Id) (c : Nat) : World Id :=
+  { w with channel := fun i u v => c ≤ i ∧ i < c+2 ∧
+      ((u = x ∧ v = y) ∨ (u = y ∧ v = x)) }
+
+/-- Independent preparation times; all four obligations concern the same run.
+    Even the budget and disjointness are unnecessary for this implication. -/
+theorem merge {p q : Nat} (ra : A.Ready p) (rb : B.Ready q)
+    (sa : ∀ z ∈ A.nodes, w.live 0 z) (sb : ∀ z ∈ B.nodes, w.live 0 z)
+    (mx : x ∈ A.nodes) (my : y ∈ B.nodes) (lx : w.live (c+2) x) (ly : w.live (c+2) y) :
+    let r := w.join x y c
+    let init := (A.start p).union (B.start q)
+    Inside r init A 0 ∧ Inside r init B 0 ∧ Across r init A B c 0 ∧ Across r init B A c 0 := by
+  let r := w.join x y c
+  let init := (A.start p).union (B.start q)
+  have a : Side init A := ⟨fun mu mv => Or.inl ((sideStart ra).lists mu mv), Or.inl⟩
+  have b : Side init B := ⟨fun mu mv => Or.inr ((sideStart rb).lists mu mv), Or.inr⟩
+  have ab : Contact r A B x y c := ⟨mx, my, lx, ly, Nat.le_refl c, by omega, Or.inr ⟨rfl, rfl⟩⟩
+  have ba : Contact r B A y x c := ⟨my, mx, ly, lx, Nat.le_refl c, by omega, Or.inl ⟨rfl, rfl⟩⟩
+  exact ⟨a.windows (w := r) sa 0, b.windows (w := r) sb 0,
+    ab.windows a b 0, ba.windows b a 0⟩
 end World
 end Mesh.S2
