@@ -283,6 +283,58 @@ theorem BridgeMail.install {group : Nat → Bool}
   exact ⟨(Classical.em _).symm.imp_right keep, (Classical.em _).symm.imp_right back,
     Or.inr (Or.inl dial)⟩
 
+/-- Send the local frontier, forward the whole received offer to the
+relay's internal packet and itself, and dial every forwarded ID. The
+future roster is used only to describe which links result. Repetition
+still needs a surviving route and a bounded retention policy. -/
+theorem BridgeMail.refresh {group : Nat → Bool} {W k u i cut fresh z b x y : Nat}
+    {introLink : Nat → Nat → Nat → Prop} {propose : Nat → Nat → List Nat}
+    (mail : BridgeMail w e introLink ns propose group t) (start : t ≤ u)
+    (pos : 0 < W) (budget : w.Budget e W k) (positive : 0 < k)
+    {s : Roster w side u} {q : Roster w side (u+3)}
+    (ord : Sorted s) (acc : Accurate s e ns)
+    (first : covers (s.graph e) s.n r) (second : covers (s.next.graph e) s.next.n r)
+    (third : covers (s.next.next.graph e) s.next.next.n r)
+    (bound : cut ≤ s.n) (before : ∀ j, j < s.n → (s.name j ≤ z ↔ j < cut))
+    (hi : i < s.n) (front : AtFront cut (5*k+1) i)
+    (width : 2*(5*k+1) ≤ r+1) (simple : ¬ e u (s.name i) (s.name i))
+    (now : Sorted q) (c : fresh ≤ q.n)
+    (afterID : ∀ j, j < q.n → (q.name j ≤ z ↔ j < fresh))
+    (lower : Bool) (target : y ∈ (q.half fresh lower).take (2*k+1))
+    (la : w.live (u+1) (s.name i)) (lb : w.live (u+2) b)
+    (lx : w.live (u+3) x) (ly : w.live (u+3) y) (cross : group x ≠ group y)
+    (hop : introLink u (s.name i) b ∨
+      (e u (s.name i) b ∧ e u b (s.name i) ∧ b ∉ ns u (s.name i)))
+    (send : ∀ v ∈ Mesh.Band.Roster.offer z (5*k+1) (s.name i :: packet r (s.name i) (ns u (s.name i))),
+      mail.offer u (s.name i) b v)
+    (dest : x ∈ b :: packet r b (ns (u+1) b))
+    (share : ∀ d ∈ b :: packet r b (ns (u+1) b), ∀ v, mail.share (u+1) b d v)
+    (dial : mail.ready (u+2) x ⊆ propose (u+2) x)
+    (all : ∀ h : Bool, ∃ a : Roster w (fun v => group v = h) (u+1),
+      Accurate a e ns ∧ Accurate a.next e ns)
+    (calls retain : Nat → Nat → List Nat)
+    (transport : ∀ v, w.live (u+2) v → ∃ src,
+      Received w e ns (u+1) r v src ∧ calls (u+2) v = repairCalls ns (u+1) r v src)
+    (keep : e (u+2) x y → y ∈ retain (u+2) x)
+    (back : e (u+2) y x → x ∈ retain (u+2) y)
+    (run : e (u+3) x y ↔ combinedStep e ns calls (fun _ => []) propose retain (u+2) r x y) :
+    e (u+3) x y := by
+  have mem := refreshedOffer pos budget positive ord acc first second third bound before
+    hi front width simple now c afterID lower target
+  refine mail.install start la lb lx ly cross hop ?_ (send y mem) ?_ (share x dest y)
+    (fun h => dial h) all calls retain transport keep back run
+  · exact (List.mem_cons.mp (List.mem_filter.mp mem).1).imp_right
+      (fun h => (List.mem_filter.mp h).1)
+  rcases List.mem_cons.mp dest with eq | h
+  · exact .inl eq
+  have inside := (List.mem_filter.mp h).1
+  obtain ⟨a,accurate,_⟩ := all (group b)
+  obtain ⟨j,hj,bj⟩ := (a.members b).mpr ⟨rfl,w.earlier (by omega) lb⟩
+  refine .inr ⟨inside,?_⟩
+  rw [← bj] at inside ⊢
+  obtain ⟨d,_,rfl,edge⟩ := ((accurate j hj).2 x).mp inside
+  exact edge
+
 theorem BridgeMail.routed {group : Nat → Bool}
     {introLink : Nat → Nat → Nat → Prop} {propose : Nat → Nat → List Nat}
     (mail : BridgeMail w e introLink ns propose group t)
