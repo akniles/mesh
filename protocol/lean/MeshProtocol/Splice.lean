@@ -1283,5 +1283,63 @@ theorem mergedRows (a : CycleRows w E t H h row u) (b : CycleRows w E t H h row 
       simp only [List.cons_append, List.cons.injEq] at er
       exact step s l v (by rw [← er.1] at eu; rwa [← eu]) vb (by simp [er.2])
 
+/-- The two installed directions describe the same survivor cycle. Other
+networks need only justify their own decisions, not share their rows. -/
+theorem mergedBand {rev b : α → List α} {z r : α}
+    (a : CycleRows w E t H h row (u ++ [z]))
+    (ar : CycleRows w E t H h rev (u ++ [z]).reverse)
+    (c : CycleRows w E t H h row (v ++ [r]))
+    (cr : CycleRows w E t H h rev (v ++ [r]).reverse)
+    (src : w.live (t+5) z) (other : w.live (t+5) r)
+    (unique : ((u ++ [z]) ++ (v ++ [r])).Nodup)
+    (pos : 0 < W) (budget : w.Budget E W k) (keep : Hold w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (plans : Plans H ((u ++ [z]) ++ (v ++ [r])) (fun x => decide (w.live (t+5) x)) f b)
+    (outside : ∀ x, w.live (t+5) x → x ∉ (u ++ [z]) ++ (v ++ [r]) →
+      ∃ xs, x ∈ xs ∧ xs.Nodup ∧ Plans H xs (fun y => decide (w.live (t+5) y)) f b)
+    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ y ∈ f x ∨ y ∈ b x)
+    (linked : α → α → Bool) (actual : ∀ x y, linked x y = true ↔ E (t+5) x y)
+    (symm : ∀ x y, E (t+5) x y → E (t+5) y x)
+    (step : ∀ x, w.live (t+5) x → ∀ y, linked x y = switchLink (decide (E (t+4) x y))
+      (decide (w.live (t+5) y)) (choose x y) (choose y x)) :
+    let xs := ((u ++ [z]) ++ (v ++ [r])).filter fun y => decide (w.live (t+5) y)
+    let next := fun (d : α → List α) x => (d x).filter (linked x)
+    CycleRows w E (t+5) H h (next f) xs ∧ CycleRows w E (t+5) H h (next b) xs.reverse ∧
+      ∀ x ∈ xs, ∀ y, E (t+5) x y ↔ y ∈ next f x ∨ y ∈ next b x := by
+  intro xs next
+  let live := fun y => decide (w.live (t+5) y)
+  have all : ∀ x, live x = true → ∃ s : List α, x ∈ s ∧ s.Nodup ∧ Plans H s live f b := by
+    intro x hx
+    by_cases mem : x ∈ (u ++ [z]) ++ (v ++ [r])
+    · exact ⟨_, mem, unique, plans⟩
+    exact outside x (of_decide_eq_true hx) mem
+  have installed (x : α) (hx : w.live (t+5) x) :
+      (∀ y, linked x y = true ↔ y ∈ next f x ∨ y ∈ next b x) ∧
+      (∀ y, y ∈ f x ∨ y ∈ b x → linked x y = live y) := by
+    unfold next
+    rw [funext (step x hx)]
+    exact switchRows all choose targets _ (decide_eq_true hx)
+  refine ⟨mergedRows a c ⟨z, a.segment z src ⟨u, .inr rfl⟩⟩
+    ⟨r, c.segment r other ⟨v, .inr rfl⟩⟩ unique pos budget keep width radius
+    (fun l x d e ax => (plans l x d e (decide_eq_true ax)).1) linked actual symm
+    (fun x hx y hy => (installed x hx).2 y (.inl hy)), ?_, ?_⟩
+  · unfold xs next
+    rw [← List.filter_reverse, List.reverse_append]
+    refine mergedRows cr ar ⟨r, cr.segment r other ⟨v.reverse, .inl (by simp)⟩⟩
+      ⟨z, ar.segment z src ⟨u.reverse, .inl (by simp)⟩⟩
+      (by
+        refine List.nodup_append.mpr ⟨cr.unique, ar.unique, ?_⟩
+        intro x hx y hy eq
+        exact (List.nodup_append.mp unique).2.2 y (List.mem_reverse.mp hy) x
+          (List.mem_reverse.mp hx) eq.symm) pos budget keep width radius
+      ?_ linked actual symm (fun x hx y hy => (installed x hx).2 y (.inr hy))
+    intro l x d e ax
+    have cut := congrArg List.reverse e
+    simp only [List.reverse_append, List.reverse_reverse, List.reverse_cons,
+      List.append_assoc, List.singleton_append] at cut
+    simpa using (plans d.reverse x l.reverse (by simpa using cut) (decide_eq_true ax)).2
+  intro x hx y
+  exact (actual x y).symm.trans ((installed x (of_decide_eq_true (List.mem_filter.mp hx).2)).1 y)
+
 end CycleRows
 end MeshProtocol.Splice
