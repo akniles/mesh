@@ -2,6 +2,7 @@ import MeshProtocol.Flood
 import MeshProtocol.Startup
 import MeshProtocol.Semicircle
 import MeshProtocol.Halves
+import MeshProtocol.Splice
 import MeshProtocol.Admission
 import MeshProtocol.Band
 import MeshProtocol.Departures

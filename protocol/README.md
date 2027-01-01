@@ -86,6 +86,20 @@ To seed the links, wait one round after introduction so internal startup has fin
 
 All crossing endpoints remain in the first `6k+1` of their lists because ranks only decrease. This bounds crossing degree by `2(6k+1)` and ID entries sent per device per round by order `k²+1`, including repeated lists. These estimates and the transfer from local actions to the Lean premises still need verification. Crossing links can themselves exclude departure schedules.
 
+## Can the result immediately merge again?
+
+For growth **without departures**, splice two cycles instead of maintaining a separate bridge for every introduction. Fix a radius `h ≥ max(1, m − 1)` for founding groups of size `m`. Each device stores its first `h` other devices in each direction, stopping before returning to itself. Ordinary links are exactly the union of those lists. Sorting the founding IDs gives this layout on the initial clique. Later the cyclic order need not follow ID order.
+
+Cut each cycle just after its introducer in the forward direction. Read each resulting segment from the introducer's successor through the introducer itself. Concatenate the two segments and wrap around. No device needs to store this global description.
+
+1. Exchange the first `h` entries of each segment in both reading directions over the temporary channel. For forward reading use the successor list, appending self if short. For reverse reading start with self and continue with predecessors, truncating to `h`.
+2. Each introducer forwards the received forward prefix to itself and its first `h − 1` predecessors, with offsets starting at zero. For the reverse prefix use the successor list, appending self if short, with offsets starting at zero. This last self-update matters even for a singleton. In either direction the offset counts local entries before reaching the cut. Unnotified views cannot change because their first `h` entries precede the cut.
+3. Insert each received prefix at its offset in the corresponding list and truncate to `h`. Close old links missing from the new union, call missing neighbors and accept the calls. Switch lists at the resulting snapshot.
+
+[Lean checks the list identity](lean/MeshProtocol/Splice.lean): even when the remote segment is short, the old wraparound suffix fills the remaining slots in order. The execution argument is on paper. Each affected reader is directly linked to the introducer. The two endpoints agree on membership because reversing a short arc gives the same distance. Thus no closure vetoes a needed link. The old cycles remain intact until the third transition, then the combined cycle is installed. This gives the same input condition at the deadline, even for repeated introductions at one device. At most `2h` links, incoming attempts, outgoing attempts and incident new links per device suffice; the busiest sender forwards at most `2h²` ID entries in round two. Memory is linear in `h` with shared outgoing lists. The diameter still grows linearly for fixed radius.
+
+Departures invalidate the exact-list induction. For example, with two pairs and radius one, both introducers can leave together after the splice when the loss limit is two. The other two devices are opposite on the four-cycle and become isolated. A wider reserve must also be replenished before repeated losses consume it.
+
 ## What remains open
 
 In a network of a million devices, Flood can ask one device to contact 999,999 others in a single round. The [experiments](lab/README.md) explore whether keeping a few nearby devices connected in ID order can reduce that cost. Preserving local links alone doesn't establish that two networks can merge cheaply or that routes stay short.
