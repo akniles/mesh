@@ -1230,4 +1230,58 @@ theorem switchRows {H : Nat} {live : α → Bool} {f b : α → List α}
   | false => simp
   | true => rw [agree y l, (targets x y).mpr hy]; cases old y <;> rfl
 
+namespace CycleRows
+open Classical
+variable {w : Mesh.World α} {E : Nat → α → α → Prop} {t H h W k : Nat}
+  {row f : α → List α} {u v : List α}
+
+/-- One direction of the next epoch. The link test is needed only on
+    planned targets; the survivor filter on the full cycle is a proof witness. -/
+theorem mergedRows (a : CycleRows w E t H h row u) (b : CycleRows w E t H h row v)
+    (ua : ∃ z, Piece w E t h z u) (vb : ∃ z, Piece w E t h z v)
+    (unique : (u ++ v).Nodup) (pos : 0 < W) (budget : w.Budget E W k)
+    (keep : Hold w E t) (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (plans : ∀ l x r, u ++ v = l ++ x :: r → w.live (t+5) x → f x = (r ++ l).take H)
+    (linked : α → α → Bool) (actual : ∀ x y, linked x y = true ↔ E (t+5) x y)
+    (symm : ∀ x y, E (t+5) x y → E (t+5) y x)
+    (installed : ∀ x, w.live (t+5) x → ∀ y ∈ f x, linked x y = decide (w.live (t+5) y)) :
+    CycleRows w E (t+5) H h (fun x => (f x).filter (linked x))
+      ((u ++ v).filter fun y => decide (w.live (t+5) y)) := by
+  let p := fun y => decide (w.live (t+5) y)
+  refine ⟨unique.filter _, fun _ hy => of_decide_eq_true (List.mem_filter.mp hy).2, ?_,
+    fun x _ y hy => (actual x y).mp (List.mem_filter.mp hy).2, symm⟩
+  intro i hi
+  let xs := (u ++ v).filter p
+  let x := xs[i]
+  have split : (u ++ v).filter p = xs.take i ++ x :: xs.drop (i+1) := by
+    unfold x; rw [← List.drop_eq_getElem_cons (show i < xs.length from hi), List.take_append_drop]
+  obtain ⟨j, tail, e, hj, ht⟩ := List.filter_eq_append_iff.mp split
+  obtain ⟨gap, r, et, silent, alive, hr⟩ := List.filter_eq_cons_iff.mp ht
+  have ax : w.live (t+5) x := of_decide_eq_true alive
+  let l := j ++ gap
+  have cut : u ++ v = l ++ x :: r := by rw [e, et]; simp [l]
+  have hl : l.filter p = xs.take i := by
+    rw [List.filter_append, List.filter_eq_nil_iff.mpr silent, List.append_nil, hj]
+  have step (s d away : List α) (c : CycleRows w E t H h row (d ++ x :: s))
+      (other : ∃ z, Piece w E t h z away) (order : r ++ l = s ++ away ++ d) :
+      Covers H h ((f x).filter (linked x)) ((r ++ l).filter p) := by
+    obtain ⟨z, remote⟩ := other
+    have localRows : CycleRows w E t H h row ((s ++ d) ++ [x]) := by
+      rw [List.append_assoc]; exact recut (d ++ [x]) s (by simpa using c)
+    have eq := plans l x r cut ax
+    rw [order, ← exactView s d away H H (by omega)] at eq
+    rw [eq, order]
+    exact insertedReserve pos budget keep width radius x z s away d _ (localRows.home ax) remote
+      (by rw [← eq]; exact installed x ax)
+  change Covers H h ((f x).filter (linked x)) (xs.drop (i+1) ++ xs.take i)
+  rw [← hr, ← hl, ← List.filter_append]
+  rcases List.append_eq_append_iff.mp cut with ⟨d, el, ev⟩ | ⟨s, eu, er⟩
+  · exact step r d u (ev ▸ b) ua (by simp [el])
+  · cases s with
+    | nil => simp at er eu; exact step r [] u (by simp; rwa [er]) ua (by simp [eu])
+    | cons y s =>
+      simp only [List.cons_append, List.cons.injEq] at er
+      exact step s l v (by rw [← er.1] at eu; rwa [← eu]) vb (by simp [er.2])
+
+end CycleRows
 end MeshProtocol.Splice
