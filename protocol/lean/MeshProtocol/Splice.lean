@@ -668,5 +668,45 @@ theorem repeated {β : Type} (mail : α → β → Prop) (y : α) (p : β)
     · exact ⟨hy, y, ⟨w.earlier (by omega) hy, x, hx, early, Or.inr edge⟩, hy, Or.inl rfl⟩
     · exact ⟨hy, z, ⟨w.earlier (by omega) hz, x, hx, early, Or.inr first⟩, hz, Or.inr last⟩
 
+/-- Ordinary transition with neither calls nor closures. -/
+def Quiet (w : Mesh.World α) (E : Nat → α → α → Prop) (t : Nat) : Prop :=
+  ∀ i < 4, ∀ x y, E (t+i+1) x y ↔ E (t+i) x y ∧ w.live (t+i+1) x ∧ w.live (t+i+1) y
+
+theorem Quiet.hold (q : Quiet w E t) : Hold w E t :=
+  fun i hi x y e a b => (q i hi x y).mpr ⟨e, a, b⟩
+
+/-- One direction of the temporary exchange. The receiver tags the
+remote segments with its own cut ID. The sender's plans exclude self. -/
+def exchange (w : Mesh.World α) (t H : Nat) (localCut remote : α)
+    (f b : List α) (x : α) (p : α × List α × List α) : Prop :=
+  x = localCut ∧ w.live (t+2) localCut ∧ w.live (t+2) remote ∧
+    p = (localCut, (f ++ [remote]).take H, (remote :: b).take H)
+
+/-- A reader in range receives exactly the two truncated segments from
+this exchange, including the remote introducer even on a singleton side. -/
+theorem received {W k : Nat} (c : CycleRows w E t H h row xs)
+    (pos : 0 < W) (budget : w.Budget E W k) (q : Quiet w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (d : Nat) (a : 0 < xs.length) (b : d < xs.length) (range : d ≤ H)
+    (src : w.live (t+5) xs[d]) (dst : w.live (t+4) xs[0])
+    (r : α) (other : w.live (t+5) r) (peers f back : List α)
+    (hf : f = peers.take H) (hb : back = peers.reverse.take H)
+    (p : α × List α × List α) :
+    repeatMail w E (t+3) (repeatMail w E (t+2)
+      (exchange w t H xs[d] r f back)) xs[0] p ↔
+      p = (xs[d], (peers ++ [r]).take H, (r :: peers.reverse).take H) := by
+  have live : w.live (t+4) xs[d] := w.earlier (by omega) src
+  have route := c.notice pos budget q.hold width radius d a b range live dst
+  have forward := front [r] peers H H H (by omega) (by omega)
+  have reverse := front peers.reverse [r] H H H (by omega) (by omega)
+  have single : [r].take H = [r] := List.take_of_length_le (by simp; omega)
+  simp only [single, List.cons_append, List.nil_append] at forward reverse
+  rw [repeated _ _ _ (fun x hx => hx.1.symm ▸ live)
+    (fun x e => ((q 2 (by omega) x _).mp e).1)]
+  simp only [exchange, hf, hb, forward, reverse]
+  constructor
+  · rintro ⟨_, ⟨_, _, _, eq⟩, _⟩; exact eq
+  · exact fun eq => ⟨_, ⟨rfl, w.earlier (by omega) src, w.earlier (by omega) other, eq⟩, route⟩
+
 end CycleRows
 end MeshProtocol.Splice
