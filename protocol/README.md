@@ -67,6 +67,21 @@ The connection to the local rules is a paper argument. Apply the [current-link c
 
 After startup, each device sends at most `r²` ID entries per round. Each recipient is among the first `r` predecessors of at most `r` senders by coverage. Any proposed short arc spans at most `2r` ranks at send time, so at most `2r` distinct calls can arrive at one target or leave one caller, including stale attempts. These are paper bounds. Inherited links can still be expensive to inspect and trim. The archive uses linear memory and startup calls still have a linear peak. Even without departures, a large circle with only local links has linear diameter for fixed `k`.
 
+## Can a bridge renew even after both introducers leave?
+
+A candidate uses a larger internal radius `r = 6k + 1`. Split each archive at its introducer. Put the introducer and the next half-turn clockwise in one list, and the remaining positions in the other, ordered counterclockwise from the introducer. Keep these orders even after the introducer leaves. Run a separate bridge for each of the four pairs of lists. A prefix always skips departed devices and stops at the end of its list. This avoids relying on one direction that might be empty.
+
+The [conditional Lean proof](lean/MeshProtocol/Halves.lean) starts with all crossing links from the first `k+1` devices to the opposite first `3k+1`, in both orientations. Every round the narrow end sends the first `5k+1` local IDs over its crossing links. Recipients call the advertised devices in the following round. Keep crossing links and accept all crossing calls. The narrow end becomes the wide end:
+
+- Each device in the new narrow prefix was in the old wide prefix. It receives a list from at least one old narrow sender that survives the send, provided the sender's list still has members after two rounds.
+- The advertised list contains the new wide prefix. So the calls restore the required links in the reverse orientation. At the intermediate snapshot, one surviving device in each old narrow prefix suffices.
+
+Here is the paper argument for the premises. Within either list the first `6k+1` form a clique by internal coverage. At most `k` of them can leave per round if the list remains nonempty: count at a surviving member, or at the next device if the whole prefix leaves. Thus each required rank shifts back by at most `k` per transition within this range. A device can recognize membership in the narrow prefix by counting earlier linked members: outside it there are at least `k+1` closer predecessors. Inside it, all required prefix IDs are linked or its own.
+
+To seed the links, wait one round after introduction so internal startup has finished. Exchange the first `6k+1` IDs of each list over the temporary channel, forward the received IDs to the local first `5k+1` in each list (including self where applicable), then call. This takes four rounds including the wait. To spread the local split point, the introducer also tells both local prefixes of length `6k+1` when exchanging lists. Each subsequent round informed narrow members repeat this within their own list. A surviving narrow sender suffices to inform the next narrow prefix. Include the renewal start time with the split point.
+
+All crossing endpoints remain in the first `6k+1` of their lists because ranks only decrease. This bounds crossing degree by `2(6k+1)` and ID entries sent per device per round by order `k²+1`, including repeated lists. These estimates and the transfer from local actions to the Lean premises still need verification. Crossing links can themselves exclude departure schedules.
+
 ## What remains open
 
 In a network of a million devices, Flood can ask one device to contact 999,999 others in a single round. The [experiments](lab/README.md) explore whether keeping a few nearby devices connected in ID order can reduce that cost. Preserving local links alone doesn't establish that two networks can merge cheaply or that routes stay short.
