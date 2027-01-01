@@ -77,4 +77,60 @@ theorem pairs {W k R x y : Nat} (hq : W ≤ q) (hk : 1 ≤ k)
     · exact .inl (hz.1.trans (congrArg (tag f) a))
     · exact .inr (hz.1.trans (congrArg (tag f) a))
 
+/-- The code must account for the owner's ID and installed neighbours as well
+as private memory. No uniformity of the prepared frame across inputs. -/
+abbrev View (S : Type) := Key × S × (Key → Prop)
+
+def view (a : Frame Key State) (x : Key) : View State := (x, a.localState x, a.link x)
+
+def readKey (R : Nat) (c : View State) (i a : Nat) :=
+  (i,a) = c.1 ∨ c.2.2 (i,a) ∨ ∃ t < 1+R, M.call (M.silentState c.2.1 t) (i,a)
+
+theorem memory {m W k R : Nat} (pos : 0 < m) (hq : W ≤ q) (hk : 1 ≤ k)
+    (codes : List (View State))
+    (runs : ∀ g : Nat → Nat, (∀ i < 4*m, g i < 4*m) →
+      ∃ a : Frame Key State, a.link = edge g (4*m-1) ∧
+      Repairs g (4*m-1) q M a W k R ∧
+      (∃ D : Machine.Discipline M (fun z => z = tag g z.1 ∧ z.1 < 4*m),
+        ∀ x, x = tag g x.1 ∧ x.1 < 4*m → D.safe (a.localState x)) ∧
+      ∀ x < 4*m, x % 4 < 2 → view (snapshot g (4*m-1) q M a) (tag g x) ∈ codes) :
+    (4*m) ^ (m+1) ≤ codes.length := by
+  let idx := fun i : Nat => i + 2*(i/2)
+  let s := (List.range (2*m)).map idx
+  have nd : s.Nodup := by
+    unfold s List.Nodup
+    rw [List.pairwise_map]
+    exact List.nodup_range.imp (by intro i j h; unfold idx; omega)
+  have good : ∀ x ∈ s, x < 4*m ∧ x % 4 < 2 := by
+    intro x h
+    obtain ⟨i,hi,rfl⟩ := List.mem_map.mp h
+    simp only [idx,List.mem_range] at *
+    omega
+  refine Count.viewBound (by omega : 0 < 4*m) codes s nd (by simp [s]) pos
+    (fun x h => (good x h).1) (readKey M R) ?_
+  intro g hg
+  obtain ⟨a,links,repair,⟨D,safe⟩,cap⟩ := runs g hg
+  refine ⟨fun x => view (snapshot g (4*m-1) q M a) (tag g x),
+    fun x h => cap x (good x h).1 (good x h).2, ?_, fun _ _ => .inl rfl, ?_⟩
+  · intro x hx i _ b hit
+    have ok : (i,b) = tag g i := by
+      rcases hit with self | other
+      · change (i,b) = (x,g x) at self
+        simp only [Prod.mk.injEq] at self
+        simp [tag,self.1,self.2]
+      · refine (Machine.exposedInput D a safe ?_ (schedule g (4*m-1) q (fun _ => True)).live
+          ?_ q R (tag g x) (i,b) ⟨rfl,(good x hx).1⟩ other).1
+        · rw [links]
+          rintro _ _ ⟨_,j,_,rfl,_,bound,_⟩
+          exact ⟨rfl,show j < 4*m by omega⟩
+        · intro _ z h
+          have bound : z.1 ≤ 4*m-1 := h.2.1
+          exact ⟨h.1,by omega⟩
+    exact congrArg Prod.snd ok
+  · intro x hx y hy ne
+    obtain ⟨ax,bx⟩ := good x hx
+    obtain ⟨ay,by'⟩ := good y hy
+    exact (pairs g (4*m-1) q M a hq hk repair (by omega) (by omega) bx by' ne).imp
+      Or.inr Or.inr
+
 end Mesh.S2.Calls.Labels
