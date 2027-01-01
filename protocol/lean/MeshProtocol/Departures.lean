@@ -68,4 +68,61 @@ def fromBudget {Id : Type} {w : World Id} {edges : Nat → Id → Id → Prop}
     simp only [List.length_append, List.length_map, List.length_range', block, inside, self] at count
     by_cases h : f a < v ∧ v ≤ f a+d <;> simp [h] at count ⊢ <;> omega
 
+/-- A bridge relay must survive two transitions. A clique of 2k+1 candidates
+alone can disappear in two waves when W = 1. Include one opposite endpoint
+as an observer, not a candidate. The bridge construction must supply these
+edges from its internal band and retained crossings, even during turnover. -/
+theorem relaySurvives {Id : Type} {w : World Id} {edges : Nat → Id → Id → Prop}
+    {W k t : Nat} (pos : 0 < W) (budget : w.Budget edges W k)
+    (pool : List Id) (other : Id) (outside : other ∉ pool)
+    (unique : pool.Nodup) (size : 2*k < pool.length)
+    (online : ∀ x ∈ other :: pool, w.live t x)
+    (clique : ∀ u, t ≤ u → u ≤ t+1 → ∀ x ∈ other :: pool, ∀ y ∈ other :: pool,
+      x ≠ y → w.live u x → w.live u y → edges u x y) :
+    ∃ b ∈ pool, w.live (t+2) b := by
+  classical
+  apply Classical.byContradiction
+  intro none
+  have gone : ∀ b ∈ pool, ¬ w.live (t+2) b := fun b hb h => none ⟨b,hb,h⟩
+  have witness : ∃ v ∈ other :: pool, w.live (t+1) v ∧
+      (v = other ∨ ¬ w.live (t+1) other) := by
+    by_cases h : w.live (t+1) other
+    · exact ⟨other, by simp, h, Or.inl rfl⟩
+    obtain ⟨lost, cap, pay⟩ := budget other t
+    by_cases some : ∃ v ∈ pool, w.live (t+1) v
+    · obtain ⟨v,hv,lv⟩ := some
+      exact ⟨v, by simp [hv], lv, Or.inr h⟩
+    have sub : pool ⊆ lost := by
+      intro b hb
+      have m : b ∈ other :: pool := by simp [hb]
+      have lo := online other (by simp)
+      exact pay t (by omega) (by omega) b lo
+        (clique t (by omega) (by omega) other (by simp) b m
+          (fun eq => outside (eq.symm ▸ hb)) lo (online b m)) (online b m)
+        (fun l => some ⟨b,hb,l⟩)
+    have := unique.length_le_of_subset sub
+    omega
+  obtain ⟨v,hv,lv,choice⟩ := witness
+  obtain ⟨first,c₁,p₁⟩ := budget v t
+  obtain ⟨second,c₂,p₂⟩ := budget v (t+1)
+  have sub : other :: pool ⊆ v :: (first ++ second) := by
+    intro b hb
+    rw [List.mem_cons, List.mem_append]
+    by_cases eq : b = v
+    · exact Or.inl eq
+    right
+    by_cases lb : w.live (t+1) b
+    · have mem : b ∈ pool := (List.mem_cons.mp hb).resolve_left (by
+        intro same
+        subst b
+        exact eq (choice.resolve_right (fun h => h lb)).symm)
+      exact Or.inr (p₂ (t+1) (by omega) (by omega) b lv
+        (clique (t+1) (by omega) (by omega) v hv b hb (Ne.symm eq) lv lb) lb (gone b mem))
+    exact Or.inl (p₁ t (by omega) (by omega) b (online v hv)
+      (clique t (by omega) (by omega) v hv b hb (Ne.symm eq) (online v hv) (online b hb))
+      (online b hb) lb)
+  have count := (List.nodup_cons.mpr ⟨outside, unique⟩).length_le_of_subset sub
+  simp only [List.length_cons, List.length_append] at count
+  omega
+
 end Mesh.Band
