@@ -161,6 +161,17 @@ def combinedStep (e : Nat → Nat → Nat → Prop) (ns calls : Nat → Nat → 
   let dial := fun a b => b ∈ calls u a ∨ b ∈ propose u a ∧ b ∉ archive a
   keep x y ∧ keep y x ∧ (e u x y ∨ dial x y ∨ dial y x)
 
+/-- Skip bridge calls to current peers. A closure veto cannot be undone by
+redialing, and otherwise the old edge already suffices. Internal repair
+intents remain unchanged because they also govern retention. -/
+theorem skipLinked {x y u : Nat} (calls propose retain : Nat → Nat → List Nat)
+    (archive : Nat → List Nat) (linked : Nat → Nat → List Nat)
+    (left : y ∈ linked u x ↔ e u x y) (right : x ∈ linked u y ↔ e u x y) :
+    combinedStep e ns calls archive
+      (fun v a => (propose v a).filter fun b => b ∉ linked v a) retain u r x y ↔
+    combinedStep e ns calls archive propose retain u r x y := by
+  by_cases old : e u x y <;> simp [combinedStep, left, right, old]
+
 /-- A repair target is on the caller's side even if it has since left.
 Both IDs came from one sender's internal list at the same snapshot. -/
 theorem localTarget (group : Nat → Bool)

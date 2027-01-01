@@ -12,7 +12,8 @@ def near(ids, u, d):
     return front(ids - {u}, u, d)
 
 
-def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None):
+def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None,
+        costs=None):
     p, q = 7*k+1, 2*k+1
     r, h = 2*p, 2*p+k
     sides = [set(range(i, 2*n, 2)) for i in range(2)]
@@ -125,6 +126,9 @@ def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None
                     for _, _, targets in dial[u]:
                         other[u].update(targets)
 
+        proposed = sum(map(len, other.values()))
+        for u in live:
+            other[u] -= cross[u]
         # Count attempted work before departures, including stale targets.
         for side in sides:
             partners = {u for u in side & live if cross[u] or other[u]}
@@ -170,10 +174,24 @@ def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None
             new_in[u] = edges & (inside[u] | calls[u])
             new_out[u] = edges - new_in[u]
             marks[u] = {(j, v) for j, v in jumps[u] if v in edges}
+        successful = sum(len(other[u] & live) for u in live)
+        fresh = {(u, v) for u in live for v in new_out[u] - cross[u]}
+        delivered = {(u, v) for u in live for v in other[u] & live}
+        assert fresh == delivered | {(v, u) for u, v in delivered}
+        opened = len(fresh) // 2
+        assert opened <= successful <= 2 * opened
+        if costs is not None:
+            costs[t] = proposed, sum(map(len, other.values())), successful, opened
         inside, cross, jumps = new_in, new_out, pending
 
 
 def test_joint():
+    # A proposal can refer to an existing link or to a departed target.
+    costs = {}
+    assert run(4, 1, 1, {4: {4}}, costs=costs) is not None
+    assert costs[2] == (32, 32, 32, 16)
+    assert costs[5] == (28, 4, 0, 0)
+    assert costs[6] == (24, 0, 0, 0)
     # With no losses, forwarding to all three local IDs would exceed two.
     assert run(3, 0, 1, {}) is not None
     # Search all extra pairs at the protection boundary, including cross losses.
