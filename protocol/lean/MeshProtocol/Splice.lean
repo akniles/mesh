@@ -1864,5 +1864,69 @@ theorem History.reserves [DecidableEq α] {rev : α → List α} {rel : α → �
     · exact merged (.inl xa) (.inr yc)
     · exact merged (.inr xc) (.inl ya)
 
+private theorem prepend {G : α → α → Prop} {x y z : α} (e : G x y)
+    (p : Mesh.Path G y z) : Mesh.Path G x z := by
+  induction p with
+  | here => exact .step .here e
+  | step _ edge ih => exact .step ih edge
+
+open Classical in
+/-- Cross the old order in either direction using only links still open at
+one snapshot. A full forward block cannot have disappeared. -/
+theorem spanPaths (c : CycleRows w E t H h row xs) (pos : 0 < W)
+    (budget : w.Budget E W k) (hold : Hold w E t) (n : Nat) (hn : n < 5)
+    (wide : n*k < h) (i j : Nat) (a : i < xs.length) (b : j < xs.length)
+    (le : i ≤ j) (u : w.live (t+n) xs[i]) (v : w.live (t+n) xs[j]) :
+    Mesh.Path (E (t+n)) xs[i] xs[j] ∧ Mesh.Path (E (t+n)) xs[j] xs[i] := by
+  by_cases same : i = j
+  · subst j; exact ⟨.here,.here⟩
+  have next : ∃ d, ∃ hd : d < xs.length, i < d ∧ d ≤ j ∧ d ≤ i+h ∧ w.live (t+n) xs[d] := by
+    by_cases close : j ≤ i+h
+    · exact ⟨j,b,by omega,Nat.le_refl j,close,v⟩
+    let block := (xs.drop (i+1)).take h
+    have locate : ∀ y ∈ block, ∃ d, ∃ hd : d < xs.length, i < d ∧ d ≤ i+h ∧ xs[d] = y := by
+      intro y hy
+      obtain ⟨r, hr, eq⟩ := List.mem_iff_getElem.mp hy
+      unfold block at eq hr
+      rw [List.getElem_take, List.getElem_drop] at eq
+      rw [List.length_take, List.length_drop] at hr
+      exact ⟨i+1+r,by omega,by omega,by omega,eq⟩
+    have sub : block.Sublist xs := (List.take_sublist _ _).trans (List.drop_sublist _ _)
+    have count := starLoss pos budget xs[i] block (c.unique.sublist sub) u
+      (fun y hy => c.live y (sub.subset hy)) (by
+        intro r hr y hy _ alive
+        obtain ⟨d,hd,lt,near,rfl⟩ := locate y hy
+        exact hold.untilSwitch (c.ahead i d a hd lt near) r (by omega) (w.earlier (by omega) u) alive)
+    have len : block.length = h := by simp only [block,List.length_take,List.length_drop]; omega
+    rw [len] at count
+    have nonempty : 0 < (block.filter fun y => decide (w.live (t+n) y)).length := by omega
+    obtain ⟨y,hy⟩ := List.exists_mem_of_ne_nil _ (List.ne_nil_of_length_pos nonempty)
+    obtain ⟨mem,alive⟩ := List.mem_filter.mp hy
+    obtain ⟨d,hd,lt,near,rfl⟩ := locate y mem
+    exact ⟨d,hd,lt,by omega,near,of_decide_eq_true alive⟩
+  obtain ⟨d,hd,lt,bound,near,alive⟩ := next
+  have edge := c.ahead i d a hd lt near
+  obtain ⟨fw,bw⟩ := spanPaths c pos budget hold n hn wide d j hd b bound alive v
+  exact ⟨prepend (hold.untilSwitch edge n hn u alive) fw,
+    .step bw (hold.untilSwitch (c.symm _ _ edge) n hn alive u)⟩
+termination_by j-i
+
+/-- All surviving pairs already joined at the boundary have simultaneous
+ordinary paths, including on the last snapshot before the next switch. -/
+theorem History.paths [DecidableEq α] {rev : α → List α} {rel : α → α → Prop}
+    (run : History w E H t row rev rel) (pos : 0 < W) (budget : w.Budget E W k)
+    (width : 25*k+1 ≤ H) (hold : Hold w E t) (n : Nat) (hn : n < 5)
+    (x y : α) (hx : w.live (t+n) x) (hy : w.live (t+n) y) (joined : rel x y) :
+    Mesh.Path (E (t+n)) x y := by
+  obtain ⟨parts,p,eq⟩ := run.reserves pos budget width rfl
+  obtain ⟨s,hs,xs',ys'⟩ := (eq x y (w.earlier (by omega) hx) (w.earlier (by omega) hy)).mpr joined
+  obtain ⟨i,a,rfl⟩ := List.mem_iff_getElem.mp xs'
+  obtain ⟨j,b,rfl⟩ := List.mem_iff_getElem.mp ys'
+  have wide : n*k < H-10*k := by have := Nat.mul_le_mul_right k (show n ≤ 4 by omega); omega
+  have paths := (p.installed s hs).1.spanPaths pos budget hold n hn wide
+  by_cases le : i ≤ j
+  · exact (paths i j a b le hx hy).1
+  · exact (paths j i b a (by omega) hy hx).2
+
 end CycleRows
 end MeshProtocol.Splice
