@@ -1764,5 +1764,105 @@ theorem Partition.founding [DecidableEq α] {parts : List α → Prop}
   refine ⟨f, b, fun x hx y => ?_⟩
   simp only [← ef x hx y, ← eb x (List.mem_reverse.mpr hx) y, or_self]
 
+def together (parts : List α → Prop) (x y : α) : Prop :=
+  ∃ s, parts s ∧ x ∈ s ∧ y ∈ s
+
+def unite (rel : α → α → Prop) (z r x y : α) : Prop :=
+  rel x y ∨ (rel x z ∧ rel y r) ∨ (rel x r ∧ rel y z)
+
+/-- History tracks obligations independently of the cyclic orders. Departed
+IDs may remain in this relation; only surviving pairs need installed rows. -/
+inductive History [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α → Prop) (H : Nat) :
+    Nat → (α → List α) → (α → List α) → (α → α → Prop) → Prop where
+  | start (ids : α → List α) (groups : List α → Prop)
+      (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+      (init : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+        ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, E 0 x y ↔ y ∈ s ∧ y ≠ x)
+      (online : ∀ x y, E 0 x y → w.live 0 x) :
+      History w E H 0 (fun x => foundingRow x (ids x))
+        (fun x => foundingRow x (ids x).reverse) (together groups)
+  | advance {t row rev rel} (prior : History w E H t row rev rel)
+      (q : Quiet w E t) (f b : α → List α) (out : α → α → Prop)
+      (event : (f = plan w E t H row ∧ b = plan w E t H rev ∧ out = rel) ∨
+        ∃ z r, ∃ mail : α → List (Packet α), ¬rel z r ∧ w.live (t+5) z ∧ w.live (t+5) r ∧
+          (∀ y p, p ∈ (mail y : List (Packet α)) ↔
+            repeatMail w E (t+3) (repeatMail w E (t+2) (fun x p =>
+              exchange w t H z r (plan w E t H row r) (plan w E t H rev r) x p ∨
+              exchange w t H r z (plan w E t H row z) (plan w E t H rev z) x p)) y p) ∧
+          f = (fun x => readMail H false x (plan w E t H row x) (mail x)) ∧
+          b = (fun x => readMail H true x (plan w E t H rev x) (mail x)) ∧ out = unite rel z r)
+      (choose linked : α → α → Bool)
+      (targets : ∀ x y, choose x y = true ↔ y ∈ f x ∨ y ∈ b x)
+      (actual : ∀ x y, linked x y = true ↔ E (t+5) x y)
+      (symm : ∀ x y, E (t+5) x y → E (t+5) y x)
+      (step : ∀ x, w.live (t+5) x → ∀ y, linked x y = switchLink (decide (E (t+4) x y))
+        (decide (w.live (t+5) y)) (choose x y) (choose y x)) :
+      History w E H (t+5) (fun x => (f x).filter (linked x))
+        (fun x => (b x).filter (linked x)) out
+
+private theorem filteredTogether (parts : List α → Prop) (keep : α → Bool)
+    {x y : α} (hx : keep x) (hy : keep y) :
+    together (fun u => ∃ s : List α, parts s ∧ u = s.filter keep) x y ↔ together parts x y := by
+  constructor
+  · rintro ⟨_, ⟨s, hs, rfl⟩, a, b⟩
+    exact ⟨s, hs, (List.mem_filter.mp a).1, (List.mem_filter.mp b).1⟩
+  · rintro ⟨s, hs, a, b⟩
+    exact ⟨_, ⟨s, hs, rfl⟩, List.mem_filter.mpr ⟨a, hx⟩, List.mem_filter.mpr ⟨b, hy⟩⟩
+
+/-- One budget on the entire edge trace, including every previous switch. -/
+theorem History.reserves [DecidableEq α] {rev : α → List α} {rel : α → α → Prop}
+    (run : History w E H t row rev rel) (pos : 0 < W) (budget : w.Budget E W k)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k) :
+    ∃ parts, Partition w E t H h row rev parts ∧
+      ∀ x y, w.live t x → w.live t y → (together parts x y ↔ rel x y) := by
+  induction run with
+  | start ids groups cv init on =>
+    exact ⟨groups, Partition.founding ids (by omega) cv init on, fun _ _ _ _ => Iff.rfl⟩
+  | @advance t row rev rel prior q f b out event choose linked targets actual symm step ih =>
+    obtain ⟨parts, p, eq⟩ := ih
+    let keep := fun x => decide (w.live (t+5) x)
+    rcases event with ⟨rfl, rfl, rfl⟩ | ⟨z, r, mail, diff, hz, hr, recv, fw, bw, rfl⟩
+    · refine ⟨_, p.refresh pos budget q.hold width radius choose targets linked actual symm step, ?_⟩
+      intro x y hx hy
+      exact (filteredTogether parts keep (decide_eq_true hx) (decide_eq_true hy)).trans
+        (eq x y (w.earlier (by omega) hx) (w.earlier (by omega) hy))
+    have old := fun x (hx : w.live (t+5) x) => w.earlier (show t ≤ t+5 by omega) hx
+    have distinct : ∀ s, parts s → z ∈ s → r ∉ s := fun s hs a c =>
+      diff ((eq z r (old z hz) (old r hr)).mp ⟨s, hs, a, c⟩)
+    obtain ⟨a,c,m,ha,za,hc,rc,mem,next⟩ := p.merge distinct hz hr pos budget q width radius
+      mail recv fw bw choose targets linked actual symm step
+    refine ⟨_, next, ?_⟩
+    intro x y hx hy
+    have atPart : ∀ d, parts d → ∀ u ∈ d, w.live (t+5) u → ∀ v, w.live (t+5) v →
+        (rel v u ↔ v ∈ d) := by
+      intro d hd u hu lu v lv
+      rw [← eq v u (old v lv) (old u lu)]
+      constructor
+      · rintro ⟨s, hs, vs, us⟩
+        rwa [← p.separate s hs d hd u us hu]
+      · exact fun hv => ⟨d,hd,hv,hu⟩
+    rw [filteredTogether _ keep (decide_eq_true hx) (decide_eq_true hy), unite,
+      ← eq x y (old x hx) (old y hy), atPart a ha z za hz x hx, atPart c hc r rc hr y hy,
+      atPart c hc r rc hr x hx, atPart a ha z za hz y hy]
+    constructor
+    · rintro ⟨s, rfl | hs, xs, ys⟩
+      · rcases (mem x).mp xs with xa | xc <;> rcases (mem y).mp ys with ya | yc
+        · exact .inl ⟨a, ha, xa, ya⟩
+        · exact .inr (.inl ⟨xa,yc⟩)
+        · exact .inr (.inr ⟨xc,ya⟩)
+        · exact .inl ⟨c,hc,xc,yc⟩
+      · exact .inl ⟨s,hs.1,xs,ys⟩
+    have merged : x ∈ a ∨ x ∈ c → y ∈ a ∨ y ∈ c →
+        together (fun s => s = m ∨ parts s ∧ s ≠ a ∧ s ≠ c) x y :=
+      fun u v => ⟨m,.inl rfl,(mem x).mpr u,(mem y).mpr v⟩
+    rintro (⟨s,hs,xs,ys⟩ | ⟨xa,yc⟩ | ⟨xc,ya⟩)
+    · by_cases sa : s = a
+      · subst s; exact merged (.inl xs) (.inl ys)
+      by_cases sc : s = c
+      · subst s; exact merged (.inr xs) (.inr ys)
+      exact ⟨s,.inr ⟨hs,sa,sc⟩,xs,ys⟩
+    · exact merged (.inl xa) (.inr yc)
+    · exact merged (.inr xc) (.inl ya)
+
 end CycleRows
 end MeshProtocol.Splice
