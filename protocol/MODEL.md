@@ -4,13 +4,11 @@ Start with a working network. Devices can leave together, even while the remaini
 
 ## Starting conditions
 
-Each network is a finite, nonempty set of devices with unique, permanent IDs. Its initial links form any connected, undirected graph without loops or duplicate edges. Even a chain or a single device is a valid starting point. This prevents a solution from assuming a convenient layout.
+Fix a positive group size `m` independent of the eventual network size. Start with any finite number of disjoint groups of `m` friends. Within each group everyone knows everyone else's permanent, unique ID. We also assume that each pair already has an open two-way link. Friendship alone would not imply this transport condition.
 
-Each device starts with its own ID and those of its neighbors. There is no directory, size estimate, traffic in flight or way to guess another ID. A device can call any known ID directly. This separates discovery from address resolution and NAT traversal. Knowing an ID does not tell the caller whether its owner is online.
+There are no other known IDs, links or transfers in flight. There is no directory, global size estimate or ID guessing. A device can call any known ID directly, without knowing whether its owner is online.
 
-During preparation, devices use the same communication rules as in operation, without departures or introductions. Preparation can take longer on a longer chain because information travels one link per round.
-
-The protocol must specify a readiness condition on the current graph and finite local states. Every preparation must reach it in finite time and stay ready while waiting. The original links must be in place, neighbor records accurate and no transfers pending. Devices need not detect readiness. Operation starts at round zero from **any** such reachable state, with memory intact. This rules out handing devices a complete directory for free.
+Larger networks arise only through introductions and departures. For sequential growth, either input to an introduction can be the result of earlier merges. A new introduction may start at the previous deadline. Preserve actual links, local state, pending obligations and loss histories. There is no free rebuilding phase. Only the founding groups start as complete graphs.
 
 ## One round
 
@@ -38,12 +36,12 @@ For each choice of `W` and `k`, fix the local rules, readiness condition, introd
 
 For each pair, start with a snapshot `a` at which it has a path. For **every** `s ≥ a` where both devices stay online through `s + R`, they must have a path at least once in the inclusive interval `[s, s + R]`. With `R = 0` they must always have a path. With `R = 2`, three consecutive disconnected snapshots violate the rule. Different pairs need not recover at the same instant.
 
-- **Within a network**, `a = 0`. An introduction does not suspend this guarantee.
-- **Between networks**, start two disjoint networks independently, with no shared contacts. At any round `c`, one device from each side gets a temporary two-way channel. Both stay online through the deadline `D = c + T`. They can send in rounds `c` through `D − 1`, with last delivery at `D`. The channel reveals no IDs automatically and never counts as an ordinary link. This gives the networks a chance to exchange information without assuming a permanent bridge.
+- **Within a founding group**, `a = 0`. An introduction does not suspend this guarantee.
+- **Between networks**, take two networks with disjoint histories, each grown from one or more founding groups. At any round `c`, one device from each side gets a temporary two-way channel. Both stay online through the deadline `D = c + T`. They can send in rounds `c` through `D − 1`, with last delivery at `D`. The channel reveals no IDs automatically and never counts as an ordinary link. This gives the networks a chance to exchange information without assuming a permanent bridge.
 - For every cross-network pair still online at `D`, there must be a suitable `a` in `[c, D]`. Check all recovery windows from that `a`, including those crossing the deadline. The introducers can leave on the next transition subject to the same departure limit. Losing both is allowed for any topology if `k ≥ 2` and there are no other departures.
 
 ## What makes a solution practical?
 
 A path across a long chain meets the connectivity rule but can be slow. A complete graph gives short routes but forces each device to maintain a link to every other device. Compare the longest shortest path after stabilization with the busiest device’s memory, active links, incoming and outgoing calls, traffic and computation. Measure preparation, normal operation and repair separately: a cheap average can hide an unmanageable burst.
 
-Growth bounded by a fixed power of the logarithm of network size is a useful target, not a condition for correctness. A larger address book may be worthwhile if it saves calls. Count the cost of refreshing it and of using stale entries, and report the initial link count separately because the input itself can be dense.
+Growth bounded by a fixed power of the logarithm of network size is a useful target, not a condition for correctness. A larger address book may be worthwhile if it saves calls. Count the cost of refreshing it and of using stale entries, and report the initial link count separately to distinguish the fixed founding cost from later growth.

@@ -18,6 +18,8 @@ Both time limits must be independent of network size. The [network model](MODEL.
 
 ## How the two-round solution works
 
+The proof below covers one merge given complete ID lists on each side. A fixed group of mutual friends with direct links already has that information. For repeated merges, the protocol must establish what the next merge needs from the state it actually reached.
+
 The simplest solution is called **Flood**. Before departures begin, devices pass the IDs they know to their neighbors. Eventually each device knows every ID in its own network. This preparation can take longer in a larger network.
 
 Once prepared, every device calls every other ID it knows in each round and accepts incoming calls. It also sends its list of IDs over existing links.
@@ -27,7 +29,9 @@ Once prepared, every device calls every other ID it knows in each round and acce
 
 If the introducers leave in the next round, the other devices can already call one another. There is no gap in connectivity. The proof needs the introducers to stay through the second round, but does not otherwise limit how many devices can leave.
 
-## Why the first departure can be expensive
+## What changes if the initial graph is arbitrary?
+
+The chain below is a comparison case, not an allowed founding group. Its lower bound would apply to growing networks only with a separate argument showing that the required state and failures are reachable.
 
 Suppose the ready network is a chain of `N` devices and the loss limit is at least two. Any subset can leave in the first round: even a departing device has at most two neighbors to lose. No later rewiring can change this if nobody else leaves.
 

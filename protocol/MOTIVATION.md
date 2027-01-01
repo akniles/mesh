@@ -36,10 +36,9 @@ These assumptions define which failures the guarantee covers. They are not claim
 
 | Assumption | Reason |
 | --- | --- |
-| Start with any finite, nonempty connected graph, including a chain or a single device. | Completely isolated groups with no shared contacts cannot discover each other without outside help. Requiring a well-connected starting layout would give the protocol part of the solution. |
-| Give each device a unique, stable ID and only its own and its neighbors’ IDs initially. No directory, guessed IDs, network size or pending transfers. | Stable names let peers reuse learned contacts. The other restrictions make the protocol account for where information comes from rather than assuming a membership service or a hidden bootstrap message. |
-| Allow a quiet preparation period using the same communication rules. Its length may depend on size. | Information can travel only one existing link per round. On a long chain, a middle device could otherwise leave before either side learned how to contact the other. |
-| Reach readiness in finite time and stay ready. Start from any reachable ready state with the original graph, accurate neighbor records, finite local memory and no unfinished transfers. | This rules out a free directory, extra links or a lucky start time. Readiness describes what preparation achieved; devices need not know when the entire network is ready. |
+| Start with a fixed number of mutual friends per group. Give each pair an open link. | A small group can connect directly at a cost that does not grow with the eventual network. This tests how a network grows rather than how it repairs an arbitrary inherited topology. |
+| Give each device a stable, unique ID and only its group’s IDs. No directory, guessed IDs, global size or pending transfers. | Devices can reuse learned contacts, but must discover outsiders through actual communication. |
+| Allow merged networks to merge again without resetting state or deadlines. | A single merge of two fixed groups tests only a bounded size. Rebuilding every time would hide the cost of growth and erase recent losses. |
 
 ### Communication and departures
 
@@ -56,7 +55,7 @@ The last rule affects comparisons. If a device loses two peers but was connected
 
 ### Joining two networks
 
-The networks prepare independently and share no IDs or links. One temporary two-way channel opens at an arbitrary round. This tests whether one encounter suffices without a common directory or a second introduction. The channel can carry messages but reveals no IDs automatically and never counts as a path. Otherwise the introduction itself could pass the test.
+Networks grow independently and share no IDs or links before they meet. One temporary two-way channel opens at an arbitrary round. This tests whether one encounter suffices without a common directory or a second introduction. The channel can carry messages but reveals no IDs automatically and never counts as a path. Otherwise the introduction itself could pass the test.
 
 Both introducers stay through the deadline so that the protocol has a chance to exchange information. If either could disappear before the first delivery, the two sides could remain indistinguishable from networks that never met. Protection for the entire interval is a simplifying assumption, not a proven minimum. After the deadline the usual departure limit applies.
 
@@ -79,6 +78,6 @@ Measure the resources separately:
 - **Open links and call attempts.** Accepting ten calls can still require processing thousands of incoming requests. Count outgoing attempts and failed retries too.
 - **Memory and update traffic.** A linear archive of IDs may be affordable if it rarely changes. Refreshing the entire archive every round or repeatedly calling stale entries may not be.
 - **Bytes and computation.** A single message can carry a full membership list. Counting messages hides both bandwidth and the work of processing that list.
-- **Initial, steady and peak costs.** Report inherited links separately: the input can already be a star. Measure preparation, merging and repair as well as quiet operation, since a burst can exhaust a device exactly when recovery matters.
+- **Initial, steady and peak costs.** Separate the fixed cost of founding a group from the cost of later introductions. Measure preparation, merging and repair as well as quiet operation, since a burst can exhaust a device exactly when recovery matters.
 
 [The two-round Flood solution](README.md#how-the-two-round-solution-works) shows that the timing guarantees are compatible when resources are unlimited. The open question is which costs can be reduced together while preserving those guarantees.
