@@ -160,4 +160,67 @@ theorem replyBound {w : Mesh.World α} {E : Nat → α → α → Prop}
     simp only [List.length_append, List.length_cons, List.length_nil]
     omega
 
+/-- Scan from the far end. Silent entries before the chosen sender stay
+in the order; silent entries beyond it are replaced by the sender's view. -/
+def scan [DecidableEq α] (x : α) (mail : α → Option (List α)) : List α → Option (List α)
+  | [] => none
+  | y :: ys => match scan x mail ys with
+    | some zs => some (y :: zs)
+    | none => (mail y).map fun zs => y :: zs.takeWhile (· != x)
+
+private theorem quiet [DecidableEq α] (x : α) (mail : α → Option (List α))
+    (xs : List α) (silent : ∀ y ∈ xs, ¬ (mail y).isSome) : scan x mail xs = none := by
+  induction xs with
+  | nil => rfl
+  | cons y ys ih =>
+    simp at silent
+    simp [scan, ih (by simpa using silent.2), silent.1]
+
+private theorem chosen [DecidableEq α] (x : α) (mail : α → Option (List α))
+    (pre : List α) (y : α) (tail packet : List α) (got : mail y = some packet)
+    (silent : ∀ z ∈ tail, ¬ (mail z).isSome) :
+    scan x mail (pre ++ y :: tail) = some ((pre ++ [y]) ++ packet.takeWhile (· != x)) := by
+  induction pre with
+  | nil => simp [scan, quiet x mail tail silent, got]
+  | cons z zs ih => simp [scan, ih]
+
+open Classical in
+/-- One exchange suffices to plan the full horizon in the epoch-start order.
+`row` is local state in one direction; `suffix` is only a proof witness.
+Each linked survivor sends its own prefix in that direction. -/
+theorem refresh [DecidableEq α] {w : Mesh.World α} {E : Nat → α → α → Prop}
+    {W k t H h : Nat} (pos : 0 < W) (budget : w.Budget E W k)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (x : α) (row suffix : List α) (unique : row.Nodup) (fresh : x ∉ row ++ suffix)
+    (coverage : suffix = [] ∨ h ≤ row.length) (reader : w.live (t+1) x)
+    (linked : ∀ y ∈ row, w.live t y ∧ E t x y)
+    (mail : α → Option (List α))
+    (exchange : ∀ pre y tail, row = pre ++ y :: tail →
+      ∃ b ≥ h, mail y = if w.live (t+1) y then
+        some ((tail ++ suffix ++ x :: pre).take b) else none) :
+    ((scan x mail row).getD row).take H = (row ++ suffix).take H := by
+  classical
+  have delivery (y : α) (hy : y ∈ row) (alive : w.live (t+1) y) : (mail y).isSome := by
+    obtain ⟨pre, tail, eq⟩ := List.append_of_mem hy
+    obtain ⟨_, _, msg⟩ := exchange pre y tail eq
+    simp [msg, alive]
+  rcases replyBound pos budget x row unique reader linked (fun y => (mail y).isSome) delivery with
+    ⟨silent, small⟩ | ⟨pre, y, tail, eq, got, silent, bound⟩
+  · have empty : suffix = [] := coverage.resolve_right (by omega)
+    simp [quiet x mail row silent, empty]
+  obtain ⟨b, hb, msg⟩ := exchange pre y tail eq
+  split at msg
+  · rw [eq, chosen x mail pre y tail _ msg silent, Option.getD_some]
+    have clean : x ∉ tail ++ suffix := by simp [eq] at fresh; simp [fresh]
+    have order : row ++ suffix = (pre ++ [y]) ++ (tail ++ suffix) := by simp [eq]
+    rw [eq] at order
+    rw [order]
+    rcases coverage with empty | long
+    · have enough : (tail ++ suffix).length ≤ b := by
+        simp [eq] at bound
+        simp [empty]; omega
+      rw [stopAtSelf x _ _ _ clean, List.take_of_length_le enough]
+    · exact extendView x _ _ _ H h k b width radius (by omega) hb clean
+  · simp [msg] at got
+
 end MeshProtocol.Splice
