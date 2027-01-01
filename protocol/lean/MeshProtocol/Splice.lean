@@ -475,4 +475,45 @@ theorem spliceReserve {w : Mesh.World α} {E : Nat → α → α → Prop}
   simp only [List.filter_append, List.length_append] at a ⊢
   omega
 
+theorem Piece.take {w : Mesh.World α} {E : Nat → α → α → Prop} {t h : Nat}
+    {x : α} {arc : List α} (p : Piece w E t h x arc) (n : Nat) :
+    Piece w E t h x (arc.take n) := by
+  refine ⟨p.unique.sublist (List.take_sublist _ _), p.reader,
+    fun y hy => p.start y (List.mem_of_mem_take hy), ?_, ?_⟩
+  · intro y hy
+    rw [List.take_take, Nat.min_comm, ← List.take_take] at hy
+    exact p.near y (List.mem_of_mem_take hy)
+  intro i j a b ij ji
+  rw [List.length_take] at a b
+  simp only [List.getElem_take]
+  exact p.band i j (by omega) (by omega) ij ji
+
+open Classical in
+/-- The two original orders suffice for reserve accounting. The device
+uses only truncated plans, even when the remote segment fits entirely. -/
+theorem insertedReserve {w : Mesh.World α} {E : Nat → α → α → Prop}
+    {W k t H h : Nat} (pos : 0 < W) (budget : w.Budget E W k) (keep : Hold w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (x z : α) (pre remote post : List α) (linked : α → Bool)
+    (home : Piece w E t h x (pre ++ post)) (away : Piece w E t h z remote)
+    (links : ∀ y ∈ insertAtCut H pre.length ((pre ++ post).take H) (remote.take H),
+      linked y = decide (w.live (t+5) y)) :
+    Covers H h ((insertAtCut H pre.length ((pre ++ post).take H) (remote.take H)).filter linked)
+      ((pre ++ remote ++ post).filter fun y => decide (w.live (t+5) y)) := by
+  rw [exactView pre post remote H H (by omega)] at links ⊢
+  let rest := H - pre.length - remote.length
+  have localPart : Piece w E t h x (pre.take H ++ post.take rest) := by
+    have p := home.take (min H pre.length + rest)
+    rw [List.take_append, show min H pre.length + rest - pre.length = rest by
+      unfold rest; omega] at p
+    by_cases small : H ≤ pre.length
+    · rw [show min H pre.length + rest = H by unfold rest; omega] at p
+      exact p
+    rw [List.take_of_length_le (show pre.length ≤ min H pre.length + rest by omega)] at p
+    rw [List.take_of_length_le (by omega : pre.length ≤ H)]
+    exact p
+  refine spliceReserve pos budget keep width radius x z _ (pre.take H) _ (post.take rest)
+    linked ?_ localPart (away.take (H - pre.length)) links
+  simp only [List.append_assoc, List.take_append, rest]
+
 end MeshProtocol.Splice
