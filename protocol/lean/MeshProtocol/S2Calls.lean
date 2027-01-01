@@ -209,5 +209,38 @@ theorem budget (n W k : Nat) (hk : 1 ≤ k) (retain : Nat → Prop) :
     exact List.mem_singleton.mpr (by omega)
   · exact ⟨[], Nat.zero_le _, fun z e l g => (h ⟨z, e, l, g⟩).elim⟩
 
+def solos (n W x : Nat) := (plan n W (· = x)).live
+
+/-- Only test the protocol on admissible two-wave inputs. -/
+structure Repairs (M : Machine Nat State) (init : Frame Nat State) (n W k R : Nat) : Prop where
+  initial : init.link = adj n
+  symmetric : ∀ keep, (plan n W keep).Budget (line n) W k →
+    ∀ t x y, (M.trace init (plan n W keep).live).edge t x y →
+      (M.trace init (plan n W keep).live).edge t y x
+  window : ∀ keep, (plan n W keep).Budget (line n) W k → ∀ j x y,
+    (plan n W keep).live (j+R) x → (plan n W keep).live (j+R) y →
+    ∃ i, j ≤ i ∧ i ≤ j+R ∧ Path ((M.trace init (plan n W keep).live).edge i) x y
+
+/-- One fixed row per candidate, independent of the other endpoint. -/
+theorem Repairs.cover {M : Machine Nat State} {init : Frame Nat State} {n W k R x y : Nat}
+    (h : Repairs M init n W k R) (hk : 1 ≤ k)
+    (hx : x ≤ n) (hy : y ≤ n) (sx : x % 4 < 2) (sy : y % 4 < 2)
+    (ne : x ≠ y) (far : ¬adj n x y) :
+    recorded M.rule (M.rows init (solos n W)) (W+1+R) x y ∨
+    recorded M.rule (M.rows init (solos n W)) (W+1+R) y x := by
+  let keep := fun z => z = x ∨ z = y
+  have ok := budget n W k hk keep
+  refine M.runCover init (plan n W keep).live (solos n W) (Nat.succ_pos W) ne
+    (by rw [h.initial]; exact far) (fun t => h.symmetric keep ok t y x) ?_ ?_ ?_
+    (h.window keep ok (W+1) x y ⟨hx, .inr sx, .inr (.inl rfl)⟩
+      ⟨hy, .inr sy, .inr (.inr rfl)⟩)
+  · intro t ht z hz
+    exact hz.2.2.resolve_left (by omega)
+  · intro z _ t ht
+    funext a
+    simp [solos, plan, show t ≤ W by omega]
+  · intro z t ht a ha
+    exact ha.2.2.resolve_left (by omega)
+
 end Waves
 end Mesh.S2.Calls
