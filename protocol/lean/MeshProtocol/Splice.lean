@@ -1475,5 +1475,79 @@ theorem outsidePlans [DecidableEq α] {rev : α → List α} (merged : List α)
   rw [a.emptyInbox ar links q send (fun z hz p hp => apart z hz (sources z p hp)) mail received y hy]
   exact ⟨rfl, rfl⟩
 
+/-- The two stored directions and all actual incident edges, including
+those to peers outside the cycle. The order itself is a proof witness. -/
+def Band (w : Mesh.World α) (E : Nat → α → α → Prop) (t H h : Nat)
+    (row rev : α → List α) (s : List α) : Prop :=
+  CycleRows w E t H h row s ∧ CycleRows w E t H h rev s.reverse ∧
+    ∀ x ∈ s, ∀ y, E t x y ↔ y ∈ row x ∨ y ∈ rev x
+
+/-- One splice and all concurrent independent renewals. The same mailbox,
+switch and loss history serve every cycle, even one losing all its members. -/
+theorem epochCover [DecidableEq α] {rev b : α → List α} {z r : α}
+    (a : Band w E t H h row rev (u ++ [z])) (c : Band w E t H h row rev (v ++ [r]))
+    (src : w.live (t+5) z) (other : w.live (t+5) r)
+    (unique : ((u ++ [z]) ++ (v ++ [r])).Nodup)
+    (rest : List α → Prop)
+    (apart : ∀ s, rest s → (∀ y ∈ s, y ∉ (u ++ [z]) ++ (v ++ [r])) ∧ Band w E t H h row rev s)
+    (cover : ∀ x, w.live t x → x ∉ (u ++ [z]) ++ (v ++ [r]) → ∃ s, rest s ∧ x ∈ s)
+    (pos : 0 < W) (budget : w.Budget E W k) (q : Quiet w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (mail : α → List (Packet α))
+    (received : ∀ y p, p ∈ mail y ↔
+      repeatMail w E (t+3) (repeatMail w E (t+2) (fun x p =>
+        exchange w t H z r (plan w E t H row r) (plan w E t H rev r) x p ∨
+        exchange w t H r z (plan w E t H row z) (plan w E t H rev z) x p)) y p)
+    (forward : f = fun x => readMail H false x (plan w E t H row x) (mail x))
+    (backward : b = fun x => readMail H true x (plan w E t H rev x) (mail x))
+    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ y ∈ f x ∨ y ∈ b x)
+    (linked : α → α → Bool) (actual : ∀ x y, linked x y = true ↔ E (t+5) x y)
+    (symm : ∀ x y, E (t+5) x y → E (t+5) y x)
+    (step : ∀ x, w.live (t+5) x → ∀ y, linked x y = switchLink (decide (E (t+4) x y))
+      (decide (w.live (t+5) y)) (choose x y) (choose y x)) :
+    let next := fun (d : α → List α) x => (d x).filter (linked x)
+    let family := fun s => s = (u ++ [z]) ++ (v ++ [r]) ∨ rest s
+    let survivors := fun s : List α => s.filter fun x => decide (w.live (t+5) x)
+    (∀ s, family s → Band w E (t+5) H h (next f) (next b) (survivors s)) ∧
+    ∀ x, w.live (t+5) x → ∃ s, family s ∧ x ∈ survivors s := by
+  subst f b
+  intro next family survivors
+  let m := (u ++ [z]) ++ (v ++ [r])
+  let send := fun x p => exchange w t H z r (plan w E t H row r) (plan w E t H rev r) x p ∨
+    exchange w t H r z (plan w E t H row z) (plan w E t H rev z) x p
+  have sources : ∀ x p, send x p → x ∈ m := by
+    rintro x p (h₁ | h₂)
+    · simp [m, h₁.1]
+    · simp [m, h₂.1]
+  have links : ∀ y ∈ m, ∀ x, E t y x ↔ x ∈ row y ∨ x ∈ rev y := by
+    intro y hy
+    exact (List.mem_append.mp hy).elim (a.2.2 y) (c.2.2 y)
+  have plans := mergedPlans a.1 a.2.1 c.1 c.2.1 links unique pos budget q width radius src other
+    (alive := fun x => decide (w.live (t+5) x))
+    (fun _ hx => w.earlier (by omega) (of_decide_eq_true hx)) mail received
+  have out := outsidePlans (row := row) (rev := rev) m pos budget q width radius send sources
+    mail received (by
+      intro x hx ex
+      obtain ⟨s, hs, mem⟩ := cover x hx ex
+      exact ⟨s, mem, apart s hs⟩)
+  constructor
+  · rintro s (rfl | hs)
+    · exact mergedBand a.1 a.2.1 c.1 c.2.1 src other unique pos budget q.hold width radius
+        plans out choose targets linked actual symm step
+    obtain ⟨sep, d, dr, edges⟩ := apart s hs
+    refine renewalBand d dr pos budget q.hold width radius ?_ ?_ choose targets linked actual symm step
+    · intro x hx _
+      rw [d.emptyInbox dr edges q send (fun y hy p hp => sep y hy (sources y p hp)) mail received x hx]
+      exact ⟨rfl, rfl⟩
+    intro x hx _
+    by_cases mem : x ∈ m
+    · exact ⟨m, mem, unique, plans⟩
+    exact out x hx mem
+  intro x hx
+  by_cases mem : x ∈ m
+  · exact ⟨m, .inl rfl, List.mem_filter.mpr ⟨mem, decide_eq_true hx⟩⟩
+  obtain ⟨s, hs, hxs⟩ := cover x (w.earlier (by omega) hx) mem
+  exact ⟨s, .inr hs, List.mem_filter.mpr ⟨hxs, decide_eq_true hx⟩⟩
+
 end CycleRows
 end MeshProtocol.Splice
