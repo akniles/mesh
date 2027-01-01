@@ -151,6 +151,27 @@ def repairStep (e : Nat → Nat → Nat → Prop) (ns calls : Nat → Nat → Li
   let keep := fun a b => ¬ e u a b ∨ b ∈ packet r a (ns u a) ∨ b ∈ calls u a
   keep x y ∧ keep y x ∧ (e u x y ∨ y ∈ calls u x ∨ x ∈ calls u y)
 
+/-- Reuse the prepared directory to reject misrouted bridge proposals before
+calling. This variant still pays linear storage. The bridge policy chooses
+which external links to retain; it cannot veto an internal repair. -/
+def combinedStep (e : Nat → Nat → Nat → Prop) (ns calls : Nat → Nat → List Nat)
+    (archive : Nat → List Nat) (propose retain : Nat → Nat → List Nat) (u r x y : Nat) :=
+  let keep := fun a b => ¬ e u a b ∨
+    if b ∈ ns u a then b ∈ packet r a (ns u a) ∨ b ∈ calls u a else b ∈ retain u a
+  let dial := fun a b => b ∈ calls u a ∨ b ∈ propose u a ∧ b ∉ archive a
+  keep x y ∧ keep y x ∧ (e u x y ∨ dial x y ∨ dial y x)
+
+private theorem projectKeep (cur : Accurate s e ns) {x y : Nat}
+    (sx : side x) (sy : side y) (lx : w.live t x) (ly : w.live t y)
+    (sym : e t x y → e t y x) (p q : Prop) :
+    (¬ e t x y ∨ if y ∈ ns t x then p else q) ↔ (¬ e t x y ∨ p) := by
+  by_cases edge : e t x y
+  · obtain ⟨i, hi, rfl⟩ := (s.members x).mpr ⟨sx, lx⟩
+    obtain ⟨j, hj, rfl⟩ := (s.members y).mpr ⟨sy, ly⟩
+    have mem := ((cur i hi).2 _).mpr ⟨j, hj, rfl, edge, sym edge⟩
+    simp [mem]
+  · simp [edge]
+
 /-- Track both sides together. No packet purity or list accuracy is
 assumed after the first two snapshots of the repair pipeline. -/
 theorem maintain {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
@@ -166,8 +187,11 @@ theorem maintain {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
     (record : ∀ u ≥ t, ∀ x, w.live (u+2) x →
       ns (u+2) x = classify (links (u+2) x) (ns (u+1) x) (calls (u+1) x))
     (simple : ∀ u ≥ t, ∀ x, ¬ e (u+2) x x)
-    (run : ∀ u ≥ t, ∀ x y, group x = group y → w.live (u+2) x → w.live (u+2) y →
-      x ≠ y → (e (u+2) x y ↔ repairStep e ns calls (u+1) r x y)) :
+    (archive : Nat → List Nat) (propose retain : Nat → Nat → List Nat)
+    (known : ∀ x y, w.live t x → w.live t y → group x = group y → y ∈ archive x)
+    (sym : ∀ u ≥ t, ∀ x y, e (u+1) x y → e (u+1) y x)
+    (run : ∀ u ≥ t, ∀ x y, w.live (u+2) x → w.live (u+2) y →
+      x ≠ y → (e (u+2) x y ↔ combinedStep e ns calls archive propose retain (u+1) r x y)) :
     ∀ d, ∀ b : Bool, ∃ a : Roster w (fun x => group x = b) (t+d),
       Sorted a ∧ Accurate a e ns ∧ Accurate a.next e ns ∧
       covers (a.graph e) a.n r ∧ covers (a.next.graph e) a.next.n r := by
@@ -195,8 +219,14 @@ theorem maintain {W k : Nat} (pos : 0 < W) (budget : w.Budget e W k)
     have step : ∀ x y, group x = b → group y = b → w.live (t+d+2) x →
         w.live (t+d+2) y → x ≠ y → (e (t+d+2) x y ↔ update w e ns (t+d) r x y) := by
       intro x y hx hy lx ly ne
-      rw [run _ ge x y (hx.trans hy.symm) lx ly ne]
-      simp only [repairStep, update, dial x y lx, dial y x ly]
+      have xy := known x y (w.earlier (by omega) lx) (w.earlier (by omega) ly) (hx.trans hy.symm)
+      have yx := known y x (w.earlier (by omega) ly) (w.earlier (by omega) lx) (hy.trans hx.symm)
+      have px := projectKeep cur hx hy (w.earlier (by omega) lx) (w.earlier (by omega) ly)
+        (sym _ ge x y)
+      have py := projectKeep cur hy hx (w.earlier (by omega) ly) (w.earlier (by omega) lx)
+        (sym _ ge y x)
+      rw [run _ ge x y lx ly ne]
+      simp [combinedStep, px, py, xy, yx, update, dial x y lx, dial y x ly]
     refine ⟨a.next, ord.next, cur, ?_, now, installed ord acc cur pos budget wide old now step⟩
     exact classifyNext cur same (links _) (calls _)
       (fun x _ => observe _ ge x) (fun x y _ => dial x y)
