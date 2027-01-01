@@ -79,4 +79,88 @@ theorem prepared : ∃ b, ∀ t ≥ b, G.Ready t := by
   exact ⟨b, fun t ht z => ⟨G.sound hu, hb t ht z⟩⟩
 
 end Net
+
+structure State (Id : Type) where
+  knows : Id → Id → Prop
+  edge : Id → Id → Prop
+
+def Net.start (G : Net Id) (t : Nat) : State Id :=
+  ⟨fun u z => u ∈ G.nodes ∧ G.prep t u z, G.edge⟩
+
+def State.union (a b : State Id) : State Id :=
+  ⟨fun u z => a.knows u z ∨ b.knows u z, fun u v => a.edge u v ∨ b.edge u v⟩
+
+structure World (Id : Type) where
+  live : Nat → Id → Prop
+  earlier : ∀ {i j u}, i ≤ j → live j u → live i u
+  channel : Nat → Id → Id → Prop
+
+def State.call (s : State Id) (u v : Id) := u ≠ v ∧ s.knows u v
+
+namespace World
+variable (w : World Id) (s : State Id)
+
+/-- Only delivery and installation test survival. The caller uses the old snapshot. -/
+def next (i : Nat) (a : State Id) : State Id where
+  knows u z := w.live (i+1) u ∧ (a.knows u z ∨ ∃ v, w.live (i+1) v ∧
+    (((a.edge v u ∨ w.channel i v u) ∧ a.knows v z) ∨ (a.call v u ∧ z = v)))
+  edge u v := w.live (i+1) u ∧ w.live (i+1) v ∧
+    (a.edge u v ∨ a.call u v ∨ a.call v u)
+
+def run : Nat → State Id
+  | 0 => s
+  | i+1 => w.next i (run i)
+
+variable {w s} {i j : Nat} {u v z : Id}
+
+theorem keep (ij : i ≤ j) (hu : w.live j u) (h : (w.run s i).knows u z) :
+    (w.run s j).knows u z := by
+  induction j with
+  | zero =>
+    obtain rfl : i = 0 := by omega
+    exact h
+  | succ j ih =>
+    by_cases e : i = j+1
+    · subst i; exact h
+    · exact ⟨hu, Or.inl (ih (by omega) (w.earlier (by omega) hu))⟩
+
+theorem deliver (hu : w.live (i+1) u) (hv : w.live (i+1) v)
+    (e : (w.run s i).edge u v ∨ w.channel i u v) (h : (w.run s i).knows u z) :
+    (w.run s (i+1)).knows v z :=
+  ⟨hv, Or.inr ⟨u, hu, Or.inl ⟨e, h⟩⟩⟩
+
+theorem install (hu : w.live (i+1) u) (hv : w.live (i+1) v) (ne : u ≠ v)
+    (h : (w.run s i).knows u v) : (w.run s (i+1)).edge u v :=
+  ⟨hu, hv, Or.inr (Or.inl ⟨ne, h⟩)⟩
+
+/-- Inclusion, not equality: the same lemma works during a merger. -/
+structure Side (s : State Id) (G : Net Id) : Prop where
+  lists : ∀ {u v}, u ∈ G.nodes → v ∈ G.nodes → s.knows u v
+  edges : ∀ {u v}, G.edge u v → s.edge u v
+
+variable {G : Net Id}
+
+theorem sideStart {t : Nat} (h : G.Ready t) : Side (G.start t) G :=
+  ⟨fun {_ _} hu hv => ⟨hu, (h _ hu _).mpr hv⟩, fun e => e⟩
+
+theorem Side.direct (a : Side s G) (mu : u ∈ G.nodes) (mv : v ∈ G.nodes)
+    (hu : w.live (i+1) u) (hv : w.live (i+1) v) (ne : u ≠ v) :
+    (w.run s (i+1)).edge u v :=
+  install hu hv ne (keep (Nat.zero_le i) (w.earlier (Nat.le_succ i) hu) (a.lists mu mv))
+
+theorem Side.internal (a : Side s G) (mu : u ∈ G.nodes) (mv : v ∈ G.nodes)
+    (hu : w.live i u) (hv : w.live i v) : Path (w.run s i).edge u v := by
+  cases i with
+  | zero =>
+    have lift {x y} (p : Path G.edge x y) : Path s.edge x y := by
+      induction p with
+      | here => exact .here
+      | step _ e ih => exact .step ih (a.edges e)
+    exact lift (G.connected mu mv)
+  | succ i =>
+    by_cases ne : u = v
+    · subst v; exact .here
+    · exact .step .here (a.direct mu mv hu hv ne)
+
+end World
 end Mesh.S2
