@@ -266,18 +266,24 @@ theorem merge {p q : Nat} (ra : A.Ready p) (rb : B.Ready q)
     ab.windows a b 0, ba.windows b a 0⟩
 /-- A cover of length ≤ k counts distinct lost original neighbours, even
     if the input enumeration repeats an ID. No liveness test on the observer. -/
-def Budget (w : World Id) (G : Net Id) (W k : Nat) :=
+def ArchivedBudget (w : World Id) (G : Net Id) (W k : Nat) :=
   ∀ v ∈ G.nodes, ∀ b : Nat, ∃ lost : List Id, lost.length ≤ k ∧
     ∀ z, G.edge v z → w.live b z → ¬ w.live (b+W) z → z ∈ lost
+
+/-- One cover for the entire window. Without returns each ID exits at most once. -/
+def Budget (w : World Id) (E : Nat → Id → Id → Prop) (W k : Nat) :=
+  ∀ v b, ∃ lost : List Id, lost.length ≤ k ∧
+    ∀ i, b ≤ i → i < b+W → ∀ z, w.live i v → E i v z →
+      w.live i z → ¬ w.live (i+1) z → z ∈ lost
 
 def stable (nodes : List Id) : World Id where
   live _ u := u ∈ nodes
   earlier _ h := h
   channel _ _ _ := False
 
-theorem stableBudget (nodes : List Id) (G : Net Id) (W k : Nat) :
-    (stable nodes).Budget G W k := fun _ _ _ =>
-  ⟨[], Nat.zero_le _, fun _ _ h n => False.elim (n h)⟩
+theorem stableBudget (nodes : List Id) (E : Nat → Id → Id → Prop) (W k : Nat) :
+    (stable nodes).Budget E W k := fun _ _ =>
+  ⟨[], Nat.zero_le _, fun _ _ _ _ _ _ h n => False.elim (n h)⟩
 
 /-- The two mediators disappear together at D+1; everyone else stays. -/
 def exit (A B : Net Id) (x y : Id) (c : Nat) : World Id :=
@@ -288,33 +294,25 @@ def exit (A B : Net Id) (x y : Id) (c : Nat) : World Id :=
       exact ⟨h.1, h.2.imp_left (fun le => Nat.le_trans ij le)⟩
     channel := fun _ _ _ => False } x y c
 
-theorem exitBudget (sep : ∀ z ∈ A.nodes, z ∉ B.nodes) (mx : x ∈ A.nodes)
-    (my : y ∈ B.nodes) (c W k : Nat) (hk : 1 ≤ k) :
-    (exit A B x y c).Budget A W k ∧ (exit A B x y c).Budget B W k := by
-  constructor
-  · intro v _ b
-    refine ⟨[x], hk, ?_⟩
-    intro z e _ gone
-    have m := (A.ends e).2.1
-    by_cases h : z = x
-    · simp [h]
-    · exact False.elim (gone ⟨Or.inl m, Or.inr ⟨h, fun eq => sep z m (eq.symm ▸ my)⟩⟩)
-  · intro v _ b
-    refine ⟨[y], hk, ?_⟩
-    intro z e _ gone
-    have m := (B.ends e).2.1
-    by_cases h : z = y
-    · simp [h]
-    · exact False.elim (gone ⟨Or.inr m, Or.inr ⟨fun eq => sep z (eq.symm ▸ mx) m, h⟩⟩)
+theorem exitBudget (E : Nat → Id → Id → Prop) (c W k : Nat) (hk : 2 ≤ k) :
+    (exit A B x y c).Budget E W k := by
+  intro v b
+  refine ⟨[x,y], hk, ?_⟩
+  intro i _ _ z _ _ alive gone
+  by_cases hx : z = x
+  · simp [hx]
+  by_cases hy : z = y
+  · simp [hy]
+  exact False.elim (gone ⟨alive.1, Or.inr ⟨hx,hy⟩⟩)
 
 /-- The survivor edge and both absences hold on the very schedule whose budgets we check. -/
 theorem exitWitness (sep : ∀ z ∈ A.nodes, z ∉ B.nodes) (mx : x ∈ A.nodes)
     (my : y ∈ B.nodes) (mu : u ∈ A.nodes) (mv : v ∈ B.nodes) (ux : u ≠ x) (vy : v ≠ y)
-    (c W k : Nat) (hk : 1 ≤ k) :
+    (c W k : Nat) (hk : 2 ≤ k) :
     ∃ p q, A.Ready p ∧ B.Ready q ∧
       let r := exit A B x y c
       let init := (A.start p).union (B.start q)
-      r.Budget A W k ∧ r.Budget B W k ∧ r.live (c+2) x ∧ r.live (c+2) y ∧
+      r.Budget (fun i => (r.run init i).edge) W k ∧ r.live (c+2) x ∧ r.live (c+2) y ∧
       ¬ r.live (c+3) x ∧ ¬ r.live (c+3) y ∧ (r.run init (c+3)).edge u v := by
   obtain ⟨p, hp⟩ := A.prepared
   obtain ⟨q, hq⟩ := B.prepared
@@ -327,8 +325,7 @@ theorem exitWitness (sep : ∀ z ∈ A.nodes, z ∉ B.nodes) (mx : x ∈ A.nodes
   have h : Contact r A B x y c :=
     ⟨mx, my, ⟨Or.inl mx, Or.inl (Nat.le_refl _)⟩, ⟨Or.inr my, Or.inl (Nat.le_refl _)⟩,
       (Nat.le_refl _), by omega, Or.inr ⟨rfl, rfl⟩⟩
-  obtain ⟨ba, bb⟩ := exitBudget sep mx my c W k hk
-  refine ⟨p, q, ra, rb, ba, bb, h.hx, h.hy, ?_, ?_, h.afterDeadline a b (Nat.le_refl _) mu mv ?_ ?_ ?_⟩
+  refine ⟨p, q, ra, rb, exitBudget _ c W k hk, h.hx, h.hy, ?_, ?_, h.afterDeadline a b (Nat.le_refl _) mu mv ?_ ?_ ?_⟩
   · exact fun l => l.2.elim (by omega) (fun n => n.1 rfl)
   · exact fun l => l.2.elim (by omega) (fun n => n.2 rfl)
   · exact ⟨Or.inl mu, Or.inr ⟨ux, fun e => sep u mu (e.symm ▸ my)⟩⟩

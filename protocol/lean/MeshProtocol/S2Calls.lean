@@ -241,7 +241,7 @@ def plan (n W : Nat) (retain : Nat → Prop) : World Nat where
 
 /-- Even a departed observer loses at most one original neighbour per window. -/
 theorem budget (n W k : Nat) (hk : 1 ≤ k) (retain : Nat → Prop) :
-    (plan n W retain).Budget (line n) W k := by
+    (plan n W retain).ArchivedBudget (line n) W k := by
   intro v _ b
   let loss := fun z => (line n).edge v z ∧ (plan n W retain).live b z ∧
     ¬(plan n W retain).live (b+W) z
@@ -259,10 +259,10 @@ def solos (n W x : Nat) := (plan n W (· = x)).live
 /-- Only test the protocol on admissible two-wave inputs. -/
 structure Repairs (M : Machine Nat State) (init : Frame Nat State) (n W k R : Nat) : Prop where
   initial : init.link = adj n
-  symmetric : ∀ keep, (plan n W keep).Budget (line n) W k →
+  symmetric : ∀ keep, (plan n W keep).ArchivedBudget (line n) W k →
     ∀ t x y, (M.trace init (plan n W keep).live).edge t x y →
       (M.trace init (plan n W keep).live).edge t y x
-  window : ∀ keep, (plan n W keep).Budget (line n) W k → ∀ j x y,
+  window : ∀ keep, (plan n W keep).ArchivedBudget (line n) W k → ∀ j x y,
     (plan n W keep).live (j+R) x → (plan n W keep).live (j+R) y →
     ∃ i, j ≤ i ∧ i ≤ j+R ∧ Path ((M.trace init (plan n W keep).live).edge i) x y
 
@@ -371,7 +371,7 @@ theorem Repairs.lowerBound {M : Machine Nat State} {init : Frame Nat State} {m W
 theorem latePairs {M : Machine Nat State} {init : Frame Nat State} {n W k R q x y : Nat}
     (hk : 1 ≤ k) (hq : W ≤ q)
     (hx : x ≤ n) (hy : y ≤ n) (sx : x % 4 < 2) (sy : y % 4 < 2) (ne : x ≠ y)
-    (repair : ∀ keep, (plan n q keep).Budget (line n) W k →
+    (repair : ∀ keep, (plan n q keep).ArchivedBudget (line n) W k →
       (∀ t, (M.trace init (plan n q keep).live).edge t y x →
         (M.trace init (plan n q keep).live).edge t x y) ∧
       ((plan n q keep).live (q+1+R) x → (plan n q keep).live (q+1+R) y →
@@ -379,7 +379,7 @@ theorem latePairs {M : Machine Nat State} {init : Frame Nat State} {n W k R q x 
     let f := M.run init (plan n W (fun _ => True)).live q
     M.exposes f R x y ∨ M.exposes f R y x := by
   let keep := fun z => z = x ∨ z = y
-  have ok : (plan n q keep).Budget (line n) W k := by
+  have ok : (plan n q keep).ArchivedBudget (line n) W k := by
     intro v hv b
     obtain ⟨l, cap, mem⟩ := budget n q k hk keep v hv b
     exact ⟨l, cap, fun z e a gone => mem z e a fun alive =>

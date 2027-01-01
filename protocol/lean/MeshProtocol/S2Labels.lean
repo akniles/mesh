@@ -37,7 +37,7 @@ def schedule (keep : Nat → Prop) : World Key where
   channel _ _ _ := False
 
 theorem allowed {W k : Nat} (hq : W ≤ q) (hk : 1 ≤ k) (keep : Nat → Prop) :
-    (schedule f n q keep).Budget (network f n) W k := by
+    (schedule f n q keep).ArchivedBudget (network f n) W k := by
   intro v hv b
   obtain ⟨i,hi,rfl⟩ := List.mem_map.mp hv
   obtain ⟨l,cap,mem⟩ := budget n q k hk keep i hi b
@@ -53,7 +53,7 @@ variable {State : Type} (M : Machine Key State) (init : Frame Key State)
 
 def snapshot := M.run init (schedule f n q (fun _ => True)).live q
 
-def Repairs (W k R : Nat) := ∀ keep, (schedule f n q keep).Budget (network f n) W k →
+def Repairs (W k R : Nat) := ∀ keep, (schedule f n q keep).ArchivedBudget (network f n) W k →
   let r := M.trace init (schedule f n q keep).live
   (∀ t x y, r.edge t y x → r.edge t x y) ∧
   (∀ x y, (schedule f n q keep).live (q+1+R) x → (schedule f n q keep).live (q+1+R) y →
