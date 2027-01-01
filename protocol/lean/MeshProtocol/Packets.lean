@@ -537,4 +537,67 @@ theorem relayPacket (pos : 0 < W) (budget : w.Budget e W k) (positive : 0 < k)
   exact localOffer ord.next later second middle hi hj (by unfold AtFront at f ⊢; omega)
     g width (simple _)
 
+/-- A sender on the frontier cannot expand the set of bridge endpoints.
+A remote candidate has a full half-frontier ahead of it in the packet. -/
+theorem offerFront (ord : Sorted s) (acc : Accurate s e ns)
+    (band : covers (s.graph e) s.n r) {i cut p z x : Nat}
+    (bound : cut ≤ s.n) (splitAtID : ∀ a, a < s.n → (s.name a ≤ z ↔ a < cut))
+    (hi : i < s.n) (a : AtFront cut p i) (width : 2*p ≤ r+1)
+    (noLoop : ¬ e t (s.name i) (s.name i))
+    (mem : x ∈ offer z p (s.name i :: packet r (s.name i) (ns t (s.name i)))) :
+    ∃ j, j < s.n ∧ s.name j = x ∧ AtFront cut p j := by
+  have rank : ∃ j, j < s.n ∧ s.name j = x := by
+    rcases List.mem_cons.mp (List.mem_filter.mp mem).1 with eq|h
+    · exact ⟨i,hi,eq.symm⟩
+    obtain ⟨j,hj,eq,_⟩ := ((acc i hi).2 _).mp (List.mem_filter.mp h).1
+    exact ⟨j,hj,eq⟩
+  obtain ⟨j,hj,rfl⟩ := rank
+  refine ⟨j,hj,rfl,?_⟩
+  apply Classical.byContradiction
+  intro far
+  let block := List.range' (if j < cut then cut-p else cut) p
+  have bounds : ∀ d ∈ block, d < s.n ∧ AtFront cut p d ∧
+      (j < d ∧ d < cut ∨ cut ≤ d ∧ d < j) := by
+    intro d hd
+    obtain ⟨l,hl,eq⟩ := List.mem_range'.mp hd
+    unfold AtFront at far ⊢
+    simp at eq; split at eq <;> omega
+  have nd : (block.map s.name).Nodup := by
+    apply List.pairwise_map.mpr
+    exact List.Pairwise.imp_of_mem (fun {b d} hb hd ne eq =>
+      ne (s.unique b d (bounds b hb).1 (bounds d hd).1 eq))
+      (show block.Nodup from List.nodup_range')
+  let ids := s.name i :: packet r (s.name i) (ns t (s.name i))
+  have sub : block.map s.name ⊆ ids.filter (closer z (s.name j)) := by
+    intro v hv
+    obtain ⟨d,hd,rfl⟩ := List.mem_map.mp hv
+    obtain ⟨valid,front,between⟩ := bounds d hd
+    have packetMem := localOffer ord acc band splitAtID hi valid a front width noLoop
+    refine List.mem_filter.mpr ⟨(List.mem_filter.mp packetMem).1,decide_eq_true ?_⟩
+    rcases between with l|u
+    · exact .inl ⟨ord _ _ l.1 valid,(splitAtID d valid).mpr l.2⟩
+    · have := splitAtID d valid
+      exact .inr ⟨by omega,ord _ _ u.2 hj⟩
+  have len := nd.length_le_of_subset sub
+  simp only [List.length_map,block,List.length_range'] at len
+  exact Nat.not_lt_of_ge len (of_decide_eq_true (List.mem_filter.mp mem).2)
+
+/-- Retention needs no expiry for frontier membership: surviving endpoints
+only move closer to the same ID cut, even if its owner leaves. -/
+theorem frontNext {cut fresh p z j : Nat} (c : fresh ≤ s.next.n)
+    (before : ∀ i, i < s.n → (s.name i ≤ z ↔ i < cut))
+    (afterID : ∀ i, i < s.next.n → (s.next.name i ≤ z ↔ i < fresh))
+    (hj : j < s.next.n) (old : AtFront cut p (s.back j)) : AtFront fresh p j := by
+  have same : ∀ i, i < s.next.n → (s.back i < cut ↔ i < fresh) := by
+    intro i hi
+    exact (before _ (s.bound i hi)).symm.trans (afterID i hi)
+  unfold AtFront at old ⊢
+  by_cases low : j < fresh
+  · have last := (same (fresh-1) (by omega)).mpr (by omega)
+    have gap := s.contract j (fresh-1) (by omega) (show fresh-1 < s.next.n by omega)
+    omega
+  · have first := same fresh (by omega)
+    have gap := s.contract fresh j (by omega) hj
+    omega
+
 end Mesh.Band.Roster
