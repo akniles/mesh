@@ -126,6 +126,47 @@ theorem continuous
 def seed (links : α → α → Prop) (ids : α → List α) : Boundary α :=
   ⟨links, fun x => foundingRow x (ids x), fun x => foundingRow x (ids x).reverse⟩
 
+open Classical in
+/-- Even outside the loss budget, a receiver can implement collection by
+reading its own rows in order and skipping missing transmissions. An extra
+link from an unsolicited call need not appear in those rows. -/
+theorem localCollection {links : α → α → Prop} {ids : α → List α}
+    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+    (cliques : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, links x y → w.live 0 x)
+    (slots : Nat → Option (α × α)) (n i : Nat) (hi : i < 4)
+    (boxes : α → List (Packet α)) (y : α) (hy : w.live (5*n+i+1) y) :
+    let s := run w H slots (seed links ids) n
+    let E := trace w H slots (seed links ids)
+    collect (fun x => decide (w.live (5*n+i+1) x)) s.front s.back boxes y =
+      (((y :: (s.front y ++ s.back y)).filter fun x =>
+        decide (w.live (5*n+i+1) x ∧ (x = y ∨ E (5*n+i) y x))).flatMap boxes).eraseDups := by
+  classical
+  intro s E
+  have sound : ∀ x, x ∈ s.front y ∨ x ∈ s.back y → E (5*n) y x := by
+    intro x h
+    unfold E
+    rw [boundary]
+    cases n with
+    | zero =>
+      have a := Partition.founding (w := w) (E := fun _ => links) ids (Nat.le_refl H)
+        cover cliques online
+      obtain ⟨l,hl,m⟩ := a.cover y (w.earlier (by omega) hy)
+      exact ((a.installed l hl).2.2 y m x).mpr h
+    | succ n =>
+      rcases h with h | h <;> exact (List.mem_filter.mp h).2
+  simp only [collect, hy, decide_true, ite_true]
+  congr 2
+  apply List.filter_congr
+  intro x mem
+  simp only [List.mem_cons, List.mem_append] at mem
+  apply Bool.eq_iff_iff.mpr
+  simp only [decide_eq_true_eq]
+  refine ⟨fun hx => ⟨hx, mem.imp_right fun h => ?_⟩, And.left⟩
+  exact (quiet w H slots (seed links ids) n).hold.untilSwitch (sound x h) i
+    (by omega) (w.earlier (by omega) hy) (w.earlier (by omega) hx)
+
 /-- From cliques and globally sequential round events, without supplying a
 history or an epoch schedule. The same trace pays for every loss window. -/
 theorem sequentialPaths {links : α → α → Prop} {ids : α → List α}
