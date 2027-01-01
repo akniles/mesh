@@ -164,4 +164,50 @@ theorem runCover (hd : 0 < d) (hne : u ≠ v) (off : ¬init.link u v)
     (M.soloRun init L A (pre v (.inr rfl)) (one v)) window
 
 end Machine
+
+namespace Waves
+
+def adj (n i j : Nat) := i ≤ n ∧ j ≤ n ∧ (i+1 = j ∨ j+1 = i)
+
+def line (n : Nat) : Net Nat where
+  nodes := List.range (n+1)
+  inhabited := by simp
+  edge := adj n
+  ends := by simp only [adj, List.mem_range]; intros; omega
+  flip := by unfold adj; intros; omega
+  connected := by
+    intro u v hu hv
+    simp only [List.mem_range] at hu hv
+    induction v with
+    | zero =>
+      suffices ∀ j ≤ u, Path (adj n) u (u-j) by simpa using this u (by omega)
+      intro j hj
+      induction j with
+      | zero => exact .here
+      | succ j ih => exact .step (ih (by omega)) (by unfold adj; omega)
+    | succ v ih => exact .step (ih (by omega)) (by unfold adj; omega)
+
+def plan (n W : Nat) (retain : Nat → Prop) : World Nat where
+  live t z := z ≤ n ∧ (t = 0 ∨ z % 4 < 2) ∧ (t ≤ W ∨ retain z)
+  earlier := by
+    intro i j u le h
+    exact ⟨h.1, h.2.1.imp_left (by omega), h.2.2.imp_left (by omega)⟩
+  channel _ _ _ := False
+
+/-- Even a departed observer loses at most one original neighbour per window. -/
+theorem budget (n W k : Nat) (hk : 1 ≤ k) (retain : Nat → Prop) :
+    (plan n W retain).Budget (line n) W k := by
+  intro v _ b
+  let loss := fun z => (line n).edge v z ∧ (plan n W retain).live b z ∧
+    ¬(plan n W retain).live (b+W) z
+  by_cases h : ∃ z, loss z
+  · obtain ⟨z, hz⟩ := h
+    refine ⟨[z], hk, ?_⟩
+    intro y e l g
+    have hy : loss y := ⟨e, l, g⟩
+    simp only [loss, line, adj, plan] at hz hy
+    exact List.mem_singleton.mpr (by omega)
+  · exact ⟨[], Nat.zero_le _, fun z e l g => (h ⟨z, e, l, g⟩).elim⟩
+
+end Waves
 end Mesh.S2.Calls
