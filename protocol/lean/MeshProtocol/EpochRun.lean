@@ -75,5 +75,52 @@ theorem realizes (n : Nat) :
 theorem boundary (n : Nat) : trace w H slots init (5*n) = (run w H slots init n).links := by
   exact within w H slots init n 0 (by decide)
 
+variable {w H slots init} {groups : List α → Prop} {W k : Nat}
+
+/-- The schedule separates the two groups before each introduction.
+The loss limit is tested on the recursively computed links, not on a
+chosen witness graph or on the lists used to request those links. -/
+theorem history
+    (base : History w (trace w H slots init) H groups slots 0 init.front init.back (together groups))
+    (events : ∀ n z r, slots n = some (z,r) → ¬required groups slots n z r ∧
+      w.live (5*n+5) z ∧ w.live (5*n+5) r)
+    (pos : 0 < W) (budget : w.Budget (trace w H slots init) W k)
+    (width : 25*k+1 ≤ H) (n : Nat) :
+    History w (trace w H slots init) H groups slots (5*n)
+      (run w H slots init n).front (run w H slots init n).back (required groups slots n) := by
+  induction n with
+  | zero => exact base
+  | succ n ih =>
+    have eq := boundary w H slots init (n+1)
+    rw [realizes, Nat.mul_succ] at eq ⊢
+    have q := quiet w H slots init n
+    have div : 5*n/5 = n := by omega
+    cases e : slots n with
+    | none =>
+      simp only [required, step, div, e] at eq ⊢
+      apply ih.renewStep q (div.symm ▸ e : slots (5*n/5) = none)
+      rw [eq]
+      intros; rfl
+    | some p =>
+      obtain ⟨z,r⟩ := p
+      obtain ⟨sep,hz,hr⟩ := events n z r e
+      simp only [required, step, div, e] at eq ⊢
+      apply ih.spliceStep pos budget width q (show slots (5*n/5) = some (z,r) by rw [div,e]) sep hz hr
+      rw [eq]
+      intros; rfl
+
+/-- No terminal horizon: the latest switch already counts at its own snapshot. -/
+theorem continuous
+    (base : History w (trace w H slots init) H groups slots 0 init.front init.back (together groups))
+    (events : ∀ n z r, slots n = some (z,r) → ¬required groups slots n z r ∧
+      w.live (5*n+5) z ∧ w.live (5*n+5) r)
+    (pos : 0 < W) (budget : w.Budget (trace w H slots init) W k)
+    (width : 25*k+1 ≤ H) (s : Nat) (x y : α) (hx : w.live s x) (hy : w.live s y)
+    (joined : required groups slots (s/5) x y) : Mesh.Path (trace w H slots init s) x y := by
+  have h := history base events pos budget width (s/5)
+  have t : 5*(s/5)+s%5 = s := by omega
+  simpa only [t] using h.paths pos budget width (quiet w H slots init (s/5)).hold
+    (s%5) (by omega) x y (by rwa [t]) (by rwa [t]) joined
+
 end Boundary
 end MeshProtocol.Splice.CycleRows
