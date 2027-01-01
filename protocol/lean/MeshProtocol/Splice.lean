@@ -802,4 +802,46 @@ theorem fromRows [DecidableEq α] {W k : Nat} (c : CycleRows w E t H h row xs)
     closed apart lf lb p
 
 end CycleRows
+
+/-- A non-introducer scans only its frozen plan. Insert before the pivot in
+reverse order and after it in forward order. Silence leaves the plan intact. -/
+def applyNotice [DecidableEq α] (before : Bool) (pivot : α) (remote : List α) :
+    Nat → List α → List α
+  | 0, _ | _, [] => []
+  | n+1, x::xs =>
+    if x = pivot then
+      if before then (remote ++ x::xs).take (n+1) else x :: (remote ++ xs).take n
+    else x :: applyNotice before pivot remote n xs
+
+/-- Beyond the horizon even a delivered packet is harmless. Within range
+only the actual segment prefix is needed, not the position of the cut. -/
+theorem readerView [DecidableEq α] (before : Bool) (pivot : α)
+    (pre post remote : List α) (H : Nat) (packet : Option (List α))
+    (unique : pivot ∉ pre) :
+    ∀ b, H ≤ b → (pre.length < H → packet = some (remote.take b)) →
+      (match packet with
+       | none => (pre ++ pivot::post).take H
+       | some ids => applyNotice before pivot ids H ((pre ++ pivot::post).take H)) =
+      (pre ++ (if before then remote ++ pivot::post else pivot :: (remote ++ post))).take H := by
+  induction pre generalizing H with
+  | nil =>
+    intro b hb got
+    cases H with
+    | zero => cases packet <;> simp [applyNotice]
+    | succ n =>
+      rw [got (by simp)]
+      cases before
+      · simp only [List.nil_append, List.take_succ_cons, applyNotice, ite_true, Bool.false_eq_true,
+          ite_false, List.cons.injEq, true_and]
+        exact front post remote n b n (by omega) (by omega)
+      · simpa [applyNotice] using front (pivot::post) remote (n+1) b (n+1) hb (by omega)
+  | cons x pre ih =>
+    intro b hb got
+    cases H with
+    | zero => cases packet <;> simp [applyNotice]
+    | succ n =>
+      simp only [List.mem_cons, not_or] at unique
+      have step := ih n unique.2 b (by omega) (fun h => got (by simpa using h))
+      cases packet <;> simp [applyNotice, Ne.symm unique.1] at step ⊢ <;> exact step
+
 end MeshProtocol.Splice
