@@ -242,5 +242,85 @@ theorem Repairs.cover {M : Machine Nat State} {init : Frame Nat State} {n W k R 
   · intro z t ht a ha
     exact ha.2.2.resolve_left (by omega)
 
+private theorem flatBound {α : Type} (l : List Nat) (f : Nat → List α) (b : Nat)
+    (h : ∀ i ∈ l, (f i).length ≤ b) : (l.flatMap f).length ≤ l.length * b := by
+  induction l with
+  | nil => simp
+  | cons i l ih =>
+    simp only [List.flatMap_cons, List.length_append, List.length_cons, Nat.succ_mul]
+    have := ih (fun j hj => h j (by simp [hj]))
+    have := h i (by simp)
+    omega
+
+private theorem square (l s : List Nat) (hl : l.Nodup) (hs : s.Nodup) :
+    let p := l.flatMap fun x => s.map (Prod.mk x)
+    p.Nodup ∧ p.length = l.length * s.length := by
+  induction l with
+  | nil => simp
+  | cons x l ih =>
+    obtain ⟨hx, hd⟩ := List.nodup_cons.mp hl
+    obtain ⟨nd, len⟩ := ih hd
+    simp only [List.flatMap_cons, List.nodup_append, List.length_append, List.length_map,
+      List.length_cons, Nat.succ_mul, len]
+    refine ⟨⟨List.Pairwise.map _ (fun a b ne eq => ne (congrArg Prod.snd eq)) hs, nd, ?_⟩,
+      Nat.add_comm ..⟩
+    intro a ha b hb eq
+    subst b
+    obtain ⟨y, _, rfl⟩ := List.mem_map.mp ha
+    obtain ⟨z, hz, he⟩ := List.mem_flatMap.mp hb
+    obtain ⟨w, _, e⟩ := List.mem_map.mp he
+    cases e
+    exact hx hz
+
+/-- Even bounding only solo attempts through the first post-wave window forces
+linear peak cost. Count both orientations; each row gets two free diagonal/block slots. -/
+theorem Repairs.lowerBound {M : Machine Nat State} {init : Frame Nat State} {m W k R B : Nat}
+    (h : Repairs M init (4*m-1) W k R) (hk : 1 ≤ k) (hm : 2 ≤ m)
+    (out : Nat → Nat → List Nat)
+    (cap : ∀ x ≤ 4*m-1, x % 4 < 2 → ∀ t < W+1+R, (out x t).length ≤ B)
+    (calls : ∀ x ≤ 4*m-1, x % 4 < 2 → ∀ t < W+1+R, ∀ y,
+      M.call ((M.trace init (solos (4*m-1) W x)).view t x) y → y ∈ out x t) :
+    m-1 ≤ (W+1+R)*B := by
+  let s := (List.range (2*m)).map fun i => i + 2*(i/2)
+  have size : s.length = 2*m := by simp [s]
+  have nd : s.Nodup := List.Pairwise.map _ (by intro a b ne eq; omega)
+    List.nodup_range
+  have valid : ∀ x ∈ s, x ≤ 4*m-1 ∧ x % 4 < 2 := by
+    intro x hx
+    obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hx
+    have := List.mem_range.mp hi
+    omega
+  let row := fun x => (List.range (W+1+R)).flatMap (out x)
+  have hit : ∀ x ∈ s, ∀ y, recorded M.rule (M.rows init (solos (4*m-1) W)) (W+1+R) x y →
+      y ∈ row x := by
+    rintro x hx y ⟨t, ht, a⟩
+    exact List.mem_flatMap.mpr ⟨t, List.mem_range.mpr ht,
+      calls x (valid x hx).1 (valid x hx).2 t ht y a⟩
+  let entries := fun x => (x,4*(x/4)) :: (x,4*(x/4)+1) ::
+    ((row x).map (Prod.mk x) ++ (row x).map fun y => (y,x))
+  have bound := flatBound s entries (2*((W+1+R)*B)+2) (by
+    intro x hx
+    have r := flatBound (List.range (W+1+R)) (out x) B (fun t ht =>
+      cap x (valid x hx).1 (valid x hx).2 t (List.mem_range.mp ht))
+    rw [List.length_range] at r
+    simp only [entries, row, List.length_cons, List.length_append, List.length_map]
+    omega)
+  obtain ⟨unique, len⟩ := square s s nd nd
+  have count := unique.length_le_of_subset (l₂ := s.flatMap entries) (by
+    intro p hp
+    obtain ⟨x, hx, e⟩ := List.mem_flatMap.mp hp
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp e
+    obtain ⟨ax, bx⟩ := valid x hx
+    obtain ⟨ay, by'⟩ := valid y hy
+    apply List.mem_flatMap.mpr
+    by_cases same : y = 4*(x/4) ∨ y = 4*(x/4)+1
+    · exact ⟨x, hx, by simp [entries]; exact same.imp_right Or.inl⟩
+    rcases h.cover hk ax ay bx by' (by omega) (by unfold adj; omega) with a | a
+    · exact ⟨x, hx, by simp [entries, hit x hx y a]⟩
+    · exact ⟨y, hy, by simp [entries, hit y hy x a]⟩)
+  rw [len] at count
+  have := Nat.le_of_mul_le_mul_left (Nat.le_trans count bound) (by omega)
+  omega
+
 end Waves
 end Mesh.S2.Calls
