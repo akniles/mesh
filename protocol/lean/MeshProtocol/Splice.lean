@@ -223,4 +223,15 @@ theorem refresh [DecidableEq α] {w : Mesh.World α} {E : Nat → α → α → 
     · exact extendView x _ _ _ H h k b width radius (by omega) hb clean
   · simp [msg] at got
 
+/-- The first whole epoch after an introduction fits under protection.
+A new introduction at the deadline uses either the just-installed state
+or the result of one intervening renewal, never a partial epoch. -/
+def epochStart (c : Nat) := (c + 4) / 5 * 5
+
+theorem schedule (c : Nat) :
+    c ≤ epochStart c ∧ epochStart c % 5 = 0 ∧ epochStart c + 5 ≤ c + 9 ∧
+    (epochStart (c + 9) = epochStart c + 5 ∨ epochStart (c + 9) = epochStart c + 10) := by
+  unfold epochStart
+  omega
+
 end MeshProtocol.Splice

@@ -2,6 +2,10 @@
 from random import Random
 
 
+class LossExceeded(Exception):
+    pass
+
+
 def views(order, x, width):
     i = order.index(x)
     rest = order[i+1:] + order[:i]
@@ -29,7 +33,7 @@ def splice(x, rows, pivot, remote, width):
     return f, b
 
 
-def run(k, window, size, count, seed, saturate=False):
+def run(k, window, size, count, seed, saturate=False, *, balanced=False):
     rng = Random(seed)
     width = max(size-1, 25*k+1)
     groups = [list(range(i*size, (i+1)*size)) for i in range(count)]
@@ -39,14 +43,10 @@ def run(k, window, size, count, seed, saturate=False):
     exits = peak = extra = 0
     last = set()
     active = set()
-    joining = True
-    while groups:
-        a = groups.pop()
-        b = []
-        pair = None
-        if groups and joining:
-            b = groups.pop()
-            pair = rng.choice(a), rng.choice(b)
+
+    def epoch(a, b, pair, departures=None):
+        nonlocal active, exits, peak, extra
+        if pair:
             def cut(g, p):
                 j = g.index(p)+1
                 return g[j:] + g[:j]
@@ -61,7 +61,10 @@ def run(k, window, size, count, seed, saturate=False):
         for step in range(5):
             # Select exits against pre-transition links, including departing observers.
             gone = set()
-            candidates = sorted(active - set(pair or ()))
+            if departures is not None:
+                gone = departures.get(step, set()) & active
+                assert gone.isdisjoint(pair or ())
+            candidates = [] if departures is not None else sorted(active - set(pair or ()))
             rng.shuffle(candidates)
             if step == 0:
                 candidates.sort(key=lambda x: x not in last)
@@ -72,7 +75,8 @@ def run(k, window, size, count, seed, saturate=False):
                     gone.add(y)
             for x in active:
                 history[x].append(len(edges[x] & gone))
-                assert sum(history[x]) <= k
+                if sum(history[x]) > k:
+                    raise LossExceeded(x, tuple(history[x]))
                 if len(history[x]) == window:
                     history[x].pop(0)
             before = active.copy()
@@ -91,6 +95,7 @@ def run(k, window, size, count, seed, saturate=False):
                 informed = {y: info for x, info in informed.items() if x in active
                             for y in (edges[x] | {x}) & active}
             if step == 4:
+                survivors = [y for y in merged if y in active]
                 targets = {}
                 plans = {}
                 # Departures suppress delivery, not the choice of attempts.
@@ -116,6 +121,9 @@ def run(k, window, size, count, seed, saturate=False):
                     assert new == targets[x] & active
                     f, rev = plans[x]
                     state[x] = ([y for y in f if y in new], [y for y in rev if y in new])
+                    for row, expected in zip(state[x], views(survivors, x, width)):
+                        assert row == expected[:len(row)]
+                        assert len(row) >= min(width-10*k, len(expected))
                     for old, kept in zip(plans[x], state[x]):
                         assert len(old) - len(kept) <= 10*k
                     extra += len(new - edges[x])
@@ -127,6 +135,37 @@ def run(k, window, size, count, seed, saturate=False):
             for g in ([a, b] if pair and step < 4 else [merged]):
                 left = [x for x in g if x in active]
                 assert all(y in edges[x] for x, y in zip(left, left[1:]))
+        return live
+
+    if balanced:
+        # Merge every pair of equal-sized networks at each level. Choose fresh
+        # introducers at the previous deadline, before the old pair leaves.
+        assert count >= 2 and count.bit_count() == 1 and size >= 3
+        tick = start = 0
+        due = set()
+        while len(groups) > 1:
+            pivots = [(min(set(a)-due), min(set(b)-due))
+                      for a, b in zip(groups[::2], groups[1::2])]
+            switch = (start+4)//5*5
+            while tick < switch:
+                groups = [epoch(g, [], None, {start-tick: due}) for g in groups]
+                due = set()
+                tick += 5
+            groups = [epoch(a, b, p, {start-tick: due})
+                      for a, b, p in zip(groups[::2], groups[1::2], pivots)]
+            due = {x for p in pivots for x in p}
+            tick += 5
+            start += 9
+        active = set(epoch(groups[0], [], None, {start-tick: due}))
+        assert exits == 2*(count-1)
+        return len(active), exits, peak, extra//2
+
+    joining = True
+    while groups:
+        a = groups.pop()
+        b = groups.pop() if groups and joining else []
+        pair = (rng.choice(a), rng.choice(b)) if b else None
+        live = epoch(a, b, pair)
         last = set(pair or ())
         if live and (pair or groups):
             groups.append(live)
@@ -135,6 +174,16 @@ def run(k, window, size, count, seed, saturate=False):
 
 
 if __name__ == '__main__':
+    # Two waves nine transitions apart fit separate windows, but not ten rounds.
+    assert run(2, 9, 3, 4, 42, balanced=True)[0] == 6
+    try:
+        run(2, 10, 3, 4, 42, balanced=True)
+    except LossExceeded as error:
+        x, losses = error.args
+        assert losses == (2,) + (0,)*8 + (1 if x in (1, 7) else 2,)
+    else:
+        raise AssertionError('lost the history across the splice')
+    assert run(2, 9, 6, 64, 42, balanced=True) == (258, 126, 52, 18026)
     # Device 4 chooses three calls on its last transition; survivors peak at two.
     assert run(1, 1, 2, 3, 112) == (0, 6, 3, 8)
     # Each clique can lose five non-introducers before the first crossing.
