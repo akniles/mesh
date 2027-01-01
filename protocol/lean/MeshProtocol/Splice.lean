@@ -516,4 +516,73 @@ theorem insertedReserve {w : Mesh.World α} {E : Nat → α → α → Prop}
     linked ?_ localPart (away.take (H - pre.length)) links
   simp only [List.append_assoc, List.take_append, rest]
 
+/-- A cycle written from the cut, in either reading direction. The whole
+order is a proof witness; each device stores only its own prefix. -/
+structure CycleRows (w : Mesh.World α) (E : Nat → α → α → Prop) (t H h : Nat)
+    (row : α → List α) (xs : List α) : Prop where
+  unique : xs.Nodup
+  live : ∀ y ∈ xs, w.live t y
+  cover : ∀ i (a : i < xs.length),
+    Covers H h (row xs[i]) (xs.drop (i+1) ++ xs.take i)
+  linked : ∀ x ∈ xs, ∀ y ∈ row x, E t x y
+  symm : ∀ x y, E t x y → E t y x
+
+namespace CycleRows
+variable {w : Mesh.World α} {E : Nat → α → α → Prop} {t H h : Nat}
+  {row : α → List α} {xs : List α}
+
+theorem ahead (c : CycleRows w E t H h row xs) (i j : Nat)
+    (a : i < xs.length) (b : j < xs.length) (lt : i < j) (close : j ≤ i+h) :
+    E t xs[i] xs[j] := by
+  apply c.linked _ (List.getElem_mem a)
+  obtain ⟨r, hr, _, eq⟩ := c.cover i a
+  rw [eq]
+  apply List.mem_iff_getElem.mpr
+  refine ⟨j-(i+1), by simp only [List.length_take, List.length_append, List.length_drop]; omega, ?_⟩
+  rw [List.getElem_take, List.getElem_append_left (by rw [List.length_drop]; omega),
+    List.getElem_drop]
+  simp only [show i+1+(j-(i+1)) = j by omega]
+
+/-- The reverse segment starts with the introducer; the forward one ends
+with it. Both use the same band, including when the segment is a singleton. -/
+theorem segment (c : CycleRows w E t H h row xs) (x : α) (reader : w.live (t+5) x)
+    (cut : ∃ rest, xs = x :: rest ∨ xs = rest ++ [x]) : Piece w E t h x xs := by
+  refine ⟨c.unique, reader, c.live, ?_, ?_⟩
+  · intro y hy ne
+    obtain ⟨rest, rfl | rfl⟩ := cut
+    · obtain ⟨i, a, eq⟩ := List.mem_iff_getElem.mp hy
+      rw [List.getElem_take] at eq
+      rw [List.length_take] at a
+      subst y
+      exact c.ahead 0 i (by simp) (by omega) (by cases i <;> simp_all) (by omega)
+    · have a : rest.length < (rest ++ [x]).length := by simp
+      obtain ⟨r, hr, _, eq⟩ := c.cover rest.length a
+      simp at eq
+      apply c.linked x (by simp)
+      rw [eq]
+      obtain ⟨i, b, e⟩ := List.mem_iff_getElem.mp hy
+      rw [List.getElem_take] at e
+      simp only [List.length_take, List.length_append, List.length_cons, List.length_nil] at b
+      have lt : i < rest.length := by
+        apply Classical.byContradiction
+        intro hn
+        have same : i = rest.length := by omega
+        subst i
+        simp [ne.symm] at e
+      rw [List.getElem_append_left lt] at e
+      exact List.mem_iff_getElem.mpr ⟨i, by rw [List.length_take]; omega, by rw [List.getElem_take]; exact e⟩
+  intro i j a b ij ji ne
+  by_cases lt : i < j
+  · exact c.ahead i j a b lt ji
+  have diff : j ≠ i := by rintro rfl; exact ne rfl
+  exact c.symm _ _ (c.ahead j i b a (by omega) ij)
+
+/-- For the home contribution the reader is excluded, even if the
+remote insertion falls inside the retained prefix. -/
+theorem home {x : α} (c : CycleRows w E t H h row (xs ++ [x]))
+    (reader : w.live (t+5) x) : Piece w E t h x xs := by
+  have p := (c.segment x reader ⟨xs, Or.inr rfl⟩).take xs.length
+  simpa using p
+
+end CycleRows
 end MeshProtocol.Splice
