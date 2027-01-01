@@ -1070,5 +1070,43 @@ theorem localTag {w : Mesh.World α} {E : Nat → α → α → Prop} {t H h : N
   obtain ⟨_, _, ⟨_, _, ⟨_, _, _, rfl⟩, _⟩, _⟩ := only
   rfl
 
+variable {w : Mesh.World α} {E : Nat → α → α → Prop} {t H h : Nat}
+  {row rev : α → List α} {xs : List α}
+
+/-- Moving the boundary of the proof cycle changes neither stored lists nor links. -/
+theorem recut (a b : List α) (c : CycleRows w E t H h row (a ++ b)) :
+    CycleRows w E t H h row (b ++ a) := by
+  have same : ∀ x, x ∈ b ++ a → x ∈ a ++ b := by simp [or_comm]
+  refine ⟨List.perm_append_comm.nodup c.unique, fun x hx => c.live x (same x hx), ?_,
+    fun x hx => c.linked x (same x hx), c.symm⟩
+  intro i hi
+  by_cases lt : i < b.length
+  · rw [List.getElem_append_left lt, List.take_append_of_le_length (by omega),
+      List.drop_append_of_le_length (by omega), List.append_assoc]
+    apply atSplit (a ++ b.take i) (b.drop (i+1)) b[i]
+    rwa [List.append_assoc, ← List.drop_eq_getElem_cons lt, List.take_append_drop]
+  · rw [List.getElem_append_right (by omega), List.take_append, List.drop_append,
+      List.drop_eq_nil_of_le (show b.length ≤ i+1 by omega), List.nil_append,
+      List.take_of_length_le (by omega), show i+1-b.length = i-b.length+1 by omega,
+      ← List.append_assoc]
+    have j : i-b.length < a.length := by simp at hi; omega
+    apply atSplit (a.take (i-b.length)) (a.drop (i-b.length+1) ++ b) a[i-b.length]
+    rw [← List.cons_append, ← List.append_assoc, ← List.drop_eq_getElem_cons j,
+      List.take_append_drop]
+    exact c
+
+/-- All surviving readers reconstruct both frozen directions independently. -/
+theorem frozenPlans [DecidableEq α] {W k : Nat} (c : CycleRows w E t H h row xs)
+    (opposite : CycleRows w E t H h rev xs.reverse)
+    (pos : 0 < W) (budget : w.Budget E W k) (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    {alive : α → Bool} (still : ∀ x, alive x = true → w.live (t+1) x) :
+    Plans H xs alive (plan w E t H row) (plan w E t H rev) := by
+  intro a x b eq ax
+  subst xs
+  simp only [List.reverse_append, List.reverse_cons, List.append_assoc,
+    List.singleton_append] at opposite
+  exact ⟨(recut a (x :: b) c).planned pos budget width radius (still x ax),
+    (recut b.reverse (x :: a.reverse) opposite).planned pos budget width radius (still x ax)⟩
+
 end CycleRows
 end MeshProtocol.Splice
