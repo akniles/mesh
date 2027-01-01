@@ -1,0 +1,135 @@
+"""Five-round cyclic renewal. Global order is only a test oracle."""
+from random import Random
+
+
+def views(order, x, width):
+    i = order.index(x)
+    rest = order[i+1:] + order[:i]
+    return rest[:width], rest[::-1][:width]
+
+
+def extend(x, row, mail, d, width):
+    for i in reversed(range(len(row))):
+        if row[i] in mail:
+            chain = row[:i+1] + mail[row[i]][d]
+            return chain[:chain.index(x) if x in chain else width][:width]
+    return row
+
+
+def splice(x, rows, pivot, remote, width):
+    f, b = rows
+    if x == pivot:
+        return (remote[0] + f)[:width], (b + remote[1])[:width]
+    if pivot in f:
+        j = f.index(pivot) + 1
+        f = (f[:j] + remote[0] + f[j:])[:width]
+    if pivot in b:
+        j = b.index(pivot)
+        b = (b[:j] + remote[1] + b[j:])[:width]
+    return f, b
+
+
+def run(k, window, size, count, seed, saturate=False):
+    rng = Random(seed)
+    width = max(size-1, 25*k+1)
+    groups = [list(range(i*size, (i+1)*size)) for i in range(count)]
+    state = {x: views(g, x, width) for g in groups for x in g}
+    edges = {x: set(f+b) for x, (f, b) in state.items()}
+    history = {x: [] for x in state}
+    exits = peak = extra = 0
+    last = set()
+    active = set()
+    joining = True
+    while groups:
+        a = groups.pop()
+        b = []
+        pair = None
+        if groups and joining:
+            b = groups.pop()
+            pair = rng.choice(a), rng.choice(b)
+            def cut(g, p):
+                j = g.index(p)+1
+                return g[j:] + g[:j]
+            merged = cut(a, pair[0]) + cut(b, pair[1])
+        else:
+            merged = a
+        active = set(merged)
+        live = merged
+        plan = {}
+        truth = {x: views(g, x, width) for g in ([a, b] if pair else [a]) for x in g}
+        informed = {}
+        for step in range(5):
+            # Select exits against pre-transition links, including departing observers.
+            gone = set()
+            candidates = sorted(active - set(pair or ()))
+            rng.shuffle(candidates)
+            if step == 0:
+                candidates.sort(key=lambda x: x not in last)
+            for y in candidates:
+                if not saturate and y not in last and rng.random() > 0.008:
+                    continue
+                if all(sum(history[x]) + len(edges[x] & gone) < k for x in edges[y]):
+                    gone.add(y)
+            for x in active:
+                history[x].append(len(edges[x] & gone))
+                assert sum(history[x]) <= k
+                if len(history[x]) == window:
+                    history[x].pop(0)
+            active -= gone
+            exits += len(gone)
+            if step == 0:
+                for x in active:
+                    mail = {y: state[y] for y in edges[x] & active}
+                    plan[x] = tuple(extend(x, state[x][d], mail, d, width) for d in range(2))
+                    assert plan[x] == truth[x]
+            if step == 1 and pair:
+                for p, q in (pair, pair[::-1]):
+                    f, bwd = plan[q]
+                    informed[p] = p, ((f+[q])[:width], ([q]+bwd)[:width])
+            if step in (2, 3):
+                informed = {y: info for x, info in informed.items() if x in active
+                            for y in (edges[x] | {x}) & active}
+            if step == 4:
+                targets = {}
+                plans = {}
+                for x in active:
+                    rows = plan[x]
+                    if x in informed:
+                        pivot, remote = informed[x]
+                        rows = splice(x, rows, pivot, remote, width)
+                    assert rows == views(merged, x, width)
+                    targets[x] = set(sum(rows, []))
+                    peak = max(peak, len(targets[x] - edges[x]))
+                    plans[x] = rows
+                for x in active:
+                    # A unilateral close vetoes even a successful call.
+                    kept_old = {y for y in edges[x] & active
+                                if x in targets[y] and y in targets[x]}
+                    new = kept_old | ((targets[x] - edges[x]) & active)
+                    assert all(x in targets[y] for y in new)
+                    assert new == targets[x] & active
+                    f, rev = plans[x]
+                    state[x] = ([y for y in f if y in new], [y for y in rev if y in new])
+                    for old, kept in zip(plans[x], state[x]):
+                        assert len(old) - len(kept) <= 10*k
+                    extra += len(new - edges[x])
+                    edges[x] = new
+            else:
+                for x in active:
+                    edges[x] -= gone
+            live = [x for x in merged if x in active]
+            for g in ([a, b] if pair and step < 4 else [merged]):
+                left = [x for x in g if x in active]
+                assert all(y in edges[x] for x, y in zip(left, left[1:]))
+        last = set(pair or ())
+        if live and (pair or groups):
+            groups.append(live)
+        joining = not joining
+    return len(active), exits, peak, extra//2
+
+
+if __name__ == '__main__':
+    # Each clique can lose five non-introducers before the first crossing.
+    assert run(1, 1, 6, 2, 42, True)[1] == 12
+    for params in [(0, 1, 1, 50), (1, 3, 4, 60), (2, 1, 6, 80), (2, 4, 5, 65)]:
+        print(params, 'survivors, exits, peak outgoing, new links:', run(*params, 42))

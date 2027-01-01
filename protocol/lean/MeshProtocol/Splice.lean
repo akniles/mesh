@@ -44,4 +44,47 @@ theorem exactView (pre post remote : List α) (n b : Nat) (h : n ≤ b) :
       simp only [List.length_cons, List.cons_append, List.take_succ_cons, insertAtCut]
       rw [ih n (by omega)]
 
+/-- A surviving observer retains enough of a frozen prefix over an epoch.
+`row t` lists the still present entries, all linked until the last transition. -/
+theorem reserve (row : Nat → List α) (k n : Nat)
+    (loss : ∀ t < n, (row t).length ≤ (row (t+1)).length + k) :
+    (row 0).length ≤ (row n).length + n*k := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    have := ih (fun t ht => loss t (by omega))
+    have := loss n (by omega)
+    rw [Nat.succ_mul]
+    omega
+
+/-- On an arc longer than direct coverage `h`, offsets `d-h` through `h`
+are common neighbors. Count their losses at the surviving introducer. -/
+theorem relay (H h k d : Nat) (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (far : h < d) (near : d ≤ H) (row : Nat → List Nat)
+    (start : (row 0).length = h+1-(d-h))
+    (loss : ∀ t < 4, (row t).length ≤ (row (t+1)).length + k)
+    (inside : ∀ i ∈ row 4, d-h ≤ i ∧ i ≤ h) :
+    ∃ i ∈ row 4, 0 < i ∧ i < d ∧ i ≤ h ∧ d-i ≤ h := by
+  have := reserve row k 4 loss
+  cases e : row 4 with
+  | nil => rw [e, List.length_nil] at this; omega
+  | cons i rest =>
+    have hi := inside i (by simp [e])
+    exact ⟨i, by simp, by omega⟩
+
+/-- A midpoint surviving the whole epoch can charge losses on both ends
+of a long local prefix, even when the reader cannot see its far end. -/
+theorem midpoint (H h k d : Nat) (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (far : h < d) (near : d ≤ H) (row : Nat → List Nat)
+    (start : (row 0).length = h+1-(d-h))
+    (loss : ∀ t < 5, (row t).length ≤ (row (t+1)).length + k)
+    (inside : ∀ i ∈ row 5, d-h ≤ i ∧ i ≤ h) :
+    ∃ i ∈ row 5, ∀ j ≤ d, i-j ≤ h ∧ j-i ≤ h := by
+  have := reserve row k 5 loss
+  cases e : row 5 with
+  | nil => rw [e, List.length_nil] at this; omega
+  | cons i rest =>
+    have hi := inside i (by simp [e])
+    exact ⟨i, by simp, fun j hj => by omega⟩
+
 end MeshProtocol.Splice

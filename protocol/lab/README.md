@@ -10,6 +10,7 @@ python3 protocol/lab/repeated.py
 python3 protocol/lab/merge.py
 python3 protocol/lab/spread.py
 python3 protocol/lab/circle.py
+python3 protocol/lab/epoch.py
 ```
 
 - **One wave.** On a prepared path, calling the devices two and three positions to the right passes all 2,753 validation cases. Calling only the second misses 1,653. A failure means a surviving pair has no path immediately after the transition.
