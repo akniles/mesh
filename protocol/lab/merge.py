@@ -12,17 +12,22 @@ def near(ids, u, d):
     return front(ids - {u}, u, d)
 
 
-def run(n, k, w, waves, turnover=False, bootstrap=None):
+def run(n, k, w, waves, turnover=False, bootstrap=None, stale=False, anchor=None):
     p, q = 7*k+1, 2*k+1
     r, h = 2*p, 2*p+k
     sides = [set(range(i, 2*n, 2)) for i in range(2)]
     live = set.union(*sides)
     x, y = n - n % 2, n - n % 2 + 1
+    if anchor is not None:
+        x, y = anchor, anchor+1
     external = {x: y, y: x}
     inside = {u: near(side, u, h) for side in sides for u in side}
     cross = {u: set() for u in live}
     losses = {u: deque(maxlen=w) for u in live}
     if bootstrap:
+        # Compare a single offer sampled before admission with one sampled
+        # just afterwards. Deliver both at tick 2 (buffer the early one).
+        early = {u: front(side, u, p) for side, u in zip(sides, (x, y))}
         # Two paths; emulate the sorted preparation stream on each separately.
         old = {u: near(side, u, 1) for side in sides for u in side}
         calls = {u: {v for v in side if v != u and (bootstrap == 'clique' or v > u)}
@@ -62,7 +67,13 @@ def run(n, k, w, waves, turnover=False, bootstrap=None):
                 if t == stable:
                     assert marks[u] == {(j, order[b]) for j in range(1, n.bit_length())
                                         for b in (i-2**j, i+2**j) if 0 <= b < len(order)}
-        if t >= 3:
+        if stale and t >= 3:
+            assert t != 3 or {(u, v) for u in live for v in cross[u]} == {
+                (0, y), (y, 0), (1, x), (x, 1), (x, y), (y, x)}
+            if t >= 4:
+                assert live == {0, 1} and not any(cross.values())
+                assert not any(relay.values()) and not any(dial.values())
+        elif t >= 3:
             a, b = [front(side & live, z, q) for side, z in zip(sides, (x, y))]
             assert all(b <= cross[u] for u in a)
             if a and b:
@@ -101,7 +112,8 @@ def run(n, k, w, waves, turnover=False, bootstrap=None):
                 for v in selected | {u}:
                     send[u, v].append(('dial', pkt))
             if not t and u in external:
-                send[u, external[u]].append(('ext', (u, frozenset(front(selected | {u}, u, p)))))
+                targets = early[u] if stale else front(selected | {u}, u, p)
+                send[u, external[u]].append(('ext', (u, frozenset(targets))))
             if u in cuts:
                 z, remote = cuts[u]
                 local = frozenset(front(selected | {u}, z, p))
@@ -167,6 +179,11 @@ def test_joint():
 
 
 def test_archive():
+    # At the right endpoint the 15 advertised IDs can miss the only
+    # other survivor on each path. Both runs pay the same startup cost.
+    waves = {1: set(range(2, 30)), 5: {30, 31}}
+    for stale in (True, False):
+        assert run(16, 2, 2, waves, bootstrap='right', stale=stale, anchor=30) is not None
     for mode in ('clique', 'right'):
         # W=2: losing both neighbours in tick 1 bars a third loss in tick 2.
         for t in (2, 3):
