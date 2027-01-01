@@ -74,4 +74,94 @@ theorem cover (hd : 0 < d) (hne : u ≠ v) (pair : PairRun p r u v d)
       exact False.elim ((inv i hi).1 e)
   exact hne (stuck v path)
 
+/-- Overapproximation for a lower bound. On a surviving contact even the peer's
+full old state may be disclosed. The global selector can suppress any eligible
+edge; its result is visible only on incident contacts. Tapes are fixed. -/
+structure Frame (Id State : Type) where
+  localState : Id → State
+  link : Id → Id → Prop
+
+structure Machine (Id State : Type) where
+  call : State → Id → Prop
+  update : State → (Id → State → Prop → Prop) → State
+  keep : Frame Id State → (Id → Prop) → Id → Id → Prop
+
+namespace Machine
+variable (M : Machine Id State) (init : Frame Id State)
+
+def rule : Rule Id State := ⟨M.call, fun x => M.update x (fun _ _ _ => False)⟩
+
+def contact (f : Frame Id State) (live : Id → Prop) (x y : Id) :=
+  live x ∧ live y ∧ x ≠ y ∧
+    (f.link x y ∨ M.call (f.localState x) y ∨ M.call (f.localState y) x)
+
+def advance (f : Frame Id State) (live : Id → Prop) : Frame Id State where
+  localState x := M.update (f.localState x) fun y z bit =>
+    M.contact f live x y ∧ z = f.localState y ∧ bit = M.keep f live x y
+  link x y := M.contact f live x y ∧ M.keep f live x y
+
+def run (L : Nat → Id → Prop) : Nat → Frame Id State
+  | 0 => init
+  | t+1 => M.advance (run L t) (L (t+1))
+
+def trace (L : Nat → Id → Prop) : Trace Id State :=
+  ⟨fun t => (M.run init L t).localState, fun t => (M.run init L t).link⟩
+
+theorem isolated (f : Frame Id State) (live : Id → Prop) (x : Id)
+    (h : ∀ y, ¬M.contact f live x y) :
+    (M.advance f live).localState x = M.rule.alone (f.localState x) := by
+  unfold advance rule
+  simp [h]
+
+variable (L : Nat → Id → Prop) (A : Id → Nat → Id → Prop)
+
+def rows (A : Id → Nat → Id → Prop) (t : Nat) (x : Id) := (M.trace init (A x)).view t x
+
+theorem soloRun (pre : ∀ t < d, L t = A u t)
+    (one : ∀ t ≥ d, ∀ y, A u t y → y = u) :
+    Solo M.rule (M.trace init L) (M.rows init A) u d := by
+  constructor
+  · intro t ht
+    have eq : M.run init L t = M.run init (A u) t := by
+      induction t with
+      | zero => rfl
+      | succ i ih => rw [run, run, pre _ ht, ih (by omega)]
+    simp [trace, rows, eq]
+  · intro t ht
+    apply M.isolated
+    exact fun y c => c.2.2.1 (one _ ht y c.2.1).symm
+
+theorem pairRun (hd : 0 < d) (off : ¬init.link u v) (sym : ∀ t, (M.trace init L).edge t v u →
+    (M.trace init L).edge t u v) (two : ∀ t ≥ d, ∀ y, L t y → y = u ∨ y = v) :
+    PairRun M.rule (M.trace init L) u v d := by
+  refine ⟨off, fun _ e => e.1.2.2.2, ?_, ?_⟩
+  · intro t ht silent
+    constructor <;> apply M.isolated <;> intro y c
+    · rcases two _ ht y c.2.1 with rfl | rfl
+      · exact c.2.2.1 rfl
+      · exact silent c.2.2.2
+    · rcases two _ ht y c.2.1 with rfl | rfl
+      · rcases c.2.2.2 with e | a | b
+        · exact silent (.inl (sym t e))
+        · exact silent (.inr (.inr a))
+        · exact silent (.inr (.inl b))
+      · exact c.2.2.1 rfl
+  · intro t ht z e
+    cases t with
+    | zero => omega
+    | succ i => exact (two _ ht z e.1.2.1).resolve_left (Ne.symm e.1.2.2.1)
+
+theorem runCover (hd : 0 < d) (hne : u ≠ v) (off : ¬init.link u v)
+    (sym : ∀ t, (M.trace init L).edge t v u → (M.trace init L).edge t u v)
+    (two : ∀ t ≥ d, ∀ y, L t y → y = u ∨ y = v)
+    (pre : ∀ x, x = u ∨ x = v → ∀ t < d, L t = A x t)
+    (one : ∀ x, ∀ t ≥ d, ∀ y, A x t y → y = x)
+    (window : ∃ i, d ≤ i ∧ i ≤ d+R ∧ Path ((M.trace init L).edge i) u v) :
+    recorded M.rule (M.rows init A) (d+R) u v ∨
+    recorded M.rule (M.rows init A) (d+R) v u :=
+  cover hd hne (M.pairRun init L hd off sym two)
+    (M.soloRun init L A (pre u (.inl rfl)) (one u))
+    (M.soloRun init L A (pre v (.inr rfl)) (one v)) window
+
+end Machine
 end Mesh.S2.Calls
