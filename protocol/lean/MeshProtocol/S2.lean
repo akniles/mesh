@@ -162,5 +162,55 @@ theorem Side.internal (a : Side s G) (mu : u ∈ G.nodes) (mv : v ∈ G.nodes)
     · subst v; exact .here
     · exact .step .here (a.direct mu mv hu hv ne)
 
+variable {A B : Net Id} {x y : Id} {c : Nat}
+
+/-- One direction of the exchange. No ordinary link is inferred from the channel. -/
+structure Contact (w : World Id) (A B : Net Id) (x y : Id) (c : Nat) : Prop where
+  left : x ∈ A.nodes
+  right : y ∈ B.nodes
+  hx : w.live (c+2) x
+  hy : w.live (c+2) y
+  incoming : w.channel c y x
+
+namespace Contact
+variable (h : Contact w A B x y c) (a : Side s A) (b : Side s B)
+include h b in
+theorem first (mv : v ∈ B.nodes) : (w.run s (c+1)).knows x v :=
+  deliver (w.earlier (Nat.le_succ _) h.hy) (w.earlier (Nat.le_succ _) h.hx)
+    (Or.inr h.incoming) (keep (Nat.zero_le c) (w.earlier (by omega) h.hy) (b.lists h.right mv))
+
+include h a b in
+theorem second (mu : u ∈ A.nodes) (mv : v ∈ B.nodes) (hu : w.live (c+2) u) :
+    (w.run s (c+2)).knows u v := by
+  by_cases e : x = u
+  · subst u; exact keep (Nat.le_succ _) hu (h.first b mv)
+  · exact deliver h.hx hu (Or.inl (a.direct h.left mu (w.earlier (Nat.le_succ _) h.hx)
+      (w.earlier (Nat.le_succ _) hu) e)) (h.first b mv)
+
+-- Neither channel participant needs to survive the transition out of the deadline.
+include h a b in
+theorem afterDeadline (t : c+2 ≤ i) (mu : u ∈ A.nodes) (mv : v ∈ B.nodes)
+    (hu : w.live (i+1) u) (hv : w.live (i+1) v) (ne : u ≠ v) :
+    (w.run s (i+1)).edge u v :=
+  install hu hv ne (keep t (w.earlier (Nat.le_succ _) hu)
+    (h.second a b mu mv (w.earlier (by omega) hu)))
+
+-- At the deadline the call from x to v has already completed.
+include h a b in
+theorem cross (t : c+2 ≤ i) (mu : u ∈ A.nodes) (mv : v ∈ B.nodes)
+    (hu : w.live i u) (hv : w.live i v) : Path (w.run s i).edge u v := by
+  by_cases e : i = c+2
+  · subst i
+    have p := a.internal mu h.left hu h.hx
+    by_cases eq : x = v
+    · subst v; exact p
+    · exact .step p (install h.hx hv eq (h.first b mv))
+  · cases i with
+    | zero => omega
+    | succ i =>
+      by_cases eq : u = v
+      · subst v; exact .here
+      · exact .step .here (h.afterDeadline a b (by omega) mu mv hu hv eq)
+end Contact
 end World
 end Mesh.S2
