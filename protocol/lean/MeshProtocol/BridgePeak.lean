@@ -80,4 +80,35 @@ theorem BridgeMail.sources (m : BridgeMail w e contact ns calls g t)
         · exact (ih y x prev (.inr (.inr (.inl h)))).symm
       exact ⟨Exposed.carry pair.1,Exposed.carry pair.2⟩
 
+/-- Count distinct targets across any batch of callers towards one side.
+Use sources at receipt, not at call time: even failed attempts cost work.
+The list must be deduplicated to turn this into a per-caller attempt bound. -/
+theorem BridgeMail.targetBound (m : BridgeMail w e contact ns calls g t)
+    (b : Bool) (s : Roster w (fun x => g x = b) t) (ord : Sorted s)
+    (anchor : g (z b) = b) (positive : 0 < p) (width : 2*p ≤ r+1)
+    (layout : ∀ d, ∀ q : Roster w (fun x => g x = b) (t+d), Sorted q →
+      Accurate q e ns ∧ covers (q.graph e) q.n r)
+    (simple : ∀ u x, ¬ e u x x) (d : Nat)
+    (listedLive : ∀ a y, w.live (t+d) a → y ∈ ns (t+d) a → w.live (t+d) y)
+    (receipt : ∀ a y, w.live (t+d+1) a → y ∈ m.relay (t+d+1) a →
+      Seen w ns g z t p r (d+1) y)
+    (xs : List Nat) (nd : xs.Nodup)
+    (batch : ∀ y ∈ xs, g y = b ∧ ∃ x, w.live (t+d+2) x ∧ y ∈ calls (t+d+2) x) :
+    xs.length ≤ 2*p := by
+  apply samplingBound s ord anchor positive width layout simple d xs nd
+  intro y hy
+  obtain ⟨eq,x,lx,call⟩ := batch y hy
+  have ready := m.select _ (by omega) x y lx call
+  obtain ⟨a,la,msg,_⟩ := (m.forward (t+d+1) (by omega) x y lx).mp ready
+  have old : w.live (t+d+1) a := w.earlier (by omega) la
+  have src := receipt a y old msg
+  unfold Seen at src
+  rw [eq] at src
+  refine ⟨src,?_⟩
+  obtain ⟨u,lu,_,mem,_⟩ := (m.receive (t+d) (by omega) a y old).mp msg
+  have live : w.live (t+d) u := w.earlier (by omega) lu
+  rcases mem with rfl|h
+  · exact live
+  · exact listedLive u y live h
+
 end Mesh.Band.Roster

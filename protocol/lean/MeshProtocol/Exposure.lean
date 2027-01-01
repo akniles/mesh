@@ -16,15 +16,14 @@ inductive Exposed (w : World Nat) (ns : Nat → Nat → List Nat) (t z p r : Nat
   | expand {d a x} : Exposed w ns t z p r d a → w.live (t+d) a →
       x ∈ offer z p (a :: packet r a (ns (t+d) a)) → Exposed w ns t z p r (d+1) x
 
-/-- Even arbitrary delays and overlapping batches cannot accumulate more
-than two prefixes of live endpoints. This bounds distinct partners, not
-stale attempts or the multiplicity of messages. -/
-theorem exposureBound (s : Roster w side t) (ord : Sorted s) (anchor : side z)
+/-- Count the expansion before applying departures. IDs mailed now may be
+offline by the time they are called. -/
+theorem samplingBound (s : Roster w side t) (ord : Sorted s) (anchor : side z)
     (positive : 0 < p) (width : 2*p ≤ r+1)
     (layout : ∀ d, ∀ q : Roster w side (t+d), Sorted q →
       Accurate q e ns ∧ covers (q.graph e) q.n r)
     (simple : ∀ u x, ¬ e u x x) (d : Nat) (xs : List Nat) (nd : xs.Nodup)
-    (sources : ∀ x ∈ xs, Exposed w ns t z p r d x ∧ w.live (t+d) x) :
+    (sources : ∀ x ∈ xs, Exposed w ns t z p r (d+1) x ∧ w.live (t+d) x) :
     xs.length ≤ 2*p := by
   have inv : ∀ n, ∃ q : Roster w side (t+n), Sorted q ∧ ∃ c ≤ q.n,
       (∀ i, i < q.n → (q.name i ≤ z ↔ i < c)) ∧
@@ -62,13 +61,34 @@ theorem exposureBound (s : Roster w side t) (ord : Sorted s) (anchor : side z)
       obtain ⟨i,hi,rfl,near⟩ := prev
       obtain ⟨j,hj,eq⟩ := (q.back_spec i).mpr ⟨hi,live⟩
       exact ⟨j,hj,congrArg q.name eq,frontNext hf splitID fresh hj (eq.symm ▸ near)⟩
-  obtain ⟨q,_,c,_,_,rank⟩ := inv d
+  obtain ⟨q,sorted,c,hc,splitID,rank⟩ := inv d
   have sub : xs ⊆ (List.range' (c-p) (2*p)).map q.name := by
     intro x hx
     obtain ⟨src,live⟩ := sources x hx
-    obtain ⟨i,_,eq,near⟩ := rank x src live
+    have atSample : ∃ i, i < q.n ∧ q.name i = x ∧ AtFront c p i := by
+      cases src with
+      | carry h => exact rank x h live
+      | expand h alive mem =>
+        obtain ⟨i,hi,rfl,near⟩ := rank _ h alive
+        obtain ⟨acc,band⟩ := layout d q sorted
+        exact offerFront sorted acc band hc splitID hi near width (simple _ _) mem
+    obtain ⟨i,_,eq,near⟩ := atSample
     refine List.mem_map.mpr ⟨i,List.mem_range'.mpr ⟨i-(c-p),?_,?_⟩,eq⟩ <;>
       unfold AtFront at near <;> (try simp) <;> omega
   simpa using nd.length_le_of_subset sub
+
+/-- Arbitrary delays and overlapping batches cannot accumulate more than
+two prefixes of live endpoints. -/
+theorem exposureBound (s : Roster w side t) (ord : Sorted s) (anchor : side z)
+    (positive : 0 < p) (width : 2*p ≤ r+1)
+    (layout : ∀ d, ∀ q : Roster w side (t+d), Sorted q →
+      Accurate q e ns ∧ covers (q.graph e) q.n r)
+    (simple : ∀ u x, ¬ e u x x) (d : Nat) (xs : List Nat) (nd : xs.Nodup)
+    (sources : ∀ x ∈ xs, Exposed w ns t z p r d x ∧ w.live (t+d) x) :
+    xs.length ≤ 2*p := by
+  apply samplingBound s ord anchor positive width layout simple d xs nd
+  intro x hx
+  obtain ⟨src,live⟩ := sources x hx
+  exact ⟨src.carry,live⟩
 
 end Mesh.Band.Roster
