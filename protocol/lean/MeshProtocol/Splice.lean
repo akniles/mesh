@@ -1238,7 +1238,8 @@ variable {w : Mesh.World α} {E : Nat → α → α → Prop} {t H h W k : Nat}
 /-- One direction of the next epoch. The link test is needed only on
     planned targets; the survivor filter on the full cycle is a proof witness. -/
 theorem mergedRows (a : CycleRows w E t H h row u) (b : CycleRows w E t H h row v)
-    (ua : ∃ z, Piece w E t h z u) (vb : ∃ z, Piece w E t h z v)
+    (ua : ∀ x ∈ v, w.live (t+5) x → ∃ z, Piece w E t h z u)
+    (vb : ∀ x ∈ u, w.live (t+5) x → ∃ z, Piece w E t h z v)
     (unique : (u ++ v).Nodup) (pos : 0 < W) (budget : w.Budget E W k)
     (keep : Hold w E t) (width : 25*k+1 ≤ H) (radius : h = H-10*k)
     (plans : ∀ l x r, u ++ v = l ++ x :: r → w.live (t+5) x → f x = (r ++ l).take H)
@@ -1276,12 +1277,13 @@ theorem mergedRows (a : CycleRows w E t H h row u) (b : CycleRows w E t H h row 
   change Covers H h ((f x).filter (linked x)) (xs.drop (i+1) ++ xs.take i)
   rw [← hr, ← hl, ← List.filter_append]
   rcases List.append_eq_append_iff.mp cut with ⟨d, el, ev⟩ | ⟨s, eu, er⟩
-  · exact step r d u (ev ▸ b) ua (by simp [el])
+  · exact step r d u (ev ▸ b) (ua x (by rw [ev]; simp) ax) (by simp [el])
   · cases s with
-    | nil => simp at er eu; exact step r [] u (by simp; rwa [er]) ua (by simp [eu])
+    | nil => simp at er eu; exact step r [] u (by simp; rwa [er]) (ua x (by rw [← er]; simp) ax) (by simp [eu])
     | cons y s =>
       simp only [List.cons_append, List.cons.injEq] at er
-      exact step s l v (by rw [← er.1] at eu; rwa [← eu]) vb (by simp [er.2])
+      exact step s l v (by rw [← er.1] at eu; rwa [← eu])
+        (vb x (by rw [eu, ← er.1]; simp) ax) (by simp [er.2])
 
 /-- The two installed directions describe the same survivor cycle. Other
 networks need only justify their own decisions, not share their rows. -/
@@ -1319,14 +1321,14 @@ theorem mergedBand {rev b : α → List α} {z r : α}
     unfold next
     rw [funext (step x hx)]
     exact switchRows all choose targets _ (decide_eq_true hx)
-  refine ⟨mergedRows a c ⟨z, a.segment z src ⟨u, .inr rfl⟩⟩
-    ⟨r, c.segment r other ⟨v, .inr rfl⟩⟩ unique pos budget keep width radius
+  refine ⟨mergedRows a c (fun _ _ _ => ⟨z, a.segment z src ⟨u, .inr rfl⟩⟩)
+    (fun _ _ _ => ⟨r, c.segment r other ⟨v, .inr rfl⟩⟩) unique pos budget keep width radius
     (fun l x d e ax => (plans l x d e (decide_eq_true ax)).1) linked actual symm
     (fun x hx y hy => (installed x hx).2 y (.inl hy)), ?_, ?_⟩
   · unfold xs next
     rw [← List.filter_reverse, List.reverse_append]
-    refine mergedRows cr ar ⟨r, cr.segment r other ⟨v.reverse, .inl (by simp)⟩⟩
-      ⟨z, ar.segment z src ⟨u.reverse, .inl (by simp)⟩⟩
+    refine mergedRows cr ar (fun _ _ _ => ⟨r, cr.segment r other ⟨v.reverse, .inl (by simp)⟩⟩)
+      (fun _ _ _ => ⟨z, ar.segment z src ⟨u.reverse, .inl (by simp)⟩⟩)
       (by
         refine List.nodup_append.mpr ⟨cr.unique, ar.unique, ?_⟩
         intro x hx y hy eq
@@ -1340,6 +1342,29 @@ theorem mergedBand {rev b : α → List α} {z r : α}
     simpa using (plans d.reverse x l.reverse (by simpa using cut) (decide_eq_true ax)).2
   intro x hx y
   exact (actual x y).symm.trans ((installed x (of_decide_eq_true (List.mem_filter.mp hx).2)).1 y)
+
+/-- Without an introduction the other segment is empty. The reader itself
+witnesses its empty loss charge; no designated device has to stay online. -/
+theorem renewalRows [DecidableEq α] (a : CycleRows w E t H h row u)
+    (pos : 0 < W) (budget : w.Budget E W k) (keep : Hold w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (linked : α → α → Bool) (actual : ∀ x y, linked x y = true ↔ E (t+5) x y)
+    (symm : ∀ x y, E (t+5) x y → E (t+5) y x)
+    (installed : ∀ x, w.live (t+5) x → ∀ y ∈ plan w E t H row x,
+      linked x y = decide (w.live (t+5) y)) :
+    CycleRows w E (t+5) H h (fun x => (plan w E t H row x).filter (linked x))
+      (u.filter fun y => decide (w.live (t+5) y)) := by
+  have empty : CycleRows w E t H h row [] :=
+    ⟨by simp, by simp, by simp, by simp, a.symm⟩
+  rw [← List.append_nil u]
+  refine mergedRows a empty (by simp) ?_ (by simpa using a.unique) pos budget keep width radius
+    ?_ linked actual symm installed
+  · intro x _ ax
+    exact ⟨x, by constructor <;> simp [ax]⟩
+  intro l x r cut ax
+  rw [List.append_nil] at cut
+  subst u
+  exact (recut l (x :: r) a).planned pos budget width radius (w.earlier (by omega) ax)
 
 end CycleRows
 end MeshProtocol.Splice
