@@ -2135,5 +2135,56 @@ theorem Partition.notices_exact [DecidableEq α]
   rw [a.collect_exact q 3 (by decide)]
   simp only [a.collect_exact q 2 (by decide), List.mem_append, tagged_exact]
 
+/-- Each endpoint chooses before the last departures. Only transport checks
+survival; even asymmetric plans have a well-defined outcome. -/
+noncomputable def cutover [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α → Prop)
+    (t : Nat) (f b : α → List α) (x y : α) : Bool :=
+  let wants := fun u v => decide (v ∈ f u ∨ v ∈ b u)
+  decide (w.live (t+5) x) && switchLink (decide (E (t+4) x y))
+    (decide (w.live (t+5) y)) (wants x y) (wants y x)
+
+theorem cutover_symm [DecidableEq α] (witness : ∀ u v, E t u v → E t v u)
+    (q : Quiet w E t) (f b : α → List α) (x y : α) :
+    cutover w E t f b x y = cutover w E t f b y x := by
+  have swap : ∀ i ≤ 4, E (t+i) x y ↔ E (t+i) y x := by
+    intro i
+    induction i with
+    | zero =>
+      intro _
+      exact ⟨witness x y, witness y x⟩
+    | succ i ih =>
+      intro hi
+      rw [← Nat.add_assoc, q i (by omega), q i (by omega), ih (by omega)]
+      exact and_congr_right fun _ => and_comm
+  simp only [cutover, propext (swap 4 (by decide)), switchLink]
+  ac_rfl
+
+/-- A merge from the previous lists and the transport trace. No external
+mailbox, target agreement or output symmetry certificate is needed. -/
+theorem History.spliceStep [DecidableEq α] {rev : α → List α} {rel : α → α → Prop}
+    (run : History w E H groups slots t row rev rel) (pos : 0 < W) (budget : w.Budget E W k)
+    (width : 25*k+1 ≤ H) (q : Quiet w E t) {z r : α} (slot : slots (t/5) = some (z,r))
+    (diff : ¬rel z r) (hz : w.live (t+5) z) (hr : w.live (t+5) r) :
+    let mail := notices w E t H row rev z r
+    let f := fun x => readMail H false x (plan w E t H row x) (mail x)
+    let b := fun x => readMail H true x (plan w E t H rev x) (mail x)
+    let next := cutover w E t f b
+    (∀ x y, E (t+5) x y ↔ next x y = true) →
+      History w E H groups slots (t+5) (fun x => (f x).filter (next x))
+        (fun x => (b x).filter (next x)) (unite rel z r) := by
+  intro mail f b next trace
+  obtain ⟨parts, a, _⟩ := run.reserves pos budget width rfl
+  obtain ⟨s, hs, _⟩ := a.cover z (w.earlier (by omega) hz)
+  refine run.advance q f b _ (.inr ⟨z,r,mail,diff,hz,hr,slot,a.notices_exact q z r,rfl,rfl,rfl⟩)
+    (fun x y => decide (y ∈ f x ∨ y ∈ b x)) next (fun _ _ => by simp)
+    (fun x y => (trace x y).symm) ?_ ?_
+  · intro x y e
+    apply (trace y x).mpr
+    unfold next
+    rw [cutover_symm (a.installed s hs).1.symm q f b y x]
+    exact (trace x y).mp e
+  · intro x hx y
+    simp only [next, cutover, decide_eq_true hx, Bool.true_and]
+
 end CycleRows
 end MeshProtocol.Splice
