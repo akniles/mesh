@@ -1772,19 +1772,21 @@ def unite (rel : α → α → Prop) (z r x y : α) : Prop :=
 
 /-- History tracks obligations independently of the cyclic orders. Departed
 IDs may remain in this relation; only surviving pairs need installed rows. -/
-inductive History [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α → Prop) (H : Nat) :
+inductive History [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α → Prop) (H : Nat)
+    (groups : List α → Prop) (slots : Nat → Option (α × α)) :
     Nat → (α → List α) → (α → List α) → (α → α → Prop) → Prop where
-  | start (ids : α → List α) (groups : List α → Prop)
+  | start (ids : α → List α)
       (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
       (init : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
         ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, E 0 x y ↔ y ∈ s ∧ y ≠ x)
       (online : ∀ x y, E 0 x y → w.live 0 x) :
-      History w E H 0 (fun x => foundingRow x (ids x))
+      History w E H groups slots 0 (fun x => foundingRow x (ids x))
         (fun x => foundingRow x (ids x).reverse) (together groups)
-  | advance {t row rev rel} (prior : History w E H t row rev rel)
+  | advance {t row rev rel} (prior : History w E H groups slots t row rev rel)
       (q : Quiet w E t) (f b : α → List α) (out : α → α → Prop)
-      (event : (f = plan w E t H row ∧ b = plan w E t H rev ∧ out = rel) ∨
+      (event : (slots (t/5) = none ∧ f = plan w E t H row ∧ b = plan w E t H rev ∧ out = rel) ∨
         ∃ z r, ∃ mail : α → List (Packet α), ¬rel z r ∧ w.live (t+5) z ∧ w.live (t+5) r ∧
+          slots (t/5) = some (z,r) ∧
           (∀ y p, p ∈ (mail y : List (Packet α)) ↔
             repeatMail w E (t+3) (repeatMail w E (t+2) (fun x p =>
               exchange w t H z r (plan w E t H row r) (plan w E t H rev r) x p ∨
@@ -1797,7 +1799,7 @@ inductive History [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α �
       (symm : ∀ x y, E (t+5) x y → E (t+5) y x)
       (step : ∀ x, w.live (t+5) x → ∀ y, linked x y = switchLink (decide (E (t+4) x y))
         (decide (w.live (t+5) y)) (choose x y) (choose y x)) :
-      History w E H (t+5) (fun x => (f x).filter (linked x))
+      History w E H groups slots (t+5) (fun x => (f x).filter (linked x))
         (fun x => (b x).filter (linked x)) out
 
 private theorem filteredTogether (parts : List α → Prop) (keep : α → Bool)
@@ -1809,19 +1811,21 @@ private theorem filteredTogether (parts : List α → Prop) (keep : α → Bool)
   · rintro ⟨s, hs, a, b⟩
     exact ⟨_, ⟨s, hs, rfl⟩, List.mem_filter.mpr ⟨a, hx⟩, List.mem_filter.mpr ⟨b, hy⟩⟩
 
+variable {groups : List α → Prop} {slots : Nat → Option (α × α)}
+
 /-- One budget on the entire edge trace, including every previous switch. -/
 theorem History.reserves [DecidableEq α] {rev : α → List α} {rel : α → α → Prop}
-    (run : History w E H t row rev rel) (pos : 0 < W) (budget : w.Budget E W k)
+    (run : History w E H groups slots t row rev rel) (pos : 0 < W) (budget : w.Budget E W k)
     (width : 25*k+1 ≤ H) (radius : h = H-10*k) :
     ∃ parts, Partition w E t H h row rev parts ∧
       ∀ x y, w.live t x → w.live t y → (together parts x y ↔ rel x y) := by
   induction run with
-  | start ids groups cv init on =>
+  | start ids cv init on =>
     exact ⟨groups, Partition.founding ids (by omega) cv init on, fun _ _ _ _ => Iff.rfl⟩
   | @advance t row rev rel prior q f b out event choose linked targets actual symm step ih =>
     obtain ⟨parts, p, eq⟩ := ih
     let keep := fun x => decide (w.live (t+5) x)
-    rcases event with ⟨rfl, rfl, rfl⟩ | ⟨z, r, mail, diff, hz, hr, recv, fw, bw, rfl⟩
+    rcases event with ⟨_, rfl, rfl, rfl⟩ | ⟨z, r, mail, diff, hz, hr, _, recv, fw, bw, rfl⟩
     · refine ⟨_, p.refresh pos budget q.hold width radius choose targets linked actual symm step, ?_⟩
       intro x y hx hy
       exact (filteredTogether parts keep (decide_eq_true hx) (decide_eq_true hy)).trans
@@ -1914,7 +1918,7 @@ termination_by j-i
 /-- All surviving pairs already joined at the boundary have simultaneous
 ordinary paths, including on the last snapshot before the next switch. -/
 theorem History.paths [DecidableEq α] {rev : α → List α} {rel : α → α → Prop}
-    (run : History w E H t row rev rel) (pos : 0 < W) (budget : w.Budget E W k)
+    (run : History w E H groups slots t row rev rel) (pos : 0 < W) (budget : w.Budget E W k)
     (width : 25*k+1 ≤ H) (hold : Hold w E t) (n : Nat) (hn : n < 5)
     (x y : α) (hx : w.live (t+n) x) (hy : w.live (t+n) y) (joined : rel x y) :
     Mesh.Path (E (t+n)) x y := by
@@ -1932,10 +1936,10 @@ theorem History.paths [DecidableEq α] {rev : α → List α} {rel : α → α �
 start of the covering epoch. Its installed reserve is less than five rounds
 old. The next transition supplies retention; the observer need not assume it. -/
 theorem History.covering [DecidableEq α] {rev : α → List α} {rel : α → α → Prop}
-    (run : History w E H t row rev rel) (pos : 0 < W) (budget : w.Budget E W k)
+    (run : History w E H groups slots t row rev rel) (pos : 0 < W) (budget : w.Budget E W k)
     (width : 25*k+1 ≤ H) (s : Nat) (before : s < t) :
     ∃ a f b joined parts, a ≤ s ∧ s < a+5 ∧ a+5 ≤ t ∧
-      History w E H a f b joined ∧ Partition w E a H (H-10*k) f b parts ∧
+      History w E H groups slots a f b joined ∧ Partition w E a H (H-10*k) f b parts ∧
       (∀ x y, joined x y → rel x y) ∧
       ∀ x y, w.live s x → w.live s y → joined x y → Mesh.Path (E s) x y := by
   induction run with
@@ -1943,7 +1947,7 @@ theorem History.covering [DecidableEq α] {rev : α → List α} {rel : α → �
   | @advance t row rev rel prior q f b out event choose linked targets actual symm step ih =>
     have persists : ∀ x y, rel x y → out x y := by
       intro x y hxy
-      rcases event with ⟨_, _, rfl⟩ | ⟨_, _, _, _, _, _, _, _, _, rfl⟩
+      rcases event with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩
       · exact hxy
       · exact Or.inl hxy
     by_cases early : s < t
@@ -1966,6 +1970,57 @@ theorem phaseBounds (c : Nat) :
   refine ⟨by omega, by omega, by omega, by omega, by omega, ?_⟩
   intro a lo div
   omega
+
+/-- The external pair obligation after n switches. This uses only founding
+membership and the scheduled introductions, never the installed graph. -/
+def required (groups : List α → Prop) (slots : Nat → Option (α × α)) : Nat → α → α → Prop
+  | 0 => together groups
+  | n+1 => match slots n with
+    | none => required groups slots n
+    | some (z,r) => unite (required groups slots n) z r
+
+theorem History.schedule [DecidableEq α] {rev : α → List α} {rel : α → α → Prop}
+    (run : History w E H groups slots t row rev rel) :
+    t % 5 = 0 ∧ rel = required groups slots (t/5) := by
+  induction run with
+  | start => exact ⟨rfl,rfl⟩
+  | @advance t row rev rel prior q f b out event choose linked targets actual symm step ih =>
+    refine ⟨by omega, ?_⟩
+    rw [show (t+5)/5 = t/5+1 by omega, required]
+    rcases event with ⟨slot, _, _, rfl⟩ | ⟨z, r, _, _, _, _, slot, _, _, _, rfl⟩
+    · simp [slot, ih.2]
+    · simp [slot, ih.2]
+
+theorem required_mono {i j : Nat} {x y : α} (le : i ≤ j)
+    (pair : required groups slots i x y) : required groups slots j x y := by
+  induction le with
+  | refl => exact pair
+  | @step n _ ih =>
+    rw [required]
+    cases slots n with
+    | none => exact ih
+    | some p => exact Or.inl ih
+
+/-- A scheduled introduction gives continuous paths from its switch, even
+if the next introduction starts at the deadline and both old contacts leave. -/
+theorem History.crossing [DecidableEq α] {rev : α → List α} {rel : α → α → Prop}
+    (run : History w E H groups slots t row rev rel) (pos : 0 < W) (budget : w.Budget E W k)
+    (width : 25*k+1 ≤ H) (c : Nat) (z r x y : α)
+    (slot : slots ((c+4)/5) = some (z,r))
+    (left : required groups slots ((c+4)/5) x z)
+    (right : required groups slots ((c+4)/5) y r) :
+    c ≤ aligned c + 5 ∧ aligned c + 5 ≤ c+9 ∧
+    ∀ s, aligned c + 5 ≤ s → s < t → w.live s x → w.live s y → Mesh.Path (E s) x y := by
+  obtain ⟨lo,_,hi,_⟩ := phaseBounds c
+  refine ⟨by omega, hi, ?_⟩
+  intro s after before hx hy
+  obtain ⟨a,_,_,joined,_,_,near,_,hist,_,_,path⟩ := run.covering pos budget width s before
+  obtain ⟨div,eq⟩ := hist.schedule
+  apply path x y hx hy
+  rw [eq]
+  apply required_mono (i := (c+4)/5+1) (by unfold aligned at after; omega)
+  rw [required, slot]
+  exact Or.inr (Or.inl ⟨left,right⟩)
 
 end CycleRows
 end MeshProtocol.Splice
