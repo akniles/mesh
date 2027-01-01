@@ -252,4 +252,74 @@ theorem installed (ord : Sorted s) (acc : Accurate s e ns) (cur : Accurate s.nex
       first | exact ⟨.inr (.inr c), .inr (.inr f), .inr (.inl c)⟩
             | exact ⟨.inr (.inr f), .inr (.inr c), .inr (.inl f)⟩
 
+/-- The cut counts IDs at or below the introduction ID. Only the analysis
+    uses ranks. Up to p candidates on each side form a contiguous interval. -/
+def AtFront (cut p i : Nat) := cut ≤ i+p ∧ i < cut+p
+
+theorem frontNear {cut p i j : Nat} (hi : i < s.n) (hj : j < s.n)
+    (a : AtFront cut p i) (b : AtFront cut p j) (width : 2*p ≤ r+1) :
+    s.NearPair r (s.name i) (s.name j) := by
+  unfold AtFront at a b
+  exact ⟨i,j,hi,hj,rfl,rfl,by omega,by omega⟩
+
+/-- Keep up to p IDs on each side of z, counting z on the lower side. -/
+def closer (z v x : Nat) := decide (v < x ∧ x ≤ z ∨ z < x ∧ x < v)
+
+def offer (z p : Nat) (ids : List Nat) := ids.filter fun v =>
+  decide ((ids.filter (closer z v)).length < p)
+
+/-- A sender anywhere on the frontier can include every frontier member
+    using its internal packet and itself, even after the anchor has left. -/
+theorem localOffer (ord : Sorted s) (acc : Accurate s e ns)
+    (band : covers (s.graph e) s.n r) {i j cut p z : Nat}
+    (splitAtID : ∀ a, a < s.n → (s.name a ≤ z ↔ a < cut))
+    (hi : i < s.n) (hj : j < s.n) (a : AtFront cut p i) (b : AtFront cut p j)
+    (width : 2*p ≤ r+1) (noLoop : ¬ e t (s.name i) (s.name i)) :
+    s.name j ∈ offer z p (s.name i :: packet r (s.name i) (ns t (s.name i))) := by
+  let ids := s.name i :: packet r (s.name i) (ns t (s.name i))
+  obtain ⟨nd, mem⟩ := acc i hi
+  have clean : ids.Nodup := by
+    refine List.nodup_cons.mpr ⟨?_,nd.filter _⟩
+    intro h
+    obtain ⟨d,_,eq,edge⟩ := (mem _).mp (List.mem_filter.mp h).1
+    have g : e t (s.name i) (s.name d) := edge.1
+    rw [eq] at g
+    exact noLoop g
+  refine List.mem_filter.mpr ⟨?_,decide_eq_true ?_⟩
+  · by_cases eq : s.name i = s.name j
+    · exact List.mem_cons.mpr (.inl eq.symm)
+    have near := frontNear hi hj a b width
+    have g : s.graph e i j := ⟨near.link eq band,
+      (frontNear hj hi b a width).link (Ne.symm eq) band⟩
+    unfold AtFront at a b
+    exact List.mem_cons.mpr (.inr (listed ord acc hi hj g (by omega) (by omega)))
+  · let mid := ids.filter (closer z (s.name j))
+    let start := if j < cut then j+1 else cut
+    have sub : mid ⊆ (List.range' start (p-1)).map s.name := by
+      intro x hx
+      obtain ⟨hx,hc⟩ := List.mem_filter.mp hx
+      have rank : ∃ d, d < s.n ∧ s.name d = x := by
+        rcases List.mem_cons.mp hx with eq|h
+        · exact ⟨i,hi,eq.symm⟩
+        obtain ⟨d,hd,eq,_⟩ := (mem _).mp (List.mem_filter.mp h).1
+        exact ⟨d,hd,eq⟩
+      obtain ⟨d,hd,rfl⟩ := rank
+      have l := splitAtID d hd
+      have u := splitAtID j hj
+      have lt : d < j → s.name d < s.name j := fun h => ord _ _ h hj
+      have gt : j < d → s.name j < s.name d := fun h => ord _ _ h hd
+      unfold closer at hc
+      have c := of_decide_eq_true hc
+      unfold AtFront at b
+      have bounds : start ≤ d ∧ d < start + (p-1) := by
+        by_cases eq : d = j
+        · subst d; omega
+        unfold start; split <;> omega
+      exact List.mem_map.mpr ⟨d,List.mem_range'.mpr ⟨d-start,by omega,by simp; omega⟩,rfl⟩
+    have len := (show mid.Nodup from clean.filter _).length_le_of_subset sub
+    rw [List.length_map,List.length_range'] at len
+    change mid.length < p
+    unfold AtFront at b
+    omega
+
 end Mesh.Band.Roster
