@@ -12,7 +12,7 @@ def near(ids, u, d):
     return front(ids - {u}, u, d)
 
 
-def run(n, k, w, waves, turnover=False):
+def run(n, k, w, waves, turnover=False, bootstrap=None):
     p, q = 7*k+1, 2*k+1
     r, h = 2*p, 2*p+k
     sides = [set(range(i, 2*n, 2)) for i in range(2)]
@@ -22,6 +22,32 @@ def run(n, k, w, waves, turnover=False):
     inside = {u: near(side, u, h) for side in sides for u in side}
     cross = {u: set() for u in live}
     losses = {u: deque(maxlen=w) for u in live}
+    if bootstrap:
+        # Two paths; emulate the sorted preparation stream on each separately.
+        old = {u: near(side, u, 1) for side in sides for u in side}
+        calls = {u: {v for v in side if v != u and (bootstrap == 'clique' or v > u)}
+                 for side in sides for u in side}
+        gone = waves.get(1, set())
+        assert gone <= live and gone.isdisjoint(external)
+        for u in live:
+            losses[u].append(len(old[u] & gone))
+            if sum(losses[u]) > k:
+                return None
+        live -= gone
+        inside = {u: old[u] & live for u in live}
+        peak = 0
+        for v in live:
+            inbox = sorted(u for u in live if v in calls[u])
+            peak = max(peak, len(inbox))
+            for u in (inbox if bootstrap == 'clique' else inbox[-h:]):
+                inside[v].add(u)
+                inside[u].add(v)
+        for side in sides:
+            for u in side & live:
+                assert inside[u] == near(side & live, u, n if bootstrap == 'clique' else h)
+        stats = sum(map(len, calls.values())), peak, max(map(len, inside.values()))
+        # Relative t=0 is now physical tick 1. Keep the loss queues.
+        waves = {t-1: gone for t, gone in waves.items() if t > 1}
     cuts, original = {}, set()
     band, marks, jumps, relay, dial = [defaultdict(set) for _ in range(5)]
     closed = 0
@@ -47,7 +73,7 @@ def run(n, k, w, waves, turnover=False):
             if turnover:
                 assert len(original) == 4*p and not original & live and closed
                 assert all(side & live for side in sides)
-            return closed
+            return (stats, closed) if bootstrap else closed
 
         # Local outboxes. No parity or global rank lookup.
         send = defaultdict(list)
@@ -140,5 +166,18 @@ def test_joint():
     print('admissible:', accepted, '/ 180; endpoint closures:', count)
 
 
+def test_archive():
+    for mode in ('clique', 'right'):
+        # W=2: losing both neighbours in tick 1 bars a third loss in tick 2.
+        for t in (2, 3):
+            ok = run(6, 2, 2, {1: {4, 8}, t: {0}, 5: {6, 7}}, bootstrap=mode)
+            assert (ok is not None) == (t == 3)
+        waves = {1: set(range(2, 42)), 5: {96, 97}, 7: {98, 99}}
+        stats, closed = run(96, 2, 2, waves, bootstrap=mode)
+        assert stats == ((18240, 75, 75) if mode == 'clique' else (9120, 75, 64))
+        print(mode, 'attempts, peak inbox, degree:', stats, 'closures:', closed)
+
+
 if __name__ == '__main__':
     test_joint()
+    test_archive()
