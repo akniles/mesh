@@ -105,7 +105,7 @@ def run(k, window, size, count, seed, saturate=False, *, balanced=False):
                         pivot, remote = informed[x]
                         rows = splice(x, rows, pivot, remote, width)
                     assert rows == views(merged, x, width)
-                    targets[x] = set(sum(rows, []))
+                    targets[x] = set(sum(rows, [])) - {x}
                     peak = max(peak, len(targets[x] - edges[x]))
                     plans[x] = rows
                 incoming = {x: set() for x in active}

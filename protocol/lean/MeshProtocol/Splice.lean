@@ -352,13 +352,13 @@ selection puts both endpoints on the selecting reader's cycle. -/
 theorem mutualTargets {H : Nat} {alive : α → Bool} {f b : α → List α}
     (cycles : ∀ x, alive x = true → ∃ xs : List α,
       x ∈ xs ∧ xs.Nodup ∧ Plans H xs alive f b)
-    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ y ∈ f x ∨ y ∈ b x)
+    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ x ≠ y ∧ (y ∈ f x ∨ y ∈ b x))
     {x y : α} (ax : alive x = true) (ay : alive y = true) : choose y x = choose x y := by
   have back : ∀ u v, alive u = true → alive v = true →
       choose u v = true → choose v u = true := by
     intro u v au av picked
     obtain ⟨xs, hu, nd, plans⟩ := cycles u au
-    have mem := (targets u v).mp picked
+    obtain ⟨ne, mem⟩ := (targets u v).mp picked
     have hv : v ∈ xs := by
       obtain ⟨p, q, eq⟩ := List.append_of_mem hu
       obtain ⟨hf, hb⟩ := plans p u q eq au
@@ -366,7 +366,7 @@ theorem mutualTargets {H : Nat} {alive : α → Bool} {f b : α → List α}
       rw [eq]
       rcases mem with a | a <;> have sub := List.mem_of_mem_take a <;>
         simp at sub ⊢ <;> grind
-    exact (targets v u).mpr ((plans.agree nd hu hv au av).mp mem)
+    exact (targets v u).mpr ⟨ne.symm, (plans.agree nd hu hv au av).mp mem⟩
   exact Bool.eq_iff_iff.mpr ⟨back y x ay ax, back x y ax ay⟩
 
 /-- Both survivors accept every call. Closures apply to old links only. -/
@@ -1216,19 +1216,35 @@ end CycleRows
 theorem switchRows {H : Nat} {live : α → Bool} {f b : α → List α}
     (cycles : ∀ x, live x = true → ∃ xs : List α,
       x ∈ xs ∧ xs.Nodup ∧ Plans H xs live f b)
-    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ y ∈ f x ∨ y ∈ b x)
+    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ x ≠ y ∧ (y ∈ f x ∨ y ∈ b x))
     (old : α → Bool) {x : α} (ax : live x = true) :
     let linked := fun y => switchLink (old y) (live y) (choose x y) (choose y x)
     (∀ y, linked y = true ↔ y ∈ (f x).filter linked ∨ y ∈ (b x).filter linked) ∧
     (∀ y, y ∈ f x ∨ y ∈ b x → linked y = live y) := by
   intro linked
   have agree := fun y ay => mutualTargets cycles choose targets ax (y := y) ay
-  refine ⟨CycleRows.exactRows _ _ old live _ _ (targets x) agree, ?_⟩
+  have localTargets : ∀ y, choose x y = true ↔ y ∈ f x ∨ y ∈ b x := by
+    intro y
+    rw [targets]
+    refine ⟨And.right, fun mem => ⟨?_, mem⟩⟩
+    intro eq
+    subst y
+    obtain ⟨xs, hx, nd, plans⟩ := cycles x ax
+    obtain ⟨p, q, split⟩ := List.append_of_mem hx
+    obtain ⟨hf, hb⟩ := plans p x q split ax
+    rw [split] at nd
+    have absent := (List.nodup_cons.mp (show (x :: (q ++ p)).Nodup from
+      List.perm_append_comm.nodup nd)).1
+    rw [hf, hb] at mem
+    rcases mem with a | a
+    · exact absent (List.mem_of_mem_take a)
+    · exact absent (List.mem_reverse.mp (by rw [List.reverse_append]; exact List.mem_of_mem_take a))
+  refine ⟨CycleRows.exactRows _ _ old live _ _ localTargets agree, ?_⟩
   intro y hy
   unfold linked switchLink
   cases l : live y with
   | false => simp
-  | true => rw [agree y l, (targets x y).mpr hy]; cases old y <;> rfl
+  | true => rw [agree y l, (localTargets y).mpr hy]; cases old y <;> rfl
 
 namespace CycleRows
 open Classical
@@ -1299,7 +1315,7 @@ theorem mergedBand {rev b : α → List α} {z r : α}
     (plans : Plans H ((u ++ [z]) ++ (v ++ [r])) (fun x => decide (w.live (t+5) x)) f b)
     (outside : ∀ x, w.live (t+5) x → x ∉ (u ++ [z]) ++ (v ++ [r]) →
       ∃ xs, x ∈ xs ∧ xs.Nodup ∧ Plans H xs (fun y => decide (w.live (t+5) y)) f b)
-    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ y ∈ f x ∨ y ∈ b x)
+    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ x ≠ y ∧ (y ∈ f x ∨ y ∈ b x))
     (linked : α → α → Bool) (actual : ∀ x y, linked x y = true ↔ E (t+5) x y)
     (symm : ∀ x y, E (t+5) x y → E (t+5) y x)
     (step : ∀ x, w.live (t+5) x → ∀ y, linked x y = switchLink (decide (E (t+4) x y))
@@ -1391,7 +1407,7 @@ theorem renewalBand [DecidableEq α] {rev b : α → List α}
       f x = plan w E t H row x ∧ b x = plan w E t H rev x)
     (outside : ∀ x, w.live (t+5) x → x ∉ u →
       ∃ xs, x ∈ xs ∧ xs.Nodup ∧ Plans H xs (fun y => decide (w.live (t+5) y)) f b)
-    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ y ∈ f x ∨ y ∈ b x)
+    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ x ≠ y ∧ (y ∈ f x ∨ y ∈ b x))
     (linked : α → α → Bool) (actual : ∀ x y, linked x y = true ↔ E (t+5) x y)
     (symm : ∀ x y, E (t+5) x y → E (t+5) y x)
     (step : ∀ x, w.live (t+5) x → ∀ y, linked x y = switchLink (decide (E (t+4) x y))
@@ -1500,7 +1516,7 @@ theorem epochCover [DecidableEq α] {rev b : α → List α} {z r : α}
         exchange w t H r z (plan w E t H row z) (plan w E t H rev z) x p)) y p)
     (forward : f = fun x => readMail H false x (plan w E t H row x) (mail x))
     (backward : b = fun x => readMail H true x (plan w E t H rev x) (mail x))
-    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ y ∈ f x ∨ y ∈ b x)
+    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ x ≠ y ∧ (y ∈ f x ∨ y ∈ b x))
     (linked : α → α → Bool) (actual : ∀ x y, linked x y = true ↔ E (t+5) x y)
     (symm : ∀ x y, E (t+5) x y → E (t+5) y x)
     (step : ∀ x, w.live (t+5) x → ∀ y, linked x y = switchLink (decide (E (t+4) x y))
@@ -1606,7 +1622,7 @@ theorem Partition.merge [DecidableEq α] {rev b : α → List α} {z r : α}
         exchange w t H r z (plan w E t H row z) (plan w E t H rev z) x p)) y p)
     (forward : f = fun x => readMail H false x (plan w E t H row x) (mail x))
     (backward : b = fun x => readMail H true x (plan w E t H rev x) (mail x))
-    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ y ∈ f x ∨ y ∈ b x)
+    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔ x ≠ y ∧ (y ∈ f x ∨ y ∈ b x))
     (linked : α → α → Bool) (actual : ∀ x y, linked x y = true ↔ E (t+5) x y)
     (symm : ∀ x y, E (t+5) x y → E (t+5) y x)
     (step : ∀ x, w.live (t+5) x → ∀ y, linked x y = switchLink (decide (E (t+4) x y))
@@ -1657,7 +1673,7 @@ theorem Partition.refresh [DecidableEq α] {rev : α → List α}
     (pos : 0 < W) (budget : w.Budget E W k) (hold : Hold w E t)
     (width : 25*k+1 ≤ H) (radius : h = H-10*k)
     (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔
-      y ∈ plan w E t H row x ∨ y ∈ plan w E t H rev x)
+      x ≠ y ∧ (y ∈ plan w E t H row x ∨ y ∈ plan w E t H rev x))
     (linked : α → α → Bool) (actual : ∀ x y, linked x y = true ↔ E (t+5) x y)
     (symm : ∀ x y, E (t+5) x y → E (t+5) y x)
     (step : ∀ x, w.live (t+5) x → ∀ y, linked x y = switchLink (decide (E (t+4) x y))
@@ -1794,7 +1810,7 @@ inductive History [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α �
           f = (fun x => readMail H false x (plan w E t H row x) (mail x)) ∧
           b = (fun x => readMail H true x (plan w E t H rev x) (mail x)) ∧ out = unite rel z r)
       (choose linked : α → α → Bool)
-      (targets : ∀ x y, choose x y = true ↔ y ∈ f x ∨ y ∈ b x)
+      (targets : ∀ x y, choose x y = true ↔ x ≠ y ∧ (y ∈ f x ∨ y ∈ b x))
       (actual : ∀ x y, linked x y = true ↔ E (t+5) x y)
       (symm : ∀ x y, E (t+5) x y → E (t+5) y x)
       (step : ∀ x, w.live (t+5) x → ∀ y, linked x y = switchLink (decide (E (t+4) x y))
@@ -2139,9 +2155,14 @@ theorem Partition.notices_exact [DecidableEq α]
 survival; even asymmetric plans have a well-defined outcome. -/
 noncomputable def cutover [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α → Prop)
     (t : Nat) (f b : α → List α) (x y : α) : Bool :=
-  let wants := fun u v => decide (v ∈ f u ∨ v ∈ b u)
+  let wants := fun u v => decide (u ≠ v ∧ (v ∈ f u ∨ v ∈ b u))
   decide (w.live (t+5) x) && switchLink (decide (E (t+4) x y))
     (decide (w.live (t+5) y)) (wants x y) (wants y x)
+
+theorem cutover_self [DecidableEq α] (f b : α → List α) (x : α) :
+    cutover w E t f b x x = false := by
+  simp [cutover, switchLink]
+  <;> cases decide (E (t+4) x x) <;> simp
 
 theorem cutover_symm [DecidableEq α] (witness : ∀ u v, E t u v → E t v u)
     (q : Quiet w E t) (f b : α → List α) (x y : α) :
@@ -2184,7 +2205,7 @@ theorem History.renewStep [DecidableEq α] {rev : α → List α} {rel : α → 
         (fun x => (b x).filter (next x)) rel := by
   intro f b next trace
   refine run.advance q f b rel (.inl ⟨slot,rfl,rfl,rfl⟩)
-    (fun x y => decide (y ∈ f x ∨ y ∈ b x)) next (fun _ _ => by simp)
+    (fun x y => decide (x ≠ y ∧ (y ∈ f x ∨ y ∈ b x))) next (fun _ _ => by simp)
     (fun x y => (trace x y).symm) ?_ ?_
   · intro x y e
     apply (trace y x).mpr
@@ -2211,7 +2232,7 @@ theorem History.spliceStep [DecidableEq α] {rev : α → List α} {rel : α →
   obtain ⟨parts, a, _⟩ := run.reserves pos budget width rfl
   obtain ⟨s, hs, _⟩ := a.cover z (w.earlier (by omega) hz)
   refine run.advance q f b _ (.inr ⟨z,r,mail,diff,hz,hr,slot,a.notices_exact q z r,rfl,rfl,rfl⟩)
-    (fun x y => decide (y ∈ f x ∨ y ∈ b x)) next (fun _ _ => by simp)
+    (fun x y => decide (x ≠ y ∧ (y ∈ f x ∨ y ∈ b x))) next (fun _ _ => by simp)
     (fun x y => (trace x y).symm) ?_ ?_
   · intro x y e
     apply (trace y x).mpr
