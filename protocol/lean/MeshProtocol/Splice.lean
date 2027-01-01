@@ -1650,5 +1650,40 @@ theorem Partition.merge [DecidableEq α] {rev b : α → List α} {z r : α}
   obtain ⟨s, hs, hxs⟩ := all x hx
   exact ⟨s.filter keep, ⟨s, hs, rfl⟩, hxs⟩
 
+/-- Without an introduction every cycle renews from its own replies. No peer
+needs protection, even in a cycle produced by the preceding switch. -/
+theorem Partition.refresh [DecidableEq α] {rev : α → List α}
+    {parts : List α → Prop} (p : Partition w E t H h row rev parts)
+    (pos : 0 < W) (budget : w.Budget E W k) (hold : Hold w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (choose : α → α → Bool) (targets : ∀ x y, choose x y = true ↔
+      y ∈ plan w E t H row x ∨ y ∈ plan w E t H rev x)
+    (linked : α → α → Bool) (actual : ∀ x y, linked x y = true ↔ E (t+5) x y)
+    (symm : ∀ x y, E (t+5) x y → E (t+5) y x)
+    (step : ∀ x, w.live (t+5) x → ∀ y, linked x y = switchLink (decide (E (t+4) x y))
+      (decide (w.live (t+5) y)) (choose x y) (choose y x)) :
+    let next := fun (d : α → List α) x => (plan w E t H d x).filter (linked x)
+    let keep := fun x => decide (w.live (t+5) x)
+    Partition w E (t+5) H h (next row) (next rev)
+      (fun u => ∃ s : List α, parts s ∧ u = s.filter keep) := by
+  intro next keep
+  refine ⟨?_, ?_, ?_⟩
+  · rintro _ ⟨s, hs, rfl⟩
+    obtain ⟨a, ar, _⟩ := p.installed s hs
+    refine renewalBand (f := plan w E t H row) (b := plan w E t H rev)
+      a ar pos budget hold width radius (fun _ _ _ => ⟨rfl, rfl⟩) ?_
+      choose targets linked actual symm step
+    intro x hx _
+    obtain ⟨d, hd, mem⟩ := p.cover x (w.earlier (by omega) hx)
+    obtain ⟨c, cr, _⟩ := p.installed d hd
+    exact ⟨d, mem, c.unique, c.renewalPlans cr pos budget width radius
+      (fun _ _ _ => ⟨rfl, rfl⟩)⟩
+  · intro x hx
+    obtain ⟨s, hs, mem⟩ := p.cover x (w.earlier (by omega) hx)
+    exact ⟨s.filter keep, ⟨s, hs, rfl⟩, List.mem_filter.mpr ⟨mem, decide_eq_true hx⟩⟩
+  rintro _ ⟨s, hs, rfl⟩ _ ⟨d, hd, rfl⟩ x hx hy
+  exact congrArg (List.filter keep) (p.separate s hs d hd x
+    (List.mem_filter.mp hx).1 (List.mem_filter.mp hy).1)
+
 end CycleRows
 end MeshProtocol.Splice
