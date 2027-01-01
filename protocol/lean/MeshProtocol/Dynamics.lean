@@ -200,9 +200,22 @@ used in `Admissible`; see the README for why it matters. -/
 def FewCapablePairsForbidden (q : Nat) : Prop := ∀ t v, E.online t v →
   AtMost q (fun u => E.CapablePeer t v u ∧ ¬ E.allowed t v u)
 
-/-- At least one node of `a` in every network is capable. -/
-def EnoughCapable (T a : Nat) : Prop := ∀ t v m,
+/-- At least one in `a` is capable once this class reaches `n₀` (inclusive). -/
+def EnoughCapable (T n₀ a : Nat) : Prop := ∀ t v m,
+  (¬ ∃ n < n₀, AtMost n (E.network T t v)) →
   AtMost m (fun u => E.Bonded T t v u ∧ E.capable u = true) → AtMost (a * m) (E.network T t v)
+
+/-- Each cut of a whole bond class has at least `pct` percent allowed pairs.
+Count missing pairs once, oriented from A to B. The target uses finite Id. -/
+def CutsOver (T pct lookback : Nat) : Prop := ∀ t v (A B : List Id),
+  A.Nodup → B.Nodup → (∀ x ∈ A, x ∉ B) →
+  (∀ x, E.network T t v x ↔ x ∈ A ∨ x ∈ B) →
+  AtMost ((100 - pct) * (A.length * B.length) / 100)
+    (fun p : Id × Id => p.1 ∈ A ∧ p.2 ∈ B ∧ ¬ (∀ r, t - lookback ≤ r → r ≤ t → E.allowed r p.1 p.2))
+
+/-- Use today's entire bond class, including the two sides of a just-completed
+merge. Only pairs continuously allowed throughout [t-T,t] count. -/
+def DenseCuts (T pct : Nat) : Prop := E.CutsOver T pct T
 
 /-- Nothing is taken from a network of 2 to `n₀ - 1` nodes. -/
 def SmallNetworksGrow (T n₀ : Nat) : Prop := ∀ t u v,
@@ -278,10 +291,20 @@ def TwoOrigins (E : Execution P Δ) (T : Nat) (W : Nat → Nat) : Prop :=
     E.Contributor T s t v x → E.Contributor T s t v y → E.Contributor T s t v z →
     E.Bonded T s x y ∨ E.Bonded T s x z ∨ E.Bonded T s y z
 
+/-- An external introduction guarantees availability through the join deadline,
+even if the protocol never attempts a link. -/
+def StableContacts (T : Nat) : Prop := ∀ s u v, E.contact s u v →
+  ∀ t, s ≤ t → t ≤ s + T → E.allowed t u v
+
+theorem StableContacts.bond {T s : Nat} {u v : Id} (h : E.StableContacts T)
+    (c : E.contact s u v) : E.Bonded T (s + T) u v :=
+  .contact c (h s u v c)
+
 /-- Everything that we assume about the environment. -/
-def Admissible (k T n₀ a f : Nat) (quiet : Nat → Nat) : Prop :=
-  E.FewChanges k T ∧ E.CapablePairsAllowed f ∧ E.EnoughCapable T a ∧ E.SmallNetworksGrow T n₀ ∧
-    E.FreshGroupsSmall T n₀ ∧ E.TwoOrigins T quiet
+def Admissible (k T n₀ a f pct : Nat) (quiet : Nat → Nat) : Prop :=
+  E.FewChanges k T ∧ E.CapablePairsAllowed f ∧ E.EnoughCapable T n₀ a ∧
+    E.DenseCuts T pct ∧ E.SmallNetworksGrow T n₀ ∧
+    E.FreshGroupsSmall T n₀ ∧ E.StableContacts T ∧ E.TwoOrigins T quiet
 
 /-- Packets that a node sends and receives at one tick. -/
 def packets (t : Nat) (v : Id) : Nat :=

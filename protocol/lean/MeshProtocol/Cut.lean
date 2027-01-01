@@ -1,7 +1,8 @@
-import MeshProtocol.Dynamics
+import MeshProtocol.BondFacts
 
 /-! A schedule independent of protocol choices. Two chains introduced at tick 1,
-one cross introduction at 1+T, loss of a matching one tick after the cross bond.
+one cross introduction at 1+T, all pairs allowed at the deadline, then only the original
+bridge forbidden. Opening requires availability two ticks earlier.
 No claim that an arbitrary Protocol admits executions: that is a separate obligation. -/
 namespace Mesh.Cut
 open Execution
@@ -29,10 +30,11 @@ theorem all_nodes (v : Node n) : v ∈ nodes n := by
   cases v.1 <;> simp
 
 structure Schedule (E : Execution P Δ) (T : Nat) : Prop where
-  capable : ∀ v, E.capable v = true
+  setup : ∀ t u v, E.opened t u v → ∃ s, s + 2 = t ∧ E.allowed s u v
   online : ∀ t v, E.online t v ↔ 1 ≤ t
   allowed : ∀ t u v, E.allowed t u v ↔ 1 ≤ t ∧ u ≠ v ∧
-    (u.1 = v.1 ∨ (t ≤ 1 + T + T ∧ u.2 = v.2))
+    (u.1 = v.1 ∨ (t ≤ 1 + T + T ∧ u.2.val = 0 ∧ v.2.val = 0) ∨
+      (1 + T + T ≤ t ∧ ¬ (u.2.val = 0 ∧ v.2.val = 0)))
   contact : ∀ t u v, E.contact t u v ↔
     (t = 1 ∧ u.1 = v.1 ∧ u.2.val + 1 = v.2.val) ∨
     (t = 1 + T ∧ u.1 = false ∧ v.1 = true ∧ u.2.val = 0 ∧ v.2.val = 0)
@@ -46,19 +48,6 @@ theorem link {t : Nat} {x y : Node n} (e : E.linked t x y) : E.allowed t x y := 
   cases t with
   | zero => exact (E.no_links _ _ e).elim
   | succ t => exact ((E.link_next t x y).mp e).1
-
-theorem capableBound (big : 3 ≤ n) : E.CapablePairsAllowed 60 := by
-  intro t v hv m hm
-  have low := hm ((nodes n).erase v) (distinct.erase v) (fun x hx =>
-    ⟨(distinct.mem_erase_iff.mp hx).1, (h.online _ _).mpr ((h.online _ _).mp hv), h.capable x⟩)
-  rw [List.length_erase_of_mem (all_nodes v)] at low
-  simp [nodes, side] at low
-  apply ((AtMost.of_list (side (!v.1) n)).weaken (by simp [side]; omega)).mono
-  intro x hx
-  apply member.mpr
-  have ne : v.1 ≠ x.1 := fun e => hx.2 ((h.allowed _ _ _).mpr
-    ⟨(h.online _ _).mp hv, Ne.symm hx.1.1, Or.inl e⟩)
-  cases a : v.1 <;> cases b : x.1 <;> simp_all
 
 theorem persist {s t : Nat} {u v : Node n} (base : E.Bonded T s u v) (late : s ≤ t) : E.Bonded T t u v := by
   obtain ⟨k,rfl⟩ := Nat.exists_eq_add_of_le late
@@ -92,7 +81,7 @@ theorem merged {t : Nat} (late : 1+T+T ≤ t) (u v : Node n) : E.Bonded T t u v 
     refine h.persist (s := 1+T+T) ?_ late
     refine .contact ((h.contact _ _ _).mpr (Or.inr ⟨rfl,rfl,rfl,rfl,rfl⟩)) ?_
     intro r hr hr'
-    exact (h.allowed _ _ _).mpr ⟨by omega, by simp, Or.inr ⟨hr',rfl⟩⟩
+    exact (h.allowed _ _ _).mpr ⟨by omega, by simp, Or.inr (.inl ⟨hr',rfl,rfl⟩)⟩
   apply Bonded.trans (h.same (by omega) u (u.1,i) rfl)
   refine .trans ?_ (h.same (by omega) (v.1,i) v rfl)
   cases u.1 <;> cases v.1
@@ -101,15 +90,32 @@ theorem merged {t : Nat} (late : 1+T+T ≤ t) (u v : Node n) : E.Bonded T t u v 
   · exact .symm cross
   · exact .self ((h.online _ _).mpr (by omega))
 
-theorem failed (big : 3 ≤ n) : ¬ E.KeepsBonds T (3+T+T) := by
+theorem failed (big : 51 ≤ n) : ¬ E.KeepsBonds T (3+T+T) := by
   intro ok
   let i : Fin n := ⟨0, by omega⟩
   have p := ok (2+T+T) (false,i) (true,i) (by omega) (h.merged (by omega) _ _)
   have bad : (true,i).1 = false := Path.keeps (P := fun x => x.1 = false) (by
     intro x y e hx
-    have he := ((h.allowed _ _ _).mp (link e)).2.2
-    exact (he.resolve_right (fun l => by omega)).symm.trans hx) p rfl
+    apply Classical.byContradiction; intro hy
+    have diff : x.1 ≠ y.1 := fun eq => hy (eq.symm.trans hx)
+    rw [show 2+T+T = 1+T+T+1 by omega] at e
+    obtain ⟨a,prior,_⟩ := (E.link_next _ _ _).mp e
+    have other := (((h.allowed _ _ _).mp a).2.2.resolve_left diff).resolve_left (by omega)
+    have early (s : Nat) (lt : s < 1+T+T) (hs : E.allowed s x y) : False :=
+      other.2 ((((h.allowed _ _ _).mp hs).2.2.resolve_left diff).resolve_right (by omega)).2
+    rcases prior with old | fresh
+    · cases d : 1+T+T with
+      | zero => omega
+      | succ r =>
+        rw [d] at old
+        rcases ((E.link_next _ _ _).mp old).2.1 with before | op
+        · exact early r (by omega) (link before)
+        · obtain ⟨s,_,hs⟩ := h.setup _ _ _ op
+          exact early s (by omega) hs
+    · obtain ⟨s,_,hs⟩ := h.setup _ _ _ fresh
+      exact early s (by omega) hs) p rfl
   cases bad
+
 theorem few : E.FewChanges 5 T := by
   intro t v
   let atIdx (i : Nat) : Node n := (v.1, if hi : i < n then ⟨i,hi⟩ else v.2)
@@ -141,10 +147,11 @@ theorem few : E.FewChanges 5 T := by
     obtain ⟨e,_,_,no⟩ := hn
     obtain ⟨_,ne,he⟩ := (h.allowed _ _ _).mp (link e)
     have diff : v.1 ≠ u.1 := fun eq => no ((h.allowed _ _ _).mpr ⟨by omega,ne,.inl eq⟩)
-    obtain ⟨le,eq⟩ := he.resolve_left diff
-    have gt : ¬ s+1 ≤ 1+T+T := fun l => no ((h.allowed _ _ _).mpr ⟨by omega,ne,.inr ⟨l,eq⟩⟩)
-    have hs : s = 1+T+T := by omega
-    simp [hs, opp u diff eq]
+    rcases he.resolve_left diff with ⟨le,a,b⟩ | ⟨le,other⟩
+    · have gt : ¬ s+1 ≤ 1+T+T := fun l => no ((h.allowed _ _ _).mpr ⟨by omega,ne,.inr (.inl ⟨l,a,b⟩)⟩)
+      have hs : s = 1+T+T := by omega
+      simp [hs, opp u diff (Fin.ext (a.trans b.symm))]
+    · exact (no ((h.allowed _ _ _).mpr ⟨by omega,ne,.inr (.inr ⟨by omega,other⟩)⟩)).elim
   | contact u =>
     change E.contact s v u ∨ E.contact s u v at hn
     rw [h.contact, h.contact] at hn
@@ -186,17 +193,8 @@ theorem origins (W : Nat → Nat) : E.TwoOrigins T W := by
     cases x.1 <;> cases y.1 <;> cases z.1 <;> simp
   exact pairs.imp (h.same late x y) (Or.imp (h.same late x z) (h.same late y z))
 
-theorem small : E.SmallNetworksGrow T (n+1) := by
-  rintro t u v hb ne ⟨m,lt,bd⟩
-  have early : t < 1+T+T := by
-    apply Nat.lt_of_not_ge
-    intro late
-    have size := bd (nodes n) distinct (fun x _ => h.merged late v x)
-    simp [nodes,side] at size
-    have := u.2.isLt
-    omega
-  have sameOr : u.1 = v.1 ∨ 1+T+T ≤ t := by
-    clear ne bd early
+theorem classSide {t : Nat} {u v : Node n} (hb : E.Bonded T t u v) :
+    u.1 = v.1 ∨ 1+T+T ≤ t := by
     induction hb with
     | self _ => exact .inl rfl
     | contact c _ =>
@@ -211,14 +209,79 @@ theorem small : E.SmallNetworksGrow T (n+1) := by
       rcases i with a|a
       · exact j.imp (fun e => a.trans e) id
       · exact .inr a
+
+theorem small : E.SmallNetworksGrow T (n+1) := by
+  rintro t u v hb ne ⟨m,lt,bd⟩
+  have early : t < 1+T+T := by
+    apply Nat.lt_of_not_ge
+    intro late
+    have size := bd (nodes n) distinct (fun x _ => h.merged late v x)
+    simp [nodes,side] at size
+    have := u.2.isLt
+    omega
+  have sameOr := h.classSide hb
   exact (h.allowed _ _ _).mpr ⟨by omega,ne,.inl (sameOr.resolve_right (by omega))⟩
 
-theorem obstruction (big : 3 ≤ n) (W : Nat → Nat) :
-    E.Admissible 5 T (n+1) 1 60 W ∧ ¬ E.KeepsBonds T (3+T+T) := by
-  refine ⟨⟨h.few, h.capableBound big, ?_, h.small, h.fresh, h.origins W⟩, h.failed big⟩
-  intro t v m bound
-  rw [Nat.one_mul]
-  exact bound.mono (fun x hx => ⟨hx,h.capable x⟩)
+theorem stableContacts : E.StableContacts T := by
+  intro s u v hc t hs ht
+  apply (h.allowed t u v).mpr
+  rcases (h.contact s u v).mp hc with ⟨rfl, side, nextId⟩ | ⟨rfl, left, right, i, j⟩
+  · exact ⟨hs, fun e => by subst v; omega, .inl side⟩
+  · exact ⟨by omega, fun e => by subst v; simp [left] at right,
+      .inr (.inl ⟨ht,i,j⟩)⟩
+
+theorem dense (big : 51 ≤ n) : E.CutsOver T 99 0 := by
+  unfold Execution.CutsOver
+  have snapshot (t : Nat) (x y : Node n) : (∀ r, t ≤ r → r ≤ t → E.allowed r x y) ↔ E.allowed t x y := by
+    exact ⟨fun a => a t (by omega) (by omega), fun a r hr le => (Nat.le_antisymm hr le) ▸ a⟩
+  simp only [Nat.sub_zero, snapshot]
+  intro t v A B _ _ dis cover
+  let bad := fun p : Node n × Node n => p.1 ∈ A ∧ p.2 ∈ B ∧ ¬ E.allowed t p.1 p.2
+  have detail (p : Node n × Node n) (hp : bad p) :
+      1+T+T ≤ t ∧ p.1.1 ≠ p.2.1 ∧ p.1.2.val = 0 ∧ p.2.2.val = 0 := by
+    obtain ⟨a,b,no⟩ := hp
+    have hb : E.Bonded T t p.1 p.2 := .trans (.symm ((cover _).mpr (.inl a))) ((cover _).mpr (.inr b))
+    have ne : p.1 ≠ p.2 := fun eq => dis _ a (eq.symm ▸ b)
+    have pos := (h.online _ _).mp hb.onlineLeft
+    have diff : p.1.1 ≠ p.2.1 := fun eq => no ((h.allowed _ _ _).mpr ⟨pos,ne,.inl eq⟩)
+    have late := (h.classSide hb).resolve_left diff
+    refine ⟨late,diff,?_⟩
+    apply Classical.byContradiction; intro nz
+    exact no ((h.allowed _ _ _).mpr ⟨pos,ne,.inr (.inr ⟨late,nz⟩)⟩)
+  by_cases ex : ∃ p, bad p
+  · obtain ⟨p,hp⟩ := ex
+    obtain ⟨late,diff,i,j⟩ := detail p hp
+    have size := (distinct (n := n)).length_le_of_subset (l₂ := A ++ B) (by
+      intro x _; exact List.mem_append.mpr ((cover x).mp (h.merged late v x)))
+    simp [nodes,side] at size
+    have a := List.length_pos_of_mem hp.1
+    have b := List.length_pos_of_mem hp.2.1
+    have base := Nat.mul_le_mul_right B.length (show 1 ≤ A.length from a)
+    rw [Nat.one_mul] at base
+    have mul := Nat.mul_le_mul_left (A.length - 1) b
+    rw [Nat.mul_one, Nat.sub_mul, Nat.one_mul] at mul
+    apply ((AtMost.of_list [p]).weaken (by simp; omega)).mono
+    intro q hq
+    obtain ⟨_,d,r,s⟩ := detail q hq
+    have eq : q.1.1 = p.1.1 := by
+      apply Classical.byContradiction; intro neq
+      have same : q.1.1 = p.2.1 := by revert neq diff; cases q.1.1 <;> cases p.1.1 <;> cases p.2.1 <;> simp
+      have e : q.1 = p.2 := Prod.ext same (Fin.ext (r.trans j.symm))
+      exact dis _ hq.1 (e.symm ▸ hp.2.1)
+    have eq' : q.2.1 = p.2.1 := by
+      rw [eq] at d
+      revert d diff; cases p.1.1 <;> cases q.2.1 <;> cases p.2.1 <;> simp
+    exact List.mem_singleton.mpr (Prod.ext (Prod.ext eq (Fin.ext (r.trans i.symm)))
+      (Prod.ext eq' (Fin.ext (s.trans j.symm))))
+  · intro l _ all
+    cases l with
+    | nil => simp
+    | cons x xs => exact (ex ⟨x,all x (by simp)⟩).elim
+
+theorem obstruction (big : 51 ≤ n) (W : Nat → Nat) :
+    (E.FewChanges 5 T ∧ E.CutsOver T 99 0 ∧ E.SmallNetworksGrow T (n+1) ∧
+      E.FreshGroupsSmall T (n+1) ∧ E.StableContacts T ∧ E.TwoOrigins T W) ∧ ¬ E.KeepsBonds T (3+T+T) :=
+  ⟨⟨h.few, h.dense big, h.small, h.fresh, h.stableContacts, h.origins W⟩, h.failed big⟩
 end Schedule
 end Mesh.Cut
 

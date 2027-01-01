@@ -1,5 +1,6 @@
-import MeshProtocol.Model
-import Mathlib
+import MeshProtocol.Dynamics
+import Mathlib.Data.Fintype.EquivFin
+import Mathlib.Data.Nat.Log
 
 /-!
 # The algorithm, version 1
@@ -14,9 +15,9 @@ The algorithm, in one paragraph. A node has `ℓ` slots, each holds one neighbou
 is empty launches a *walker*: a message `walk x s` that carries the identifier `x` of the
 node and the number `s` of steps left. At each step the holder keeps the walker with chance
 1/2 or sends it to a random neighbour. After `R` steps the holder links to `x`, and `x` puts
-the holder into the slot. Every slot is dropped at random with chance `1 / 2 ^ τexp` per tick,
+the holder into its link table or a waiting slot. Every slot is dropped at random with chance `1 / 2 ^ τexp` per tick,
 so the graph is refreshed. Neighbours ping each other, and a neighbour that is silent for
-`timeout` ticks is dropped. A new node asks its contact for a list of neighbours.
+`timeout` ticks is dropped. Each introduction triggers a dial. New peers request lists from each other.
 
 The sections: parameters, the random bits, fixed-width codes, the types, tables, the
 handlers of the events, `step`, the protocol, the proofs.
@@ -132,7 +133,7 @@ theorem natBits_injective : ∀ w a b, a < 2 ^ w → b < 2 ^ w → natBits w a =
   | 0, a, b, ha, hb, _ => by simp at ha hb; omega
   | w + 1, a, b, ha, hb, h => by
     simp only [natBits, List.cons.injEq, decide_eq_decide] at h
-    rw [pow_succ] at ha hb
+    rw [Nat.pow_succ] at ha hb
     have := natBits_injective w (a / 2) (b / 2) (by omega) (by omega) h.2
     omega
 
@@ -232,7 +233,7 @@ abbrev Table (Id : Type) (k T : Nat) := Fin k → Option (Entry Id T)
 structure Mem (Id : Type) (p : Params) where
   /-- Its own identifier. -/
   me : Id
-  /-- Capable nodes forward walkers and accept links. Ordinary nodes do not. -/
+  /-- Only capable nodes forward walkers and provide neighbour lists. -/
   capable : Bool
   /-- The neighbours that this node has chosen. -/
   slots : Table Id p.ℓ p.timeout
@@ -240,8 +241,6 @@ structure Mem (Id : Type) (p : Params) where
   waiting : Fin p.ℓ → Option (Fin (p.timeout + 1))
   /-- The neighbours that have linked with this node, and the ends of its walkers. -/
   links : Table Id p.linkCap p.timeout
-  /-- The contact that this node waits for a list from. -/
-  joining : Option (Entry Id p.timeout)
   /-- Ticks since the last ping. -/
   phase : Fin (p.pingEvery + 1)
 
@@ -344,7 +343,6 @@ def start (me : Id) (capable : Bool) : Mem Id p where
   slots := fun _ => none
   waiting := fun _ => none
   links := fun _ => none
-  joining := none
   phase := 0
 
 /-- The nodes it is linked with, as far as it knows. -/
@@ -355,12 +353,11 @@ def waitingSlot (m : Mem Id p) : Option (Fin p.ℓ) :=
   (List.finRange p.ℓ).find? fun i => (m.waiting i).isSome && (m.slots i).isNone
 
 /-- All the identifiers of other nodes in the memory. -/
-def held (m : Mem Id p) : List Id := m.slots.ids ++ m.links.ids ++ m.joining.toList.map Entry.id
+def held (m : Mem Id p) : List Id := m.slots.ids ++ m.links.ids
 
-/-- A link opened by `u` is accepted if this node waits for a walker, or if it is capable and
-has room. -/
+/-- Admission is bounded for both kinds; ordinary peers do not forward walks. -/
 def accepts (m : Mem Id p) (_ : Id) : Prop :=
-  (∃ i, (m.waiting i).isSome) ∨ (m.capable = true ∧ ∃ i, m.links i = none)
+  (∃ i, (m.waiting i).isSome ∧ (m.slots i).isNone) ∨ ∃ i, m.links i = none
 
 end Mem
 
@@ -393,11 +390,8 @@ section Handlers
 
 variable {p : Params}
 
-/-- A node with no neighbours that is given a contact links to it and waits for a list. -/
-def onContact (m : Mem Id p) (u : Id) : Out Id p :=
-  if m.neighbours.isEmpty ∧ m.joining.isNone then
-    ({ m with joining := some ⟨u, 0⟩ }, [.link u])
-  else (m, [])
+/-- Introductions are independent. Record the peer on the linked event, not on dial. -/
+def onContact (m : Mem Id p) (u : Id) : Out Id p := (m, [.link u])
 
 /-- Take `id` into a slot, and ask for a link with it if `dial`. -/
 def adopt (dial : Bool) (id : Id) (m : Mem Id p) : Out Id p :=
@@ -406,19 +400,16 @@ def adopt (dial : Bool) (id : Id) (m : Mem Id p) : Out Id p :=
     | some t => ({ m with slots := t }, if dial then [.link id] else [])
     | none => (m, [])
 
-/-- A link with `u` has opened. A link that nobody expects is closed. -/
+/-- Both ends learn about an opened link. Ask for a list on every new adjacency.
+Use non-refreshing capacity first; a pending walk can use its vacant slot. -/
 def onLinked (m : Mem Id p) (u : Id) : Out Id p :=
-  if m.joining.map Entry.id = some u then (m, [.send u .askList])
-  else if u ∈ m.neighbours then (m, [])
-  else match m.waitingSlot with
-    | some i => ({ m with slots := Function.update m.slots i (some ⟨u, 0⟩),
-                          waiting := Function.update m.waiting i none }, [])
-    | none =>
-      if m.capable then
-        match m.links.add ⟨u, 0⟩ with
-        | some t => ({ m with links := t }, [])
-        | none => (m, [.unlink u])
-      else (m, [.unlink u])
+  if u ∈ m.neighbours then (m, [.send u .askList])
+  else match m.links.add ⟨u, 0⟩ with
+    | some t => ({ m with links := t }, [.send u .askList])
+    | none => match m.waitingSlot with
+      | some i => ({ m with slots := Function.update m.slots i (some ⟨u, 0⟩),
+                            waiting := Function.update m.waiting i none }, [.send u .askList])
+      | none => (m, [.unlink u])
 
 /-- The neighbour `u` is alive: its age is zero. -/
 def Mem.touch (m : Mem Id p) (u : Id) : Mem Id p :=
@@ -430,13 +421,10 @@ def onMessage (m : Mem Id p) (u : Id) (msg : Msg Id p) : Out Id p :=
   match msg with
   | .askList =>
     if m.capable ∧ u ∈ m.neighbours then
-      (m, [.send u (.entries fun i => (m.slots i).map Entry.id)])
+      (m, [.send u (.entries fun i => (m.neighbours.erase u)[i.val]?)])
     else (m, [])
   | .entries ids =>
-    if m.joining.map Entry.id = some u then
-      (Out.then (Out.then ({ m with joining := none }, []) fun m => adopt false u m)
-        (runAll (adopt true) (entryIds ids)))
-    else (m, [])
+    if u ∈ m.neighbours then runAll (adopt true) (entryIds ids) m else (m, [])
   | .ping => if u ∈ m.neighbours then (m, [.send u .pong]) else (m, [])
   | .pong => (m, [])
   | .walk _ _ => (m, [])
@@ -499,15 +487,13 @@ def launchSlot (bits : Nat → Bool) (i : Fin p.ℓ) (m : Mem Id p) : Out Id p :
 /-- One more tick: everybody is older, the silent ones are forgotten and unlinked, and
 every `pingEvery + 1` ticks all neighbours are pinged. -/
 def housekeeping (m : Mem Id p) : Out Id p :=
-  let silentContact := (m.joining.filter fun e => (Table.older e.age).isNone).toList.map Entry.id
   let m' : Mem Id p :=
     { m with
       slots := m.slots.aged
       links := m.links.aged
       waiting := fun i => (m.waiting i).bind Table.older
-      joining := m.joining.bind fun e => (Table.older e.age).map fun a => { e with age := a }
       phase := if h : m.phase.val < p.pingEvery then ⟨m.phase.val + 1, by omega⟩ else 0 }
-  let forgotten := m.slots.expired ++ m.links.expired ++ silentContact
+  let forgotten := m.slots.expired ++ m.links.expired
   let pings := if m.phase.val < p.pingEvery then [] else m'.neighbours.map fun u => Action.send u Msg.ping
   (m', forgotten.map .unlink ++ pings)
 
@@ -533,12 +519,12 @@ variable [Fintype Id] {p : Params}
 
 /-- The fields of a memory, as a tuple. -/
 def Mem.toTuple (m : Mem Id p) :=
-  (m.me, m.capable, m.slots, m.waiting, m.links, m.joining, m.phase)
+  (m.me, m.capable, m.slots, m.waiting, m.links, m.phase)
 
 theorem Mem.toTuple_injective : Function.Injective (Mem.toTuple (Id := Id) (p := p)) := by
-  rintro ⟨a1, a2, a3, a4, a5, a6, a7⟩ ⟨b1, b2, b3, b4, b5, b6, b7⟩ h
+  rintro ⟨a1, a2, a3, a4, a5, a6⟩ ⟨b1, b2, b3, b4, b5, b6⟩ h
   simp only [Mem.toTuple, Prod.mk.injEq] at h
-  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
   rfl
 
 noncomputable def entryCode (T : Nat) : FixedCode (Entry Id T) :=
@@ -551,7 +537,7 @@ noncomputable def tableCode (k T : Nat) : FixedCode (Table Id k T) :=
 noncomputable def Mem.code (p : Params) : FixedCode (Mem Id p) :=
   (((idCode Id).prod (FixedCode.bool.prod ((tableCode p.ℓ p.timeout).prod
     ((((FixedCode.fin (p.timeout + 1)).option).pi p.ℓ).prod ((tableCode p.linkCap p.timeout).prod
-    (((entryCode p.timeout).option).prod (FixedCode.fin (p.pingEvery + 1)))))))).comap
+    (FixedCode.fin (p.pingEvery + 1))))))).comap
       (Mem.toTuple (p := p)) Mem.toTuple_injective)
 
 /-- A message as a tuple: a tag, and the fields that this kind of message uses. The other
@@ -595,11 +581,10 @@ noncomputable def protocol [Fintype Id] (p : Params) : Protocol Id (Msg Id p) (M
 
 /-- The memory holds few identifiers. -/
 theorem held_length_le [Fintype Id] (p : Params) (m : Mem Id p) :
-    ((protocol p).held m).length ≤ p.ℓ + p.linkCap + 1 := by
+    ((protocol p).held m).length ≤ p.ℓ + p.linkCap := by
   have h1 := Table.length_ids_le m.slots
   have h2 := Table.length_ids_le m.links
-  have h3 : m.joining.toList.length ≤ 1 := by cases m.joining <;> simp
-  simp only [protocol, Mem.held, List.length_append, List.length_map]
+  simp only [protocol, Mem.held, List.length_append]
   omega
 
 /-! ### No guessing
@@ -630,7 +615,6 @@ structure Good (m : Mem Id p) : Prop where
   me_eq : m.me = me
   slots : ∀ u ∈ m.slots.ids, S u
   links : ∀ u ∈ m.links.ids, S u
-  joining : ∀ e, m.joining = some e → S e.id
 
 /-- A result in which the memory is `Good` and the actions use only identifiers with `S`. -/
 structure Safe (r : Out Id p) : Prop where
@@ -692,19 +676,11 @@ theorem mem_entryIds {g : Fin p.ℓ → Option Id} {v : Id} : v ∈ entryIds g �
   simp [entryIds, List.mem_filterMap, List.mem_ofFn]
 
 theorem Good.touch {m : Mem Id p} (h : Good S me m) (u : Id) : Good S me (m.touch u) :=
-  ⟨h.me_eq, fun v hv => h.slots v (Table.ids_update hv), fun v hv => h.links v (Table.ids_update hv),
-    h.joining⟩
+  ⟨h.me_eq, fun v hv => h.slots v (Table.ids_update hv), fun v hv => h.links v (Table.ids_update hv)⟩
 
 theorem onContact_safe {m : Mem Id p} {u} (hu : S u) (hm : Good S me m) :
     Safe S me (onContact m u) := by
-  unfold onContact
-  split_ifs
-  · refine Safe.one ⟨hm.me_eq, hm.slots, hm.links, ?_⟩ (by simpa [actionIds] using hu)
-    intro e he
-    simp at he
-    subst he
-    exact hu
-  · exact Safe.pure hm
+  exact Safe.one hm (by simpa [actionIds] using hu)
 
 theorem adopt_safe {m : Mem Id p} {dial id} (hid : S id) (hm : Good S me m) :
     Safe S me (adopt dial id m) := by
@@ -715,7 +691,7 @@ theorem adopt_safe {m : Mem Id p} {dial id} (hid : S id) (hm : Good S me m) :
     rcases hadd : m.slots.add ⟨id, 0⟩ with _ | t
     · exact Safe.pure hm
     · have hg : Good S me { m with slots := t } := by
-        refine ⟨hm.me_eq, ?_, hm.links, hm.joining⟩
+        refine ⟨hm.me_eq, ?_, hm.links⟩
         intro v hv
         rcases Table.ids_add hadd hv with rfl | h
         exacts [hid, hm.slots v h]
@@ -728,28 +704,19 @@ theorem onLinked_safe {m : Mem Id p} {u} (hu : S u) (hm : Good S me m) :
   have hact : ∀ a : Action Id (Msg Id p), (∀ v ∈ actionIds a, v = u) → ∀ v ∈ actionIds a, S v :=
     fun a h v hv => h v hv ▸ hu
   unfold onLinked
-  by_cases h1 : m.joining.map Entry.id = some u
-  · simp only [h1, ↓reduceIte]
-    exact Safe.one hm (hact _ (by simp [actionIds, Msg.mentions]))
-  simp only [h1, ↓reduceIte]
-  by_cases h2 : u ∈ m.neighbours
-  · simp only [h2, ↓reduceIte]; exact Safe.pure hm
-  simp only [h2, ↓reduceIte]
-  rcases hw : m.waitingSlot with _ | i
-  · by_cases h3 : m.capable = true
-    · simp only [h3, ↓reduceIte]
-      rcases hadd : m.links.add ⟨u, 0⟩ with _ | t
+  split
+  · exact Safe.one hm (hact _ (by simp [actionIds, Msg.mentions]))
+  · rcases hadd : m.links.add ⟨u, 0⟩ with _ | t
+    · rcases hw : m.waitingSlot with _ | i
       · exact Safe.one hm (hact _ (by simp [actionIds]))
-      · refine Safe.pure ⟨hm.me_eq, hm.slots, ?_, hm.joining⟩
+      · refine Safe.one ⟨hm.me_eq, ?_, hm.links⟩ (hact _ (by simp [actionIds, Msg.mentions]))
         intro v hv
-        rcases Table.ids_add hadd hv with rfl | h
-        exacts [hu, hm.links v h]
-    · simp only [h3]
-      exact Safe.one hm (hact _ (by simp [actionIds]))
-  · refine Safe.pure ⟨hm.me_eq, ?_, hm.links, hm.joining⟩
-    intro v hv
-    rcases Table.ids_set hv with rfl | h
-    exacts [hu, hm.slots v h]
+        rcases Table.ids_set hv with rfl | h
+        exacts [hu, hm.slots v h]
+    · refine Safe.one ⟨hm.me_eq, hm.slots, ?_⟩ (hact _ (by simp [actionIds, Msg.mentions]))
+      intro v hv
+      rcases Table.ids_add hadd hv with rfl | h
+      exacts [hu, hm.links v h]
 
 theorem onMessage_safe {m : Mem Id p} {u msg} (hmsg : ∀ v ∈ msg.mentions, S v)
     (hm : Good S me m) : Safe S me (onMessage m u msg) := by
@@ -765,19 +732,13 @@ theorem onMessage_safe {m : Mem Id p} {u msg} (hmsg : ∀ v ∈ msg.mentions, S 
       rcases hv with rfl | hv
       · exact hm.neighbours _ h.2
       · obtain ⟨i, hi⟩ := mem_entryIds.1 hv
-        obtain ⟨e, he, rfl⟩ := Option.map_eq_some_iff.1 hi
-        exact hm.slots _ (Table.mem_ids.2 ⟨i, e, he, rfl⟩)
+        exact hm.neighbours _ (List.mem_of_mem_erase (List.mem_of_getElem? hi))
     · simp only [h, ↓reduceIte]; exact Safe.pure hm
   | entries ids =>
     dsimp only
-    by_cases h : m.joining.map Entry.id = some u
-    · simp only [h, ↓reduceIte]
-      obtain ⟨e, he, rfl⟩ := Option.map_eq_some_iff.1 h
-      have hu : S e.id := hm.joining e he
-      have hg : Good S me { m with joining := none } := ⟨hm.me_eq, hm.slots, hm.links, by simp⟩
-      refine Safe.then (Safe.then (Safe.pure hg) fun m' hm' => adopt_safe hu hm') ?_
-      exact Safe.runAll (fun x hx m' hm' => adopt_safe (hmsg x hx) hm')
-    · simp only [h, ↓reduceIte]; exact Safe.pure hm
+    split
+    · exact Safe.runAll (fun x hx m' hm' => adopt_safe (hmsg x hx) hm') m hm
+    · exact Safe.pure hm
   | ping =>
     dsimp only
     by_cases h : u ∈ m.neighbours
@@ -817,7 +778,7 @@ theorem forwardWalk_safe {m : Mem Id p} {bits x s} (hx : S x) (hm : Good S me m)
     · simp only [h3, ↓reduceIte]
       rcases hadd : m.links.add ⟨x, 0⟩ with _ | t
       · exact Safe.pure hm
-      · refine Safe.one ⟨hm.me_eq, hm.slots, ?_, hm.joining⟩ (by simpa [actionIds] using hx)
+      · refine Safe.one ⟨hm.me_eq, hm.slots, ?_⟩ (by simpa [actionIds] using hx)
         intro v hv
         rcases Table.ids_add hadd hv with rfl | h
         exacts [hx, hm.links v h]
@@ -830,7 +791,7 @@ theorem refreshSlot_safe {m : Mem Id p} {bits i} (hm : Good S me m) :
   · dsimp only
     by_cases h : allTrue (shift bits (i.val * p.τexp)) p.τexp = true
     · simp only [h, ↓reduceIte]
-      refine Safe.one ⟨hm.me_eq, ?_, hm.links, hm.joining⟩ ?_
+      refine Safe.one ⟨hm.me_eq, ?_, hm.links⟩ ?_
       · exact fun v hv => hm.slots v (Table.ids_clear hv)
       · simpa [actionIds] using hm.slots _ (Table.mem_ids.2 ⟨i, e, hs, rfl⟩)
     · simp only [h]; exact Safe.pure hm
@@ -843,7 +804,7 @@ theorem launchSlot_safe {m : Mem Id p} {bits i} (hme : S me) (hm : Good S me m) 
     rcases hp : pick m.neighbours p.indexBits p.tries
         (shift bits (p.launchBase + i.val * p.pickBits)) with _ | w
     · exact Safe.pure hm
-    · refine Safe.one ⟨hm.me_eq, hm.slots, hm.links, hm.joining⟩ ?_
+    · refine Safe.one ⟨hm.me_eq, hm.slots, hm.links⟩ ?_
       intro v hv
       simp only [actionIds, Msg.mentions, List.mem_cons, List.not_mem_nil, or_false] at hv
       rcases hv with rfl | rfl
@@ -852,20 +813,14 @@ theorem launchSlot_safe {m : Mem Id p} {bits i} (hme : S me) (hm : Good S me m) 
   · simp only [h, ↓reduceIte]; exact Safe.pure hm
 
 theorem housekeeping_safe {m : Mem Id p} (hm : Good S me m) : Safe S me (housekeeping m) := by
-  have hj : ∀ e, m.joining = some e → S e.id := hm.joining
   have hg : Good S me
       { m with
         slots := m.slots.aged
         links := m.links.aged
         waiting := fun i => (m.waiting i).bind Table.older
-        joining := m.joining.bind fun e => (Table.older e.age).map fun a => { e with age := a }
         phase := if h : m.phase.val < p.pingEvery then ⟨m.phase.val + 1, by omega⟩ else 0 } := by
     refine ⟨hm.me_eq, fun v hv => hm.slots v (Table.ids_update hv),
-      fun v hv => hm.links v (Table.ids_update hv), ?_⟩
-    intro e he
-    simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at he
-    obtain ⟨e', he', a, -, rfl⟩ := he
-    exact hj e' he'
+      fun v hv => hm.links v (Table.ids_update hv)⟩
   unfold housekeeping
   refine ⟨hg, ?_⟩
   intro a ha v hv
@@ -873,16 +828,9 @@ theorem housekeeping_safe {m : Mem Id p} (hm : Good S me m) : Safe S me (houseke
   rcases ha with ⟨u, hu, rfl⟩ | ha
   · simp only [actionIds, List.mem_singleton] at hv
     subst hv
-    rcases hu with (hu | hu) | ⟨e, he, rfl⟩
+    rcases hu with hu | hu
     · exact hm.slots _ (Table.ids_expired hu)
     · exact hm.links _ (Table.ids_expired hu)
-    · cases hj' : m.joining with
-      | none => simp [hj'] at he
-      | some e' =>
-        simp only [hj', Option.filter] at he
-        split at he
-        · simp at he; subst he; exact hj _ hj'
-        · simp at he
   · split_ifs at ha with hph
     · simp at ha
     · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 ha
@@ -927,8 +875,7 @@ theorem step_no_guessing [Fintype Id] (p : Params) (m : Mem Id p)
     (S := fun u => u = m.me ∨ u ∈ Mem.held m ∨ ∃ e ∈ evs, u ∈ eventIds e) (me := m.me)
     (Or.inl rfl) (fun e he v hv => Or.inr (Or.inr ⟨e, he, hv⟩))
     ⟨rfl, fun v hv => Or.inr (Or.inl (by simp [Mem.held, hv])),
-      fun v hv => Or.inr (Or.inl (by simp [Mem.held, hv])),
-      fun e he => Or.inr (Or.inl (by simp [Mem.held, he]))⟩
+      fun v hv => Or.inr (Or.inl (by simp [Mem.held, hv]))⟩
   exact h.acts
 
 end Algorithm

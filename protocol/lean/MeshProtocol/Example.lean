@@ -1,4 +1,4 @@
-import MeshProtocol.Dynamics
+import MeshProtocol.BondFacts
 
 /-!
 # An example execution
@@ -75,8 +75,8 @@ theorem events_linked : .linked u ∈ events t v ↔ t = 2 ∧ u = !v := by
 /-- The execution described above. -/
 def execution : Execution protocol 1 where
   bits _ _ _ := false
-  capable _ := true
   online t _ := 1 ≤ t
+  capable _ := false
   allowed t u v := 1 ≤ t ∧ u ≠ v
   contact t v u := t = 1 ∧ v = true ∧ u = false
   linked t u v := 2 ≤ t ∧ u ≠ v
@@ -183,8 +183,7 @@ def execution : Execution protocol 1 where
 /-! ## The assumptions hold
 
 The execution above satisfies every assumption of `Execution.Admissible`, with at most
-4 changes near a node in 2 ticks, groups of fewer than 3 fresh nodes, one capable node in
-one, and no forbidden pairs. So the assumptions are not contradictory, and the requirement
+4 changes near a node in 2 ticks, n₀ = 9 and 100% cut density. Both nodes are ordinary. So the assumptions are not contradictory, and the requirement
 `KeepsBonds` is not asking for the impossible. This is a small world: it checks that the
 definitions can be satisfied, not that they are right. -/
 
@@ -215,31 +214,12 @@ theorem capablePairsAllowed : execution.CapablePairsAllowed 0 := by
     obtain ⟨⟨hx, ho, _⟩, hn⟩ := all x (by simp)
     exact absurd ⟨ho, hx.symm⟩ hn
 
-theorem enoughCapable : execution.EnoughCapable 2 1 := by
-  intro t v m h
-  rw [Nat.one_mul]
-  exact h.mono fun u hu => ⟨hu, rfl⟩
+theorem enoughCapable : execution.EnoughCapable 2 9 1 := by
+  intro t v m large
+  exact (large ⟨2, by omega, (AtMost.of_list [true,false]).mono fun x _ => by cases x <;> simp⟩).elim
 
-theorem smallNetworksGrow : execution.SmallNetworksGrow 2 3 := by
-  intro t u v _ hne _
-  exact ⟨by omega, hne⟩
-
-theorem freshGroupsSmall : execution.FreshGroupsSmall 2 3 :=
-  fun _ _ => ⟨2, by omega, (AtMost.of_list [true, false]).mono fun x _ => by cases x <;> simp⟩
-
-theorem admissible (quiet : Nat → Nat) : execution.Admissible 4 2 3 1 0 quiet := by
-  refine ⟨fewChanges, capablePairsAllowed, enoughCapable, smallNetworksGrow, freshGroupsSmall, ?_⟩
-  intro s t n v _ _ _ x y z hx hy hz
-  have self : ∀ w, execution.Contributor 2 s t v w → execution.Bonded 2 s w w :=
-    fun _ hw => .self (hw.1 s (Nat.le_refl _) (by omega))
-  have eqs : x = y ∨ x = z ∨ y = z := by cases x <;> cases y <;> cases z <;> simp
-  rcases eqs with rfl | rfl | rfl
-  · exact Or.inl (self _ hx)
-  · exact Or.inr (Or.inl (self _ hx))
-  · exact Or.inr (Or.inr (self _ hy))
-
-/-- Bonded nodes are the same node, or it is the tick 2 or later. -/
-theorem bonded_late {t : Nat} : execution.Bonded 2 t u v → u = v ∨ 2 ≤ t := by
+/-- Bonded nodes are the same node, or it is the tick 3 or later. -/
+theorem bonded_late {t : Nat} : execution.Bonded 2 t u v → u = v ∨ 3 ≤ t := by
   intro h
   induction h with
   | self _ => exact Or.inl rfl
@@ -254,13 +234,67 @@ theorem bonded_late {t : Nat} : execution.Bonded 2 t u v → u = v ∨ 2 ≤ t :
       · exact Or.inr h2
     · exact Or.inr h1
 
+theorem dense : execution.DenseCuts 2 100 := by
+  intro t v A B _ _ dis cover l _ all
+  cases l with
+  | nil => simp
+  | cons p ps =>
+    obtain ⟨a,b,no⟩ := all p (by simp)
+    have ne : p.1 ≠ p.2 := fun e => dis _ a (e.symm ▸ b)
+    have hb : execution.Bonded 2 t p.1 p.2 := .trans (.symm ((cover _).mpr (.inl a))) ((cover _).mpr (.inr b))
+    have ht := (bonded_late hb).resolve_left ne
+    exact (no (fun r hr _ => ⟨by omega, ne⟩)).elim
+
+theorem smallNetworksGrow : execution.SmallNetworksGrow 2 9 := by
+  intro t u v _ hne _
+  exact ⟨by omega, hne⟩
+
+theorem freshGroupsSmall : execution.FreshGroupsSmall 2 9 :=
+  fun _ _ => ⟨2, by omega, (AtMost.of_list [true, false]).mono fun x _ => by cases x <;> simp⟩
+
+theorem stableContacts (T : Nat) : execution.StableContacts T := by
+  intro s u v hc t hs _
+  change s = 1 ∧ u = true ∧ v = false at hc
+  rcases hc with ⟨rfl,rfl,rfl⟩
+  exact ⟨hs, by decide⟩
+
+theorem admissible (quiet : Nat → Nat) : execution.Admissible 4 2 9 1 0 100 quiet := by
+  refine ⟨fewChanges, capablePairsAllowed, enoughCapable, dense, smallNetworksGrow, freshGroupsSmall, stableContacts 2, ?_⟩
+  intro s t n v _ _ _ x y z hx hy hz
+  have self : ∀ w, execution.Contributor 2 s t v w → execution.Bonded 2 s w w :=
+    fun _ hw => .self (hw.1 s (Nat.le_refl _) (by omega))
+  have eqs : x = y ∨ x = z ∨ y = z := by cases x <;> cases y <;> cases z <;> simp
+  rcases eqs with rfl | rfl | rfl
+  · exact Or.inl (self _ hx)
+  · exact Or.inr (Or.inl (self _ hx))
+  · exact Or.inr (Or.inr (self _ hy))
+
+theorem quotaAtThreshold : ¬ execution.EnoughCapable 2 2 a := by
+  intro h
+  have pair : execution.Bonded 2 3 true false :=
+    Execution.Bonded.contact (s := 1) ⟨rfl,rfl,rfl⟩ (stableContacts 2 1 true false ⟨rfl,rfl,rfl⟩)
+  have large : ¬ ∃ n < 2, AtMost n (execution.network 2 3 true) := by
+    rintro ⟨n,lt,b⟩
+    have size := b [true,false] (by decide) (by
+      intro x _; cases x
+      · exact pair
+      · exact .self pair.onlineLeft)
+    simp at size
+    omega
+  have zero : AtMost 0 (fun u => execution.Bonded 2 3 true u ∧ execution.capable u = true) := by
+    intro l _ all
+    cases l with
+    | nil => simp
+    | cons x xs => exact (Bool.false_ne_true (all x (by simp)).2).elim
+  exact large ⟨a * 0, by simp, h _ _ 0 large zero⟩
+
 theorem keepsBonds : execution.KeepsBonds 2 H := by
   intro t u v _ h
   rcases bonded_late h with rfl | h2
   · exact Path.here _
   · by_cases hne : u = v
     · subst hne; exact Path.here _
-    · exact Path.next (Path.here u) ⟨h2, hne⟩
+    · exact Path.next (Path.here u) ⟨by omega, hne⟩
 
 end Example
 end Mesh

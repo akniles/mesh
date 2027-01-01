@@ -1,5 +1,9 @@
 # Mesh Protocol: definitions and requirements
 
+**Current target: [temporary channels and effective reachability by ID](WORKING.md).** This takes precedence over all baseline sections below, including their theorem statements.
+
+**Directed NAT variant (historical):** see `lean/MeshProtocol/NATCore.lean` and `NAT.lean`. The symmetric model below is the baseline. `canDial t u v` is directed and implies symmetric `canMaintain t u v`, never conversely. A successful dial requires the direction through completion. Established links need only maintenance, not another dial. The capable-peer quota counts outgoing reachability to capable targets. Contacts disclose an ID to the first endpoint; they do not enable a reverse dial. Density and contact stability still concern maintenance. Thus neither alone ensures discovery or opening; check feasibility before assuming stronger environmental guarantees. The new goal uses `JoinWindow` and `BoundedRecovery`.
+
 Mesh Protocol keeps a network connected while nodes come, go and lose links, and joins networks that find each other. No node knows the whole network: each one remembers a small part of it, and this part gets out of date all the time. Nodes learn about changes only from packets, and packets take time.
 
 This document defines the problem. It says what the network is, what can happen to it, and what an algorithm must guarantee. It does not speak about delivery of data: that comes later.
@@ -66,9 +70,11 @@ A **change** is one of four events: a node goes offline, a node comes online, a 
 
 | Assumption | What it says |
 |---|---|
+| **Stable contacts** | If the environment introduces u to v at tick s, both must stay online and the pair must remain allowed from s through s+T inclusive. The first possible loss is at s+T+1. Each introduction starts its own window, even if the protocol never attempts a link. Internal link attempts do not extend it. |
 | **Few changes near one node** | In any T ticks there are at most **k** changes near any one node |
+| **Enough capable nodes** | In each current bond class of size n ≥ n₀, at least ⌈n/a⌉ members must be capable. Below n₀ there is no role quota. The separate reachability and cut tests still apply. |
 | **Capable nodes are reachable** | At every tick every online node is forbidden to link with at most **f percent** of the online capable nodes (f < 100). Two ordinary nodes may be forbidden to each other always. The set of nodes is fixed before the run and does not depend on the links that the algorithm opens, or on the random bits |
-| **Enough capable nodes** | At least one node in **a** of every network is capable |
+| **Dense cuts** | At each tick partition any one bond class into two nonempty parts A and B. At least α · card(A) · card(B) cross pairs must be continuously allowed from max(0,t−T) through t, inclusive. Count each pair once. In Lean `DenseCuts T pct` uses α = pct / 100 and bounds the number of missing pairs, rounded down. |
 | **Fresh groups are small** | Call a node *settled* if it was online without a break for the last T ticks. Call two nodes a *fresh contact* if one was given the identifier of the other during the last T ticks while neither was settled. Nodes joined only by fresh contacts form a group of fewer than n₀ nodes. So a newcomer is at most n₀ hops from a settled node, and the world starts small (at most n₀ nodes meet before anyone is settled) |
 | **Small networks can grow** | While a network has fewer than **n₀** nodes, but more than one, none of them goes offline and all pairs in it are allowed. n₀ ≥ 2k + 1 |
 | **Two origins** | In any interval [s,t] with t − s < W(n), the nodes of a final bond class that were settled at s and stayed online throughout come from at most two bond classes at s. Here n is the largest class size seen through t. W is a polylogarithmic function selected with the price. This does not track origins after complete turnover. |
@@ -76,7 +82,7 @@ A **change** is one of four events: a node goes offline, a node comes online, a 
 
 **Why "near any one node" and not "in the whole network".** If k counted all losses, it would have to grow with the network. Suppose there are a billion nodes, 1% of them leave every hour, and T is a minute. Then k is about 170 thousand. A node with k links can lose all of them, so every node would need more than 170 thousand links. When k counts only the losses near one node, the total number of losses has no limit.
 
-**Why this is a limit on capable nodes, and a global one.** In a real network most pairs of nodes cannot be linked, so the assumption speaks only about the pairs that can. Two ordinary nodes never need a link: every node must be able to reach nearly all capable nodes. If the limit were inside the current component, opening a new link would change the component and could break the assumption that the proof stands on. Only the physical possibility is dense: a node still has to learn an identifier and open the link. The fewer capable nodes there are (the larger a is), the more every one of them has to carry.
+**Which nodes count?** The class is defined by obligations, not by successful links. Unrelated networks cannot dilute the bound. A singleton cut gives each node at least α times the number of other members as possible peers. A class of one has no nontrivial cuts. At a merge, count the new class but check availability all the way back to the introduction. No pair involving a newcomer counts before both endpoints have been online for the whole window. The separate f bound is instantaneous and global over capable peers; the cut condition is local to the class and includes both kinds of nodes.
 
 ## 4. Requirements
 
@@ -92,7 +98,7 @@ An algorithm is correct for given k, T and Δ if the following is true for every
 
 *Why it takes longer than T: imagine n new nodes that get contacts in a chain, all at the same tick. In one tick a node can learn only what its neighbours know, so the distance along the chain that one link covers can at most double. After T ticks the ends of the chain are still at least n / 2ᵀ links apart, and for a large n this is more than any power of log n.*
 
-*Why the requirements speak of bonds and not of components: imagine two large networks and a contact between them that lasts only two ticks, while messages take longer. This is too short to tell the neighbours about it. Before the link breaks, two other nodes get such a contact, and so on. The two networks are in one component all the time, but no algorithm has a chance to link them reliably.*
+*Stable contacts give the protocol time to act. A bond is the obligation that remains after the availability guarantee expires; it does not certify that a link actually opened.*
 
 **A small view of the graph.** At every tick a node has in memory identifiers of at most **c · log₂ n** other nodes, and it has links only to them. The number c is a constant that the algorithm chooses. Some of these nodes may already be offline or gone, and nobody tells the node about it.
 
@@ -118,6 +124,7 @@ Computation of a node is not limited separately yet: in one tick it is limited t
 | T | How fast the algorithm repairs the graph | We do. At least 2Δ: noticing a loss and opening a new link can each take Δ |
 | n₀ | The size of the start | At least 2k + 1 |
 | a, f | How rare capable nodes are, and what percent of them is forbidden to a node | The environment |
+| α | Minimum fraction of allowed pairs across every cut of a bond class | Environment, 1–100 whole percent |
 | ε | The chance that connectivity fails | We choose it, for example 10⁻⁹. A smaller ε costs a larger c |
 | H | The end of time | A constant of the world |
 | c, M, P, B, S, L | The price | They follow from n, k, T, Δ and the algorithm. The smaller, the better |
@@ -128,28 +135,22 @@ Computation of a node is not limited separately yet: in one tick it is limited t
 
 Written in Lean as `Solvable` in [Model.lean](lean/MeshProtocol/Model.lean):
 
-> For all k, a, f < 100 and ε > 0 there are m and n₀ such that for every delay Δ and every end of time H there is an algorithm and a price, so that for every environment that meets the assumptions with T = m · Δ: the limits of every node hold always, and connectivity fails with chance at most ε.
+> For all k, a, f < 100 (bound on f only), integer pct in [1,100] and ε > 0 there are m and n₀ such that for every delay Δ and every end of time H there is an algorithm and a price, so that for every environment that meets the assumptions with T = m · Δ: the limits of every node hold always, and connectivity fails with chance at most ε.
 
-The speed of repair (m) and the start (n₀) do not depend on Δ or on the size of the network: otherwise the algorithm could choose a very slow environment for itself. Identifiers are ordered, so that nodes can break symmetry.
 
-**Obstruction to the current target.** `MeshProtocol/Cut.lean` proves that every execution realizing `Cut.Schedule` satisfies all six assumptions yet fails `KeepsBonds` for k=5, a=1, f=60, n₀=n+1 (take n≥10), any T and any W. At tick 1 two chains of n new nodes are introduced. Each side is a clique of allowed pairs. At 1+T a cross contact joins the chains after another T ticks. At 2+2T the entire matching of allowed cross pairs disappears, costing at most one broken link per node. The bond persists. This argument is independent of random bits. Realization of this schedule by an Environment for each protocol is a separate obligation, so this is not yet a Lean proof of `¬ Solvable`. A candidate replacement is a budget on forbidden peers in the relevant local pool, with enough slack for losses; a global percentage can be diluted by unrelated networks.
+**Walker prototype regression.** On receiving two introductions in one tick, a node dials both, even if it already has neighbours. `DoubleContact.lean` proves this for the full tick, including random actions. New links use bounded storage and request neighbour lists from the peer. Ordinary nodes may accept links with free capacity; only capable nodes answer list requests and forward walks. Admission under saturation and preservation after a merge remain open.
 
-**Why the algorithm picks at random.** Without random bits and with a percent of forbidden pairs the theorem is false. The argument is on paper and is not in Lean:
+**Historical counterexample: a dense graph too late.** [Cut.lean](lean/MeshProtocol/Cut.lean) proves `Mesh.Cut.Schedule.obstruction`. Take two sides of n ≥ 51 nodes each. Everyone wakes at tick 1 and stays online. Each side is a clique with a chain of introductions at tick 1. At s = 1+T introduce the two nodes with index zero. Put D = s+T.
 
-1. An environment that knows the algorithm takes a large network and a new node v with one contact w.
-2. In T ticks v can learn only about polylog(n) identifiers: a packet is small and the number of packets is limited.
-3. That is a tiny part of f percent of the capable nodes, so the environment may forbid exactly these pairs. v stays linked only with w.
-4. Then w goes offline. This is one change near v, allowed if k ≥ 1. Now v is alone, but still bonded with the network.
+- Before D, only the introduced pair is allowed across sides. Every bond class is contained in a clique.
+- At D the classes merge. All pairs are allowed.
+- From D+1 onward the introduced pair alone is forbidden. A nontrivial cut has at least 2n−1 possible pairs and loses at most one. Even the worst cut exceeds 99% density. In contrast, the old matching example would fail the density check at D for pct = 99.
 
-With random bits this does not work: the forbidden pairs are fixed before them, so v picks candidates that the environment cannot foresee. A fixed number q of forbidden peers instead of a percent would also work without random bits; it is kept in Lean as `FewCapablePairsForbidden` and `Admissible` does not use it.
+Choose Δ = 2 and a transport that opens a link only if the pair was allowed two ticks earlier (`Schedule.setup`). This is a choice for the counterexample, not an extra assumption in `Admissible`: complete requests after two ticks only when allowed and accepted throughout. This respects `asked_opens`. No other cross-link can exist at D+1; the earliest new one is D+2. The original pair cannot carry a link at D+1. The bond persists.
 
-**The chance of failure, on paper.** A new node picks m candidates at random among the neighbours of its contact. Each is forbidden to it with chance at most f percent, and it needs k + 1 allowed ones. For f = 50%, k = 3, m = 64 the chance of failing is about 2.4 · 10⁻¹⁵ per joining. For the whole life of the network one adds the chances over all nodes, contacts and ticks up to H, so m must grow as log(n² · H / ε) / log(1 / f). That is O(log n) with a constant that contains log H and log(1 / ε), so it fits into the small view.
+This is a regression case for the old snapshot condition (`CutsOver T 99 0`), not an admissible counterexample to the revised specification. For T ≥ 1 at D, only one of n² cross pairs was continuously allowed since s. The new cut test therefore rejects the schedule at D.
 
-**Open, and the likely place of a mistake.** The estimate above assumes that every pick is forbidden to the new node v with chance about f percent, independently of the other picks. That is true only if the neighbours of the contact w look like a random sample of the whole network. They need not. The algorithm links w with nodes it has learned about from its own neighbours, so the neighbours of w may all sit in one region of the network. The environment can then choose a contact w whose neighbours are exactly the nodes forbidden to v (up to f percent of the network can be forbidden to v). Then all the picks of v fail together, v stays linked only with w, and the argument of the previous section works again.
-
-So the theorem is true only if the algorithm keeps the neighbours of every node well mixed: the set of neighbours of any node must contain about the same share of any fixed set of nodes as the whole network does, whatever the environment chooses to do (who joins through whom, who leaves). Nobody has shown that such an algorithm exists. If it does not, the theorem is false and the assumptions must change.
-
-The work on this question is in [MIXING.md](MIXING.md). On paper: one list of random samples fails a join with a chance that is computed and small, if f < 1/2. Not proved: that the lists stay random samples while the environment turns nodes on and off. [SAMPLING.md](SAMPLING.md) contains a proof for an oblivious environment. It also contains a finding: **with k ≥ 3 and Δ ≥ 2 no algorithm works if the environment can grow a chain of new nodes, each the contact of the next, faster than news travels.** The theorem needs an assumption that limits such chains. It is accepted: see "Fresh groups are small" in the assumptions table.
+[MIXING.md](MIXING.md) and [SAMPLING.md](SAMPLING.md) are historical notes on sampling under different assumptions, not proofs for dense cuts.
 
 ## What is known
 
@@ -163,16 +164,15 @@ Let us take one moment without time and delays. A set of lost nodes and links is
 
 4. **Groups can be kept almost equal.** Arrange the groups as a cube with D dimensions. In every round each group shares its nodes equally with one neighbour. If a group loses at most a nodes and gets at most b new ones in a round, then after D rounds two groups never differ by more than D(a + b + 1) nodes. It does not matter where the nodes leave and where they come. Proved in Lean: [Balance.lean](lean/MeshProtocol/Balance.lean).
 
-**An example.** [Example.lean](lean/MeshProtocol/Example.lean) is an execution with two nodes that wake up, a contact, a link that opens after a delay, and a protocol that reacts to the contact. It satisfies every rule of `Execution`, so the rules do not contradict each other. It is proved in Lean. It does not yet check the assumptions or the requirements on an example.
+**An example.** [Example.lean](lean/MeshProtocol/Example.lean) is an execution with two ordinary nodes (k = 4, n₀ = 9) that wake up, a contact, a link that opens after a delay, and a protocol that reacts to the contact. It satisfies every rule of `Execution`, so the rules do not contradict each other. It is proved in Lean. It also proves admissibility at 100% density and `KeepsBonds`.
 
 **What is not known:** whether an algorithm exists that meets all the requirements, in particular the small view. The candidate in [ALGORITHM.md](ALGORITHM.md) is the closest: on paper a node has O(k · log n) acquaintances, which fits the small view, but the constant is large and most of it is not checked.
 
 ## What this version leaves out
 
 1. **Delivery of data.** It will use the same network.
-2. **Capable nodes that cannot reach each other.** Here capable nodes reach nearly all capable nodes. This is the strongest simplification left, and after the first proof it should be the first to be weakened.
-3. **Hostile nodes.**
-4. **How often the assumptions fail.** In a real network losses are random, and sometimes more than k happen near one node. Measurements must show how rare this is for a given k and T.
+2. **Hostile nodes.**
+3. **How often the assumptions fail.** In a real network losses are random, and sometimes more than k happen near one node. Measurements must show how rare this is for a given k and T.
 
 ## When the algorithm is ready
 
@@ -190,7 +190,6 @@ If a requirement turns out to be impossible, the result is a proof of that and a
 |---|---|---|
 | **Graphs exist** | Graphs that survive every permitted loss exist | Done |
 | **Maintaining connectivity** | The requirements of this document | The text is being agreed. The algorithm is not ready |
-| **Fewer allowed pairs** | The same when capable nodes cannot reach each other either, with a weaker "capable nodes are reachable". Only after this can the algorithm work in the real internet | |
 | **Hostile nodes** | The same with hostile nodes | |
 
 Every idea for the maintenance of connectivity has to be tested early against the stage with fewer allowed pairs. Code of the SDK, formats of packets and encryption are not part of the protocol.

@@ -79,8 +79,8 @@ namespace Environment
 variable {P : Protocol Id Msg Mem} {Δ : Nat}
 
 /-- Every assumption holds for every outcome of the random bits. -/
-def Admissible (env : Environment P Δ) (k T n₀ a f : Nat) (quiet : Nat → Nat) : Prop :=
-  ∀ ω, (env.run ω).Admissible k T n₀ a f quiet
+def Admissible (env : Environment P Δ) (k T n₀ a f pct : Nat) (quiet : Nat → Nat) : Prop :=
+  ∀ ω, (env.run ω).Admissible k T n₀ a f pct quiet
 
 /-- The chance that connectivity fails. -/
 noncomputable def failure (env : Environment P Δ) (T H : Nat) (price : Price) : ENNReal :=
@@ -91,16 +91,15 @@ end Environment
 /-- The goal. Whatever the environment does within the assumptions:
 - the limits of a node hold always, and no identifier is guessed;
 - connectivity fails with chance at most `ε`. -/
-def Protocol.KeepsNetworks [Fintype Id] (P : Protocol Id Msg Mem) (k Δ T n₀ a f H : Nat)
+def Protocol.KeepsNetworks [Fintype Id] (P : Protocol Id Msg Mem) (k Δ T n₀ a f pct H : Nat)
     (ε : ENNReal) (price : Price) : Prop :=
   2 * k + 1 ≤ n₀ ∧ Polylog price.settle ∧ Polylog price.distance ∧ Polylog price.memory ∧
   Polylog price.peak ∧ Polylog price.window ∧ Polylog price.quiet ∧
-  ∀ env : Environment P Δ, env.Admissible k T n₀ a f price.quiet →
+  ∀ env : Environment P Δ, env.Admissible k T n₀ a f pct price.quiet →
     (∀ ω, (env.run ω).NoGuessing ∧ (env.run ω).WithinLimits (wordBits Id H) T H price) ∧
     env.failure T H price ≤ ε
 
-/-- **The theorem of this stage.** Whatever the numbers of changes (k), of capable
-nodes (a) and of forbidden pairs (f), there are a speed of repair (m delays) and a
+/-- **The theorem of this stage.** For each local budget k, capability parameters a and f and positive cut density, there are a speed of repair (m delays) and a
 size of the start (n₀) such that, for every delay Δ and every end of time H, there is a
 price, and for every finite set of identifiers there is an algorithm that keeps the networks
 together within the limits of this price, with a chance of failure of at most ε.
@@ -115,9 +114,9 @@ of the run, for a c that is the same for every set of identifiers.
 The set of identifiers is finite (for example all bit strings of 256 bits). Memory and
 packets are counted in words of `wordBits` bits, so an identifier costs one word. -/
 def Solvable : Prop :=
-  ∀ k a f : Nat, f < 100 → ∀ ε : ENNReal, 0 < ε → ∃ m n₀ : Nat, ∀ Δ H : Nat,
+  ∀ k a f pct : Nat, f < 100 → 0 < pct → pct ≤ 100 → ∀ ε : ENNReal, 0 < ε → ∃ m n₀ : Nat, ∀ Δ H : Nat,
     ∃ price : Price, ∀ (Id : Type) [LinearOrder Id] [Fintype Id],
       ∃ (Msg Mem : Type) (P : Protocol Id Msg Mem),
-        P.KeepsNetworks k Δ (m * Δ) n₀ a f H ε price
+        P.KeepsNetworks k Δ (m * Δ) n₀ a f pct H ε price
 
 end Mesh
