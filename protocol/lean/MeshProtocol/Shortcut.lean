@@ -1354,4 +1354,108 @@ theorem Shared.continuous (a : Shared w H W k P role groups ids events states)
   exact lift (paths j i v u (by omega) hy hx).2
 
 end Physical
+
+namespace Engine
+
+structure Frame where
+  graph : Nat → Nat → Prop
+  tag : Nat → Nat → Prop
+  rows : Boundary Nat
+
+variable (w : Mesh.World Nat) (H : Nat) (ids : Nat → List Nat)
+  (initial : Nat → Nat → Prop) (events : Nat → List (Nat × Nat))
+  (aux : Nat → Nat → Nat → Bool)
+
+private def keep (s : Frame) (t : Nat) : Nat → Nat → Nat → Prop
+  | 0 => s.graph
+  | i+1 => fun x y => keep s t i x y ∧ w.live (t+i+1) x ∧ w.live (t+i+1) y
+
+/-- Auxiliary requests are a parameter of the transport, not a source of
+IDs for the cycle. Compute the switch before filtering either reserve. -/
+noncomputable def run : Nat → Frame
+  | 0 => ⟨initial, fun _ _ => True, seed (fun x y => initial x y ∧ True) ids⟩
+  | n+1 =>
+    let s := run n
+    let t := 5*n
+    let old := fun x y => s.graph x y ∧ s.tag x y
+    let pick := demand w (fun _ => old) t H s.rows (events n)
+    let want := fun x y => pick x y || aux n x y
+    let graph := fun x y => (decide (w.live (t+5) x) &&
+      switchLink (decide (keep w s t 4 x y)) (decide (w.live (t+5) y))
+        (want x y) (want y x)) = true
+    let snapshots := fun i => if i = t then old else fun x y => graph x y ∧ pick x y = true
+    ⟨graph, fun x y => pick x y = true, refresh w snapshots t H s.rows (events n)⟩
+
+local notation "S" => run w H ids initial events aux
+noncomputable def physical (i : Nat) := keep w (S (i/5)) (5*(i/5)) (i%5)
+noncomputable def tags (i : Nat) := (S (i/5)).tag
+local notation "P" => physical w H ids initial events aux
+local notation "A" => tags w H ids initial events aux
+local notation "E" => (fun i x y => P i x y ∧ A i x y)
+
+theorem within (n i : Nat) (hi : i < 5) :
+    P (5*n+i) = keep w (S n) (5*n) i ∧ A (5*n+i) = (S n).tag := by
+  unfold physical tags
+  rw [show (5*n+i)/5 = n by omega, show (5*n+i)%5 = i by omega]
+  exact ⟨rfl,rfl⟩
+
+private theorem localRefresh (t : Nat) (F G : Nat → Nat → Nat → Prop)
+    (s : Boundary Nat) (xs : List (Nat × Nat)) (first : F t = G t)
+    (last : F (t+5) = G (t+5)) : refresh w F t H s xs = refresh w G t H s xs := by
+  have p : plan w F t H = plan w G t H :=
+    congrArg (fun g => plan w (fun _ => g) t H) first
+  have r : receipts w F t H = receipts w G t H :=
+    congrArg (fun g => receipts w (fun _ => g) t H) first
+  simp only [refresh, r, p, last]
+
+theorem realizes {groups : List Nat → Prop} {W k : Nat}
+    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, initial x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, initial x y → w.live 0 x)
+    (sep : ∀ n, (events n).Pairwise (independent (joined events groups n)))
+    (valid : ∀ n z r, (z,r) ∈ events n → ¬joined events groups n z r ∧
+      w.live (5*n+5) z ∧ w.live (5*n+5) r)
+    (pos : 0 < W) (budget : w.Budget P W k) (width : 25*k+1 ≤ H) :
+    Shared w H W k P A groups ids events (fun n => (S n).rows) := by
+  have atTime (n : Nat) : E (5*n) = fun x y => (S n).graph x y ∧ (S n).tag x y := by
+    obtain ⟨p,a⟩ := within w H ids initial events aux n 0 (by decide)
+    simp only [Nat.add_zero,keep] at p a
+    simp only [p,a]
+  refine ⟨cover, ?_, online, rfl, sep, valid, pos, budget, width, ?_, ?_, ?_⟩
+  · intro s hs
+    have a := base s hs
+    exact ⟨a.1,a.2.1,fun x hx => ⟨(a.2.2 x hx).1,(a.2.2 x hx).2.1,fun y =>
+      (show initial x y ∧ True ↔ initial x y from ⟨And.left,fun h => ⟨h,trivial⟩⟩).trans
+        ((a.2.2 x hx).2.2 y)⟩⟩
+  · intro n i hi x y
+    obtain ⟨p,a⟩ := within w H ids initial events aux n i (by omega)
+    obtain ⟨q,b⟩ := within w H ids initial events aux n (i+1) (by omega)
+    simp only [Nat.add_assoc, p,a,q,b,keep]
+    exact ⟨fun ⟨⟨e,l⟩,r⟩ => ⟨⟨e,r⟩,l⟩, fun ⟨⟨e,r⟩,l⟩ => ⟨⟨e,l⟩,r⟩⟩
+  · intro n
+    have last := atTime (n+1)
+    rw [Nat.mul_succ] at last
+    rw [run] at last ⊢
+    dsimp only
+    apply localRefresh w H (5*n) _ E (S n).rows (events n)
+    · rw [ite_eq_left rfl]
+      exact (atTime n).symm
+    · simp only [show 5*n+5 ≠ 5*n by omega, ↓reduceIte]
+      exact last.symm
+  · intro n
+    refine ⟨aux n, ?_⟩
+    have last := atTime (n+1)
+    rw [Nat.mul_succ] at last
+    have p := (within w H ids initial events aux n 4 (by decide)).1
+    dsimp only
+    intro x y
+    have eq := congrFun (congrFun last x) y
+    dsimp only at eq
+    rw [eq,run,p]
+    have d : demand w E (5*n) H = demand w (fun _ x y => (S n).graph x y ∧ (S n).tag x y) (5*n) H :=
+      congrArg (fun g => demand w (fun _ => g) (5*n) H) (atTime n)
+    simp only [d, Bool.and_eq_true]
+
+end Engine
 end MeshProtocol.Shortcut
