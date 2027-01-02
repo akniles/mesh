@@ -108,6 +108,14 @@ def run(k, window, size, count, seed, saturate=False, *, balanced=False):
                     targets[x] = set(sum(rows, [])) - {x}
                     peak = max(peak, len(targets[x] - edges[x]))
                     plans[x] = rows
+                # Include callers leaving now and targets lost in earlier rounds.
+                offered = {x: set() for x in before}
+                for x in before:
+                    for y in (targets[x] - edges[x]) & before:
+                        offered[y].add(x)
+                for x in before:
+                    assert offered[x] <= targets[x]
+                    assert len(offered[x] | (targets[x] - edges[x])) <= 2*width
                 incoming = {x: set() for x in active}
                 for x in active:
                     for y in (targets[x] - edges[x]) & active:

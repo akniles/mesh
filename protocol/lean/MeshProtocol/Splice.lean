@@ -369,6 +369,35 @@ theorem mutualTargets {H : Nat} {alive : α → Bool} {f b : α → List α}
     exact (targets v u).mpr ⟨ne.symm, (plans.agree nd hu hv au av).mp mem⟩
   exact Bool.eq_iff_iff.mpr ⟨back y x ay ax, back x y ax ay⟩
 
+/-- Count distinct partners in both directions together before the switch.
+Outgoing targets may already be offline. Incoming callers only need to be
+alive at decision time, not at delivery. -/
+theorem partnerPeak {H : Nat} {alive : α → Bool} {f b : α → List α}
+    (cycles : ∀ x, alive x = true → ∃ xs : List α,
+      x ∈ xs ∧ xs.Nodup ∧ Plans H xs alive f b)
+    {x : α} (ax : alive x = true) (partners : List α) (nd : partners.Nodup)
+    (source : ∀ y ∈ partners, (y ∈ f x ∨ y ∈ b x) ∨
+      (alive y = true ∧ (x ∈ f y ∨ x ∈ b y))) : partners.length ≤ 2 * H := by
+  obtain ⟨xs, hx, _, plans⟩ := cycles x ax
+  obtain ⟨p, q, eq⟩ := List.append_of_mem hx
+  obtain ⟨hf, hb⟩ := plans p x q eq ax
+  have sub : partners ⊆ f x ++ b x := by
+    intro y hy
+    apply List.mem_append.mpr
+    rcases source y hy with out | ⟨ay, incoming⟩
+    · exact out
+    classical
+    by_cases same : y = x
+    · exact same ▸ incoming
+    let pick := fun u v => decide (u ≠ v ∧ (v ∈ f u ∨ v ∈ b u))
+    have agree := mutualTargets cycles pick (by simp [pick]) ax ay
+    have out : pick x y = true := agree ▸ (show pick y x = true from
+      decide_eq_true ⟨same, incoming⟩)
+    exact (of_decide_eq_true out).2
+  have bound := nd.length_le_of_subset sub
+  rw [List.length_append, hf, hb, List.length_take, List.length_take] at bound
+  omega
+
 /-- Both survivors accept every call. Closures apply to old links only. -/
 def switchLink (old live left right : Bool) : Bool :=
   let close := fun p => old && !p
