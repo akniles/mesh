@@ -1133,4 +1133,82 @@ theorem sharedHistory (a : Nat → Switch) (rows : Nat → Nat → Slots)
     · rw [b.gap _ j mem]
       constructor <;> simp
 
+/-- An omitted level acts like an empty sender list. This lets a single
+physical trace supply every step of the population estimate. -/
+theorem Switch.project (a : Switch) (row : Nat → Slots) (j : Nat) :
+    ∃ ms other, ms.Nodup ∧ a.read row j =
+      nextLevel (row j) j ms a.up a.stay a.edge a.old other := by
+  by_cases mem : j ∈ a.ages
+  · exact ⟨a.mids j, _, a.once j mem,
+      sharedLevel row a.mids a.ages a.distinct j mem a.up a.stay a.edge a.old a.base⟩
+  · exact ⟨[], a.base, by simp, a.gap row j mem⟩
+
+/-- No occupied slot predates the founding snapshot, even if a switch
+processes arbitrarily high indices and keeps all physical links. -/
+theorem noPrehistory (a : Nat → Switch) (rows : Nat → Nat → Slots)
+    (step : ∀ t j, rows (t+1) (j+1) = (a t).read (rows t) j)
+    (init : ∀ j, rows 0 (j+1) = ⟨fun _ => none, fun _ => none⟩)
+    (t j : Nat) (future : t < j) : rows t j = ⟨fun _ => none, fun _ => none⟩ := by
+  induction t generalizing j with
+  | zero => cases j with
+    | zero => omega
+    | succ j => exact init j
+  | succ t ih =>
+    cases j with
+    | zero => omega
+    | succ j =>
+      obtain ⟨ms,other,_,eq⟩ := (a t).project (rows t) j
+      rw [step, eq, ih j (by omega)]
+      have empty (l : List Nat) : batch ⟨fun _ => none, fun _ => none⟩ j l = [] := by
+        unfold batch
+        induction l <;> simp_all only [List.filterMap_nil, List.filterMap_cons, Slots.send]
+      unfold nextLevel
+      simp only [empty]
+      rfl
+
+open MeshProtocol.Splice CycleRows CycleRows.Boundary CycleRows.Boundary.Batch
+
+/-- Bound a local mark at an arbitrary boundary. Neither its seed date nor
+an isolated execution of its level is needed as input. -/
+theorem sharedCutoff {w : Mesh.World Nat} {H W k : Nat}
+    {groups : List Nat → Prop} {events : Nat → List (Nat × Nat)}
+    {links : Nat → Nat → Prop} {ids : Nat → List Nat}
+    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, links x y → w.live 0 x)
+    (sep : ∀ n, (events n).Pairwise (independent (joined events groups n)))
+    (valid : ∀ n z r, (z,r) ∈ events n → ¬joined events groups n z r ∧
+      w.live (5*n+5) z ∧ w.live (5*n+5) r)
+    (pos : 0 < W) (budget : w.Budget (graph w H (seed links ids) events) W k)
+    (width : 25*k+1 ≤ H) (sw : Nat → Switch) (rows : Nat → Nat → Slots)
+    (fresh : ∀ n, rows n 0 = seedRows w (5*n) (Batch.run w H (seed links ids) events n).front
+      (Batch.run w H (seed links ids) events n).back)
+    (init : ∀ j, rows 0 (j+1) = ⟨fun _ => none, fun _ => none⟩)
+    (step : ∀ t j, rows (t+1) (j+1) = (sw t).read (rows t) j)
+    (alive : ∀ t u, (sw t).stay u = true → w.live (5*(t+1)) u)
+    (t j x : Nat) (ys : List Nat) {y a z : Nat}
+    (mark : (rows t j).front x = some (y,a) ∨ (rows t j).back y = some (x,a))
+    (endpt : z = x ∨ z = y)
+    (finish : ∀ u, w.live (5*t) u → joined events groups t z u → u ∈ ys) :
+    w.live (5*t) x ∧ w.live (5*t) y ∧
+    (rows t j).front x = some (y,a) ∧ (rows t j).back y = some (x,a) ∧
+    j < 3*((2*(ys.length + 15*k)).log2+1) := by
+  have le : j ≤ t := by
+    apply Classical.byContradiction
+    intro h
+    rw [noPrehistory sw rows step init t j (by omega)] at mark
+    simp at mark
+  obtain ⟨n,rfl⟩ := Nat.exists_eq_add_of_le le
+  rw [Nat.add_comm j n] at *
+  have result := liveCutoff cover base online sep valid pos budget width n j x ys
+    (fun i => rows (n+i) i) (fresh n) (by
+      intro i _
+      obtain ⟨ms,other,once,eq⟩ := (sw (n+i)).project (rows (n+i)) i
+      refine ⟨ms,(sw (n+i)).up,(sw (n+i)).stay,(sw (n+i)).edge,(sw (n+i)).old,
+        other,once,fun u hu => ⟨(sw (n+i)).during u hu, ?_⟩, ?_⟩
+      · rw [← Nat.add_assoc]; exact alive _ _ hu
+      · rw [← Nat.add_assoc, step]; exact eq) mark endpt finish
+  exact ⟨result.1,result.2.1,result.2.2.1,result.2.2.2.1,levelLimit result.2.2.2.2⟩
+
 end MeshProtocol.Shortcut
