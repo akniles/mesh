@@ -875,5 +875,44 @@ theorem liveCutoff {w : Mesh.World Nat} {H W k : Nat}
   rw [Nat.mul_add (2^j)] at shrink
   omega
 
+/-- Every three levels more than double the ratio to the shrinkage bound. -/
+theorem levelLimit {j b : Nat} (h : 4^j < 3^j * b) : j < 3*(b.log2+1) := by
+  let d := b.log2+1
+  have blocks : 3^(3*d) * 2^d ≤ 4^(3*d) := by
+    rw [Nat.pow_mul, Nat.pow_mul, ← Nat.mul_pow]
+    exact Nat.pow_le_pow_left (by decide) _
+  apply Nat.lt_of_not_ge
+  intro bad
+  obtain ⟨r,e⟩ := Nat.exists_eq_add_of_le bad
+  change j = 3*d+r at e
+  rw [e, Nat.pow_add, Nat.pow_add, Nat.mul_right_comm (3^(3*d))] at h
+  have small : 3^(3*d) * b ≤ 4^(3*d) :=
+    Nat.le_trans (Nat.mul_le_mul_left _ (Nat.le_of_lt Nat.lt_log2_self)) blocks
+  exact Nat.not_lt_of_ge (Nat.mul_le_mul small (Nat.pow_le_pow_left (by decide) _)) h
+
+/-- Count occupied records, not distinct peers. The age list can have gaps.
+Use `liveCutoff` at the local endpoint for each seed boundary. -/
+theorem recordPeak (ages : List Nat) (distinct : ages.Nodup) (row : Nat → Slots)
+    (x n k : Nat) (bound : ∀ j ∈ ages, ∀ y a,
+      (row j).front x = some (y,a) ∨ (row j).back x = some (y,a) →
+      4^j < 3^j * (2*(n+15*k))) :
+    (ages.filter fun j => ((row j).front x).isSome).length +
+    (ages.filter fun j => ((row j).back x).isSome).length ≤ 6*((2*(n+15*k)).log2+1) := by
+  have side (f : Nat → Option (Nat × Nat)) (ok : ∀ j y a, f j = some (y,a) →
+      (row j).front x = some (y,a) ∨ (row j).back x = some (y,a)) :
+      (ages.filter fun j => (f j).isSome).length ≤ 3*((2*(n+15*k)).log2+1) := by
+    have sub : ages.filter (fun j => (f j).isSome) ⊆
+        List.range (3*((2*(n+15*k)).log2+1)) := by
+      intro j hj
+      obtain ⟨mem,someF⟩ := List.mem_filter.mp hj
+      obtain ⟨⟨y,a⟩,e⟩ := Option.isSome_iff_exists.mp someF
+      exact List.mem_range.mpr (levelLimit (bound j mem y a (ok j y a e)))
+    have len := List.Nodup.length_le_of_subset (distinct.filter _) sub
+    rw [List.length_range] at len
+    exact len
+  have l := side (fun j => (row j).front x) (fun _ _ _ e => Or.inl e)
+  have r := side (fun j => (row j).back x) (fun _ _ _ e => Or.inr e)
+  omega
+
 end Population
 end MeshProtocol.Shortcut
