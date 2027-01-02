@@ -1257,6 +1257,56 @@ theorem frozenPlans [DecidableEq α] {W k : Nat} (c : CycleRows w E t H h row xs
   exact ⟨(recut a (x :: b) c).planned pos budget width radius (still x ax),
     (recut b.reverse (x :: a.reverse) opposite).planned pos budget width radius (still x ax)⟩
 
+/-- Flags use the source's stored lists, not the surviving recipients. -/
+def selected (k : Nat) (row rev : α → List α) (x z : α) : Prop :=
+  z ∈ repeaters k (row x) ∨ z ∈ repeaters k (rev x)
+
+/-- A filtered inbox need not match a full broadcast outside the horizon.
+It suffices that it contains the marked deliveries and no foreign contents. -/
+theorem selectiveSegment [DecidableEq α] {W k : Nat} {u : List α} {z : α}
+    (c : CycleRows w E t H h row (u ++ [z]))
+    (opposite : CycleRows w E t H h rev (u ++ [z]).reverse)
+    (pos : 0 < W) (budget : w.Budget E W k) (keep : Hold w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k) (src : w.live (t+4) z)
+    {alive : α → Bool} (still : ∀ x, alive x = true → w.live (t+4) x)
+    (remote : List α) (initial : α → Packet α → Prop) (mail : α → List (Packet α))
+    (sent : initial z (z, remote.take H, remote.reverse.take H))
+    (lower : ∀ x v, flagged w E t (selected k row rev) initial x v → v ∈ mail x)
+    (upper : ∀ x ∈ u ++ [z], ∀ v ∈ mail x, v = (z, remote.take H, remote.reverse.take H)) :
+    SegmentPlans H (u ++ [z]) remote alive
+      (fun x => readMail H false x (plan w E t H row x) (mail x))
+      (fun x => readMail H true x (plan w E t H rev x) (mail x)) := by
+  refine segmentMail remote (c.frozenPlans opposite pos budget width radius
+    (fun x hx => w.earlier (by omega) (still x hx))) ?_ mail ?_ ?_ ?_
+  · intro hz
+    exact (List.nodup_append.mp c.unique).2.2 z hz z (by simp) rfl
+  · intro x hx _ v hv; rw [upper x hx v hv]
+  · intro v
+    refine ⟨upper z (by simp) v, ?_⟩
+    rintro rfl
+    have early : w.live (t+3) z := w.earlier (by omega) src
+    exact lower _ _ ⟨src, Or.inl ⟨early, z, sent, early, Or.inl rfl⟩⟩
+  · intro p x q eq ax near v
+    subst u
+    refine ⟨upper x (by simp) v, ?_⟩
+    rintro rfl
+    apply lower
+    have reach {g : α → List α} (a b : List α)
+        (rows : CycleRows w E t H h g (z :: (a ++ x :: b)))
+        (marks : ∀ y ∈ repeaters k (g z), selected k row rev z y) (small : a.length < H) :
+        flagged w E t (selected k row rev) initial x (z, remote.take H, remote.reverse.take H) := by
+      have idx : a.length+1 < (z :: (a ++ x :: b)).length := by simp
+      have tag : (z :: (a ++ x :: b))[a.length+1] = x := by simp
+      have dst := still x ax
+      have live : w.live (t+4) (z :: (a ++ x :: b))[a.length+1] := tag.symm ▸ dst
+      have got := rows.flaggedReach pos budget keep width radius (by simp) src _ marks
+        initial _ sent _ idx small live
+      rwa [tag] at got
+    rcases near with right | left
+    · apply reach (g := rev) q.reverse p.reverse _ (fun _ m => Or.inr m) (by simpa)
+      simpa using opposite
+    · exact reach p q (recut _ [z] c) (fun _ m => Or.inl m) left
+
 /-- The reader can be near the cut in either direction. Only the proof rotates
     the cycle; both cases use the same local inbox and the same remote rows. -/
 theorem receivedSegment [DecidableEq α] {W k : Nat} {u : List α} {z r : α}
