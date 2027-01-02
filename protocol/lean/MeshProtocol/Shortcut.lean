@@ -1,4 +1,4 @@
-import MeshProtocol.Splice
+import MeshProtocol.EpochRun
 
 namespace MeshProtocol.Shortcut
 
@@ -690,6 +690,100 @@ theorem cycleShrink {α : Type} {w : Mesh.World α} {E : Nat → α → α → P
       rw [← List.append_assoc]; exact CycleRows.recut u (v ++ b) d)
     rw [eq, List.filter_append, List.length_append, List.length_append]
     split at head <;> omega
+
+/-- Follow a surviving endpoint through a switch. The output may contain
+additional peers from another cycle. At zero loss even the last pair cannot
+leave together; a singleton only needs the tracked endpoint. -/
+theorem descendantSize {α : Type} {w : Mesh.World α} {E : Nat → α → α → Prop}
+    {W k t H h : Nat} {f : α → List α} {xs ys : List α} {x : α}
+    (pos : 0 < W) (radius : 15*k+1 ≤ h) (budget : w.Budget E W k) (keep : Hold w E t)
+    (c : CycleRows w E t H h f xs) (hx : x ∈ xs) (alive : w.live (t+5) x)
+    (includeLive : ∀ y ∈ xs, w.live (t+5) y → y ∈ ys) :
+    2 * (xs.length + 15*k) ≤ 3 * (ys.length + 15*k) := by
+  by_cases kp : 0 < k
+  · have bound := cycleShrink pos kp (by omega : 15*k ≤ h) budget keep c 5 (by decide)
+    let ok := fun y => decide (w.live (t+5) y)
+    have sub : xs.filter ok ⊆ ys := by
+      intro y hy
+      obtain ⟨mem,up⟩ := List.mem_filter.mp hy
+      exact includeLive y mem (of_decide_eq_true up)
+    have := (show (xs.filter ok).Nodup from c.unique.filter ok).length_le_of_subset sub
+    unfold ok at this
+    omega
+  have zero : k = 0 := by omega
+  subst k
+  suffices sub : xs ⊆ ys by have := c.unique.length_le_of_subset sub; omega
+  intro y hy
+  apply includeLive y hy
+  obtain ⟨a,b,rfl⟩ := List.append_of_mem hy
+  have d := CycleRows.recut a (y :: b) c
+  change CycleRows w E t H h f (y :: (b ++ a)) at d
+  cases e : b ++ a with
+  | nil =>
+    simp at e
+    simp [e.1,e.2] at hx
+    exact hx ▸ alive
+  | cons z zs =>
+    rw [e] at d
+    have edge : E t y z := d.ahead 0 1 (by simp) (by simp) (by decide) (by omega)
+    have ne : y ≠ z := by have := d.unique; simp at this; exact this.1.1
+    have lost := blockLoss pos budget keep [y,z] (by simp [ne])
+      (by intro u hu; exact d.live u (by simp at hu; rcases hu with rfl | rfl <;> simp))
+      (by
+        intro u hu v hv diff
+        simp at hu hv
+        rcases hu with rfl | rfl <;> rcases hv with rfl | rfl <;>
+          first | exact (diff rfl).elim | exact edge | exact d.symm _ _ edge) 5 (by decide)
+    apply Classical.byContradiction
+    intro gone
+    by_cases up : w.live (t+5) z <;> simp [gone,up] at lost
+
+open CycleRows CycleRows.Boundary CycleRows.Boundary.Batch
+
+/-- Compare any seed roster with the actual network of a surviving endpoint
+after arbitrarily many switches. Neither roster is a protocol input. -/
+theorem batchShrink {α : Type} [DecidableEq α] {w : Mesh.World α} {H W k : Nat}
+    {groups : List α → Prop} {events : Nat → List (α × α)}
+    {links : α → α → Prop} {ids : α → List α}
+    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, links x y → w.live 0 x)
+    (sep : ∀ n, (events n).Pairwise (independent (joined events groups n)))
+    (valid : ∀ n z r, (z,r) ∈ events n → ¬joined events groups n z r ∧
+      w.live (5*n+5) z ∧ w.live (5*n+5) r)
+    (pos : 0 < W) (budget : w.Budget (graph w H (seed links ids) events) W k)
+    (width : 25*k+1 ≤ H) (n j : Nat) (x : α) (xs ys : List α)
+    (unique : xs.Nodup)
+    (start : ∀ y ∈ xs, w.live (5*n) y ∧ joined events groups n x y)
+    (alive : w.live (5*(n+j)) x)
+    (finish : ∀ y, w.live (5*(n+j)) y → joined events groups (n+j) x y → y ∈ ys) :
+    2^j * (xs.length + 15*k) ≤ 3^j * (ys.length + 15*k) := by
+  induction j generalizing ys with
+  | zero =>
+    have sub : xs ⊆ ys := fun y hy => finish y (start y hy).1 (start y hy).2
+    simpa using Nat.add_le_add_right (unique.length_le_of_subset sub) (15*k)
+  | succ j ih =>
+    rw [← Nat.add_assoc, Nat.mul_succ] at alive finish
+    have now := w.earlier (Nat.le_add_right (5*(n+j)) 5) alive
+    obtain ⟨parts,p,hist⟩ := reserves cover base online sep valid pos budget width (n+j)
+    obtain ⟨s,hs,hx⟩ := p.cover x now
+    have c := (p.installed s hs).1
+    have prev := ih s now (by
+      intro y up rel
+      obtain ⟨d,hd,a,b⟩ := (hist x y now up).mpr rel
+      rw [p.separate s hs d hd x hx a]; exact b)
+    have step := descendantSize (ys := ys) pos (by omega : 15*k+1 ≤ H-10*k) budget
+      (Batch.retained w H (seed links ids) events (n+j)).hold c hx alive (by
+        intro y hy up
+        apply finish y up
+        rw [joined]
+        exact Or.inl ((hist x y now (c.live y hy)).mp ⟨s,hs,hx,hy⟩))
+    rw [Nat.pow_succ, Nat.pow_succ, Nat.mul_comm (2^j), Nat.mul_assoc,
+      Nat.mul_assoc (3^j)]
+    apply Nat.le_trans (Nat.mul_le_mul_left 2 prev)
+    rw [Nat.mul_left_comm]
+    exact Nat.mul_le_mul_left _ step
 
 end Population
 end MeshProtocol.Shortcut
