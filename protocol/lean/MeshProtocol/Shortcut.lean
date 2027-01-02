@@ -211,4 +211,53 @@ theorem instructionPeak (once : mids.Nodup) (l : Exclusive s.back) (r : Exclusiv
   exact Nat.add_le_add (oneRole Offer.src x (h.imp fun e => e.1))
     (oneRole Offer.dst x (h.imp fun e => e.2))
 
+/-- Read one level's delivered instructions. Keep marks only on open links. -/
+def install (home peer : Offer → Nat) (mail : Nat → List Offer)
+    (link : Nat → Nat → Bool) (x : Nat) : Option (Nat × Nat) :=
+  match (mail x).find? (fun p => home p == x && link x (peer p)) with
+  | none => none
+  | some p => some (peer p, p.label)
+
+def advance (offers : List Offer) (up : Nat → Bool) (edge link : Nat → Nat → Bool) : Slots :=
+  let mail := inbox offers up edge
+  ⟨install Offer.dst Offer.src mail link, install Offer.src Offer.dst mail link⟩
+
+private theorem installBound (home peer : Offer → Nat) (link : Nat → Nat → Bool)
+    (unique : offers.Pairwise (fun p q => peer p ≠ peer q)) :
+    let slot := install home peer (inbox offers up edge) link
+    Exclusive slot ∧ ∀ x y a, slot x = some (y,a) → link x y = true := by
+  let slot := install home peer (inbox offers up edge) link
+  have trace : ∀ x y a, slot x = some (y,a) →
+      link x y = true ∧ ∃ p ∈ offers, home p = x ∧ peer p = y := by
+    intro x y a h
+    unfold slot install at h
+    split at h
+    · contradiction
+    · rename_i p hp
+      cases h
+      have test := List.find?_some hp
+      obtain ⟨hx,hy⟩ := Bool.and_eq_true_iff.mp test
+      exact ⟨hy,p,(List.mem_filter.mp (List.mem_of_find?_eq_some hp)).1,eq_of_beq hx,rfl⟩
+  refine ⟨?_,fun x y a h => (trace x y a h).1⟩
+  intro x z y a b hx hz
+  obtain ⟨_,p,hp,e,f⟩ := trace x y a hx
+  obtain ⟨_,q,hq,g,i⟩ := trace z y b hz
+  have same : p = q := List.Pairwise.forall_of_forall_of_flip
+    (R := fun u v => peer u = peer v → u = v) (fun _ _ _ => rfl)
+    (unique.imp fun ne eq => False.elim (ne eq))
+    (unique.imp fun ne eq => False.elim (ne eq.symm)) hp hq (f.trans i.symm)
+  exact e.symm.trans ((congrArg home same).trans g)
+
+/-- The resulting slots can seed another batch. The link test may also
+include losses between cutover and the next instruction round. -/
+theorem advanceBound (once : mids.Nodup) (l : Exclusive s.back) (r : Exclusive s.front)
+    (j : Nat) (up : Nat → Bool) (edge link : Nat → Nat → Bool) :
+    let t := advance (batch s j mids) up edge link
+    Exclusive t.back ∧ Exclusive t.front ∧
+      ∀ m x a, t.back m = some (x,a) ∨ t.front m = some (x,a) → link m x = true := by
+  have h := batchUnique (j := j) once l r
+  have b := installBound (up := up) (edge := edge) Offer.dst Offer.src link (h.imp fun e => e.1)
+  have f := installBound (up := up) (edge := edge) Offer.src Offer.dst link (h.imp fun e => e.2)
+  exact ⟨b.1,f.1,fun m x a e => e.elim (b.2 m x a) (f.2 m x a)⟩
+
 end MeshProtocol.Shortcut
