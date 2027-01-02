@@ -750,19 +750,22 @@ theorem descendantSize {α : Type} {w : Mesh.World α} {E : Nat → α → α �
 
 open CycleRows CycleRows.Boundary CycleRows.Boundary.Batch
 
+/-- Only the installed cycle projection is needed to charge old marks. -/
+structure ReserveTrace {α : Type} [DecidableEq α] (w : Mesh.World α) (H k : Nat)
+    (E : Nat → α → α → Prop) (groups : List α → Prop) (events : Nat → List (α × α))
+    (states : Nat → Boundary α) : Prop where
+  quiet : ∀ n, Quiet w E (5*n)
+  partition : ∀ n, ∃ parts, Partition w E (5*n) H (H-10*k)
+    (states n).front (states n).back parts ∧ ∀ x y, w.live (5*n) x → w.live (5*n) y →
+      (together parts x y ↔ joined events groups n x y)
+
 /-- Compare any seed roster with the actual network of a surviving endpoint
 after arbitrarily many switches. Neither roster is a protocol input. -/
 theorem batchShrink {α : Type} [DecidableEq α] {w : Mesh.World α} {H W k : Nat}
     {groups : List α → Prop} {events : Nat → List (α × α)}
-    {links : α → α → Prop} {ids : α → List α}
-    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
-    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
-      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
-    (online : ∀ x y, links x y → w.live 0 x)
-    (sep : ∀ n, (events n).Pairwise (independent (joined events groups n)))
-    (valid : ∀ n z r, (z,r) ∈ events n → ¬joined events groups n z r ∧
-      w.live (5*n+5) z ∧ w.live (5*n+5) r)
-    (pos : 0 < W) (budget : w.Budget (graph w H (seed links ids) events) W k)
+    {E : Nat → α → α → Prop} {states : Nat → Boundary α}
+    (inv : ReserveTrace w H k E groups events states)
+    (pos : 0 < W) (budget : w.Budget E W k)
     (width : 25*k+1 ≤ H) (n j : Nat) (x : α) (xs ys : List α)
     (unique : xs.Nodup)
     (start : ∀ y ∈ xs, w.live (5*n) y ∧ joined events groups n x y)
@@ -776,7 +779,7 @@ theorem batchShrink {α : Type} [DecidableEq α] {w : Mesh.World α} {H W k : Na
   | succ j ih =>
     rw [← Nat.add_assoc, Nat.mul_succ] at alive finish
     have now := w.earlier (Nat.le_add_right (5*(n+j)) 5) alive
-    obtain ⟨parts,p,hist⟩ := reserves cover base online sep valid pos budget width (n+j)
+    obtain ⟨parts,p,hist⟩ := inv.partition (n+j)
     obtain ⟨s,hs,hx⟩ := p.cover x now
     have c := (p.installed s hs).1
     have prev := ih s now (by
@@ -784,7 +787,7 @@ theorem batchShrink {α : Type} [DecidableEq α] {w : Mesh.World α} {H W k : Na
       obtain ⟨d,hd,a,b⟩ := (hist x y now up).mpr rel
       rw [p.separate s hs d hd x hx a]; exact b)
     have step := descendantSize (ys := ys) pos (by omega : 15*k+1 ≤ H-10*k) budget
-      (Batch.retained w H (seed links ids) events (n+j)).hold c hx alive (by
+      (inv.quiet (n+j)).hold c hx alive (by
         intro y hy up
         apply finish y up
         rw [joined]
@@ -800,19 +803,13 @@ Only the switch survival filter needs to match the departure trace; missing
 transmissions cannot inflate the bound. -/
 theorem liveCutoff {w : Mesh.World Nat} {H W k : Nat}
     {groups : List Nat → Prop} {events : Nat → List (Nat × Nat)}
-    {links : Nat → Nat → Prop} {ids : Nat → List Nat}
-    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
-    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
-      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
-    (online : ∀ x y, links x y → w.live 0 x)
-    (sep : ∀ n, (events n).Pairwise (independent (joined events groups n)))
-    (valid : ∀ n z r, (z,r) ∈ events n → ¬joined events groups n z r ∧
-      w.live (5*n+5) z ∧ w.live (5*n+5) r)
-    (pos : 0 < W) (budget : w.Budget (graph w H (seed links ids) events) W k)
+    {E : Nat → Nat → Nat → Prop} {states : Nat → Boundary Nat}
+    (inv : ReserveTrace w H k E groups events states)
+    (pos : 0 < W) (budget : w.Budget E W k)
     (width : 25*k+1 ≤ H) (n j x : Nat) (ys : List Nat)
     (levels : Nat → Slots)
-    (init : levels 0 = seedRows w (5*n) (Batch.run w H (seed links ids) events n).front
-      (Batch.run w H (seed links ids) events n).back)
+    (init : levels 0 = seedRows w (5*n) (states n).front
+      (states n).back)
     (steps : ∀ t < j, ∃ ms up stay edge old other, List.Nodup ms ∧
       (∀ u, stay u = true → up u = true ∧ w.live (5*(n+(t+1))) u) ∧
       levels (t+1) = nextLevel (levels t) t ms up stay edge old other)
@@ -823,7 +820,7 @@ theorem liveCutoff {w : Mesh.World Nat} {H W k : Nat}
     (levels j).front x = some (y,a) ∧ (levels j).back y = some (x,a) ∧
     4^j < 3^j * (2*(ys.length + 15*k)) := by
   have rad : 0 < H-10*k := by omega
-  obtain ⟨parts,p,hist⟩ := reserves cover base online sep valid pos budget width n
+  obtain ⟨parts,p,hist⟩ := inv.partition n
   have pair : ∀ u v b, (levels 0).front u = some (v,b) ↔ (levels 0).back v = some (u,b) := by
     rw [init]; exact seedPair p rad
   have live : w.live (5*(n+j)) x ∧ w.live (5*(n+j)) y := by
@@ -866,7 +863,7 @@ theorem liveCutoff {w : Mesh.World Nat} {H W k : Nat}
     rcases endpt with rfl | rfl
     · exact ⟨hx,live.1⟩
     · exact ⟨dest ▸ (show position xs ne (i+2^j) ∈ xs from List.getElem_mem _),live.2⟩
-  have shrink := batchShrink cover base online sep valid pos budget width n j z xs ys c.unique
+  have shrink := batchShrink inv pos budget width n j z xs ys c.unique
     (fun u hu => ⟨c.live u hu,(hist z u (c.live z hz.1) (c.live u hu)).mp
       ⟨xs,hs,hz.1,hu⟩⟩) hz.2 finish
   have t := Nat.mul_lt_mul_of_pos_left bound (Nat.pow_pos (by decide : 0 < 2) (n := j))
@@ -1172,18 +1169,12 @@ open MeshProtocol.Splice CycleRows CycleRows.Boundary CycleRows.Boundary.Batch
 an isolated execution of its level is needed as input. -/
 theorem sharedCutoff {w : Mesh.World Nat} {H W k : Nat}
     {groups : List Nat → Prop} {events : Nat → List (Nat × Nat)}
-    {links : Nat → Nat → Prop} {ids : Nat → List Nat}
-    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
-    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
-      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
-    (online : ∀ x y, links x y → w.live 0 x)
-    (sep : ∀ n, (events n).Pairwise (independent (joined events groups n)))
-    (valid : ∀ n z r, (z,r) ∈ events n → ¬joined events groups n z r ∧
-      w.live (5*n+5) z ∧ w.live (5*n+5) r)
-    (pos : 0 < W) (budget : w.Budget (graph w H (seed links ids) events) W k)
+    {E : Nat → Nat → Nat → Prop} {states : Nat → Boundary Nat}
+    (inv : ReserveTrace w H k E groups events states)
+    (pos : 0 < W) (budget : w.Budget E W k)
     (width : 25*k+1 ≤ H) (sw : Nat → Switch) (rows : Nat → Nat → Slots)
-    (fresh : ∀ n, rows n 0 = seedRows w (5*n) (Batch.run w H (seed links ids) events n).front
-      (Batch.run w H (seed links ids) events n).back)
+    (fresh : ∀ n, rows n 0 = seedRows w (5*n) (states n).front
+      (states n).back)
     (init : ∀ j, rows 0 (j+1) = ⟨fun _ => none, fun _ => none⟩)
     (step : ∀ t j, rows (t+1) (j+1) = (sw t).read (rows t) j)
     (alive : ∀ t u, (sw t).stay u = true → w.live (5*(t+1)) u)
@@ -1193,7 +1184,7 @@ theorem sharedCutoff {w : Mesh.World Nat} {H W k : Nat}
     (finish : ∀ u, w.live (5*t) u → joined events groups t z u → u ∈ ys) :
     w.live (5*t) x ∧ w.live (5*t) y ∧
     (rows t j).front x = some (y,a) ∧ (rows t j).back y = some (x,a) ∧
-    j < 3*((2*(ys.length + 15*k)).log2+1) := by
+    4^j < 3^j * (2*(ys.length + 15*k)) := by
   have le : j ≤ t := by
     apply Classical.byContradiction
     intro h
@@ -1201,7 +1192,7 @@ theorem sharedCutoff {w : Mesh.World Nat} {H W k : Nat}
     simp at mark
   obtain ⟨n,rfl⟩ := Nat.exists_eq_add_of_le le
   rw [Nat.add_comm j n] at *
-  have result := liveCutoff cover base online sep valid pos budget width n j x ys
+  have result := liveCutoff inv pos budget width n j x ys
     (fun i => rows (n+i) i) (fresh n) (by
       intro i _
       obtain ⟨ms,other,once,eq⟩ := (sw (n+i)).project (rows (n+i)) i
@@ -1209,7 +1200,7 @@ theorem sharedCutoff {w : Mesh.World Nat} {H W k : Nat}
         other,once,fun u hu => ⟨(sw (n+i)).during u hu, ?_⟩, ?_⟩
       · rw [← Nat.add_assoc]; exact alive _ _ hu
       · rw [← Nat.add_assoc, step]; exact eq) mark endpt finish
-  exact ⟨result.1,result.2.1,result.2.2.1,result.2.2.2.1,levelLimit result.2.2.2.2⟩
+  exact result
 
 open Classical
 
@@ -1520,6 +1511,38 @@ theorem sameGraph (n x y : Nat) :
       switchLink b (l && r) u v = true by exact this _ _ _ _ _
   intros b l r u v
   cases l <;> simp [switchLink]
+
+local notation "D" => emitted w H ids initial events roster
+
+/-- Charge both directions to the reader's current network. The list used
+for counting need not be known to any device. -/
+theorem occupied {groups : List Nat → Prop} {W k : Nat}
+    (trace : Shared w H W k (physical w H ids initial events D)
+      (tags w H ids initial events D) groups ids events
+      (fun n => (run w H ids initial events D n).rows))
+    (t x : Nat) (ys : List Nat)
+    (finish : ∀ u, w.live (5*t) u → joined events groups t x u → u ∈ ys)
+    (ages : List Nat) (distinct : ages.Nodup) :
+    (ages.filter fun j => (((C t).levels j).front x).isSome).length +
+    (ages.filter fun j => (((C t).levels j).back x).isSome).length ≤
+      6*((2*(ys.length+15*k)).log2+1) := by
+  let sw := fun n => dispatch w H events roster n (C n).frame
+  have inv : ReserveTrace w H k (fun i u v => physical w H ids initial events D i u v ∧
+      tags w H ids initial events D i u v) groups events
+      (fun n => (run w H ids initial events D n).rows) := ⟨trace.quiet, trace.reserves⟩
+  have cut := sharedCutoff inv trace.pos (projectedBudget _ trace.budget) trace.width sw
+    (fun n => (C n).levels) (by
+      intro n
+      rw [projection w H ids initial events roster n]
+      cases n <;> rfl) (by intro j; rfl) (by intro n j; rfl) (by
+      intro n u h
+      rw [Nat.mul_succ]
+      exact of_decide_eq_true h) t
+  apply recordPeak ages distinct (C t).levels x ys.length k
+  intro j _ y a mark
+  rcases mark with f | b
+  · exact (cut j x ys (y := y) (a := a) (.inl f) (.inl rfl) finish).2.2.2.2
+  · exact (cut j y ys (y := x) (a := a) (.inr b) (.inr rfl) finish).2.2.2.2
 
 end Engine
 end MeshProtocol.Shortcut
