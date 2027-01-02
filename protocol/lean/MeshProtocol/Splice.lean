@@ -804,6 +804,43 @@ def repeatMail {β : Type} (w : Mesh.World α) (E : Nat → α → α → Prop)
     (s : Nat) (mail : α → β → Prop) (y : α) (p : β) : Prop :=
   w.live (s+1) y ∧ ∃ x, mail x p ∧ w.live (s+1) x ∧ (x = y ∨ E s x y)
 
+/-- The first copy carries a per-recipient flag. Local retention does not
+require the flag; forwarding requires a successfully delivered marked copy. -/
+def flagged {β : Type} (w : Mesh.World α) (E : Nat → α → α → Prop)
+    (t : Nat) (mark : α → α → Prop) (mail : α → β → Prop) (y : α) (p : β) : Prop :=
+  w.live (t+4) y ∧ (repeatMail w E (t+2) mail y p ∨
+    ∃ z, w.live (t+4) z ∧ E (t+3) z y ∧
+      ∃ x, mail x p ∧ w.live (t+3) x ∧ E (t+2) x z ∧ mark x z)
+
+theorem flaggedSubset {β : Type} {mark : α → α → Prop} {mail : α → β → Prop}
+    {y : α} {p : β} (got : flagged w E t mark mail y p) :
+    repeatMail w E (t+3) (repeatMail w E (t+2) mail) y p := by
+  obtain ⟨hy, direct | ⟨z, hz, last, x, sent, hx, first, _⟩⟩ := got
+  · exact ⟨hy, y, direct, hy, Or.inl rfl⟩
+  · exact ⟨hy, z, ⟨w.earlier (by omega) hz, x, sent, hx, Or.inr first⟩, hz, Or.inr last⟩
+
+/-- Read from the introducer in either orientation. Marks may also
+include the other orientation. No uniqueness of the packet is needed. -/
+theorem flaggedReach {β : Type} {W k : Nat} (c : CycleRows w E t H h row xs)
+    (pos : 0 < W) (budget : w.Budget E W k) (keep : Hold w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (a : 0 < xs.length) (src : w.live (t+4) xs[0])
+    (mark : α → α → Prop) (marks : ∀ z ∈ repeaters k (row xs[0]), mark xs[0] z)
+    (mail : α → β → Prop) (p : β) (sent : mail xs[0] p)
+    (d : Nat) (b : d < xs.length) (range : d ≤ H) (dst : w.live (t+4) xs[d]) :
+    flagged w E t mark mail xs[d] p := by
+  have early : w.live (t+3) xs[0] := w.earlier (by omega) src
+  refine ⟨dst, ?_⟩
+  by_cases near : d ≤ h
+  · refine Or.inl ⟨w.earlier (by omega) dst, _, sent, early, ?_⟩
+    by_cases zero : d = 0
+    · subst d; exact Or.inl rfl
+    · exact Or.inr (keep.untilSwitch (c.ahead 0 d a b (by omega) (by omega)) 2
+        (by omega) (w.earlier (by omega) src) (w.earlier (by omega) dst))
+  · obtain ⟨z, hz, alive, first, last⟩ := c.commonRepeater pos budget keep width radius a
+      (by omega) src
+    exact Or.inr ⟨z, alive, last d b (by omega) range dst, _, sent, early, first, marks z hz⟩
+
 /-- Protected senders and no new links before the switch make the
 relay criterion exact. In particular a second-round direct transmission
 cannot introduce an additional recipient. -/
