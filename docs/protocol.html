@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mesh Protocol · How peer-to-peer networks stay connected</title>
+<meta name="description" content="How two peer-to-peer networks can merge and survive the loss of both introducers. Explore ring shortcuts and check the connectivity proofs in Lean 4.">
+<link rel="canonical" href="https://akniles.github.io/mesh/protocol.html">
+<style>
+*{box-sizing:border-box}body{background:#080808;color:#fffaf4;font:19px/1.5 system-ui,sans-serif;width:min(90%,1060px);margin:0 auto 5rem}nav{display:flex;justify-content:space-between;padding:1.6rem 0 3rem}a,output,label{color:#ff885d;text-underline-offset:.2em}h1,h2{font-weight:550;letter-spacing:-.05em;line-height:1.06;text-wrap:balance}h1{font-size:clamp(38px,6vw,78px);margin:.3em 0}h2{font-size:clamp(30px,4vw,48px);margin:0}p{max-width:65ch;color:#ded8d0}section{margin-top:3rem;padding-top:2rem;border-top:1px solid #444}article{display:grid;grid-template-columns:1.2fr 1fr;align-items:center;gap:4%}svg{width:100%;max-width:410px;display:block;margin:auto}input{width:100%;accent-color:#ff7541;display:block;margin:1.2em 0}output{display:block;font-weight:600}small{color:#c6bbb1} @media(max-width:740px){article{display:block}}
+</style>
+</head>
+<body>
+<nav><a href="./">← Mesh</a><a href="https://github.com/akniles/mesh/tree/main/protocol">Research on GitHub ↗</a></nav>
+<main>
+<small>Mesh Protocol · Peer-to-peer networks</small>
+<h1>Two friends connect their networks. What happens when both leave?</h1>
+<p>If their devices are the only bridge, the networks split again. Mesh Protocol studies how other devices can take over before that bridge disappears, without a central directory or even a count of the people online.</p>
+<section><h2>Joining two rings</h2>
+<p>Imagine everyone standing in a circle. Each person keeps in touch with several people on either side. If someone leaves, their neighbors can still reach across the gap.</p>
+<p>When two people introduce their circles, nearby devices exchange contacts and open connections across the divide. The result is one larger ring, ready to join another. The design allows <strong>nine rounds</strong> for a merge: up to four waiting for the next update, then five to do the work. A round is a communication step, not a second.</p>
+<p>The two friends must stay through the deadline. After that, they can both leave if the losses fall within the limit. The limit counts how many connected neighbors each device loses over a rolling window. It does not cap departures across the entire network.</p>
+</section>
+<section><article><div><h2>A path can still be slow.</h2>
+<p>Try a ring of 32 devices. Start at 0 and move clockwise. With only the next neighbor, reaching 13 takes 13 hops. Add links spanning 2, 4, 8 and 16 places and you can go 0 → 8 → 12 → 13.</p>
+<label for="distance">Destination</label>
+<input type="range" id="distance" min="1" max="31" value="13">
+<output for="distance" id="result"></output>
+<p><small>The orange line shows one forward path. This example assumes all shortcuts are available and leaves out backup links. It illustrates the idea, not a live network or a routing algorithm.</small></p></div>
+<svg viewBox="-165 -165 330 330" aria-hidden="true"><circle r="134" fill="none" stroke="#716a64"/><g id="ring"></g></svg></article></section>
+<section><h2>What can we verify?</h2>
+<p>The Lean 4 proofs cover connectivity through repeated merges under the model’s rules. They also bound how many shortcut records a device holds at each update and show how short paths follow when the required shortcuts are in place.</p>
+<p>We’re still checking the whole process of building those links while the network changes. A short path on paper also leaves a practical question: how does the sender know which neighbor to choose?</p>
+<p>The model assumes honest devices, permanent departures and the ability to call a known ID. Links between remaining devices do not fail on their own. The <a href="how.html">messenger prototype</a> uses an earlier design. These proofs do not establish message delivery or app security.</p>
+<p><a href="https://github.com/akniles/mesh/blob/main/protocol/MODEL.md">Read the assumptions</a> · <a href="https://github.com/akniles/mesh/tree/main/protocol#check-the-proof">Check the proofs</a> · <a href="https://github.com/akniles/mesh/tree/main/protocol/lab">Run the experiments</a></p></section>
+</main>
+<script>
+const slider = document.querySelector('#distance');
+function draw() {
+  const end = Number(slider.value), route = [0];
+  for (let step = 16; step; step >>= 1) {
+    if (end & step) route.push(route.at(-1) + step);
+  }
+  const point = (i,r=134) => [r*Math.sin(i*Math.PI/16),-r*Math.cos(i*Math.PI/16)];
+  let html = `<polyline points="${route.map(i=>point(i)).join(' ')}" stroke="#ff7541" stroke-width="3" fill="none"/>`;
+  for (let i=0; i<32; i++) {
+    const [x,y] = point(i), [a,b] = point(i,153), used = route.includes(i);
+    html += `<circle cx="${x}" cy="${y}" r="${used?6:3}" fill="${used?'#ff7541':'#afa79f'}"/>`;
+    if (used) html += `<text x="${a}" y="${b+4}" font-size="12" text-anchor="middle" fill="white">${i}</text>`;
+  }
+  document.querySelector('#ring').innerHTML = html;
+  document.querySelector('#result').textContent = `To ${end} · Hops: ${end} along the ring, ${route.length-1} with shortcuts. ${route.join(' → ')}`;
+}
+slider.oninput = draw;
+draw();
+</script></body></html>

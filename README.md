@@ -1,8 +1,12 @@
 # Mesh
 
-How can a network keep working when the devices that hold it together go offline?
+Two friends introduce their networks, then both go offline. Can everyone else still reach each other?
 
-[Mesh Protocol](protocol/README.md) studies how devices can maintain paths to one another without a central server. The [two-round solution](protocol/README.md#how-the-two-round-solution-works) proves this is possible in a simplified network. Keeping the number of connections small is still an open problem.
+**[Mesh Protocol](protocol/README.md)** studies this question for peer-to-peer networks with no central directory. In our [model](protocol/MODEL.md), the answer is yes, provided devices lose only a limited number of neighbors at a time. Devices keep spare links on both sides of a ring. They can join two rings and repeat the process without rebuilding the network from scratch. The design allows nine rounds per merge, independent of network size.
+
+A path around a ring can still be long. We’re studying how much work it takes to maintain shortcuts as devices leave.
+
+[Explore shortcuts](https://akniles.github.io/mesh/protocol.html) · [Check the Lean proofs](protocol/README.md#check-the-proof) · [Run experiments](protocol/lab/README.md)
 
 [Mesh Direct](messenger/README.md) is a separate Android and Windows chat prototype. It illustrates [why connectivity matters](protocol/MOTIVATION.md): when a recipient is offline, another device can hold an encrypted copy for later. The prototype uses an earlier [Java SDK](sdk/java/README.md) and does not implement the connectivity proof.
 

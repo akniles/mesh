@@ -2,7 +2,9 @@
 
 Can two independent networks join through a single temporary connection and stay connected after both ends of that connection go offline?
 
-**Yes.** Flood uses unrestricted resources. A [cyclic construction](#can-the-cycle-survive-departures-during-repeated-merges) gives a paper argument for bounded local costs under repeated merges, but paths can be long. The open question is how to keep routes short as well.
+**Yes, under a limit on how many neighbors each device can lose.** The simplest solution calls every known device. The [ring algorithm](#can-the-cycle-survive-departures-during-repeated-merges) instead keeps a reserve of nearby contacts. With a fixed founding group size and loss limit, the number of ring neighbors stays bounded as the network grows. The design gives each merge nine rounds, even when either side has merged before.
+
+[Try a shortcut example](https://akniles.github.io/mesh/protocol.html) · [Read the model](MODEL.md) · [Check the proof](#check-the-proof)
 
 The reason to keep the networks together is [asynchronous delivery](MOTIVATION.md). A device holding a message for someone else may be the only one with a copy.
 
@@ -154,9 +156,12 @@ For the diameter argument, take three positions spaced as evenly as possible aro
 
 ## What remains open
 
-In a network of a million devices, Flood can ask one device to contact 999,999 others in a single round. The [experiments](lab/README.md) explore whether keeping a few nearby devices connected in ID order can reduce that cost. Preserving local links alone doesn't establish that two networks can merge cheaply or that routes stay short.
+The shortcut argument needs time without changes. During continued departures the ring can still provide a path, but it may be long. Even a short path does not tell a sender which neighbor to use. The [experiments](lab/README.md) explore costs and failure cases separately from the proofs.
 
 ## Check the proof
+
+- [EpochRun.lean](lean/MeshProtocol/EpochRun.lean) checks paths across repeated merges and bounds on calls and refresh traffic under the stated schedule and loss assumptions. Look for `Sequential.crossing`, `Sequential.decisionPeak` and `Sequential.refreshPeak`.
+- [Shortcut.lean](lean/MeshProtocol/Shortcut.lean) checks storage at renewal boundaries (`Engine.occupied`) and short paths given the required stages of shortcut construction (`quietRoute`). The latter requires the right starting links, available intermediaries and installed connections. It does not prove that the full protocol always reaches those conditions.
 
 With [Lean installed](https://lean-lang.org/install/), run from the repository root:
 

@@ -3,8 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mesh · The messenger nobody can shut down</title>
-<meta name="description" content="Message your friends with no company in the middle. No phone number, no sign-up, and nobody keeps a copy of your chats.">
+<title>Mesh · Peer-to-peer messaging and network research</title>
+<meta name="description" content="Explore Mesh Direct, a chat prototype for friends who are never online together, and Mesh Protocol, research on keeping peer-to-peer networks connected.">
+<link rel="canonical" href="https://akniles.github.io/mesh/">
+<meta property="og:title" content="Mesh · Peer-to-peer messaging and network research">
+<meta property="og:image" content="https://akniles.github.io/mesh/friends.webp">
+<meta property="og:url" content="https://akniles.github.io/mesh/">
+<meta property="og:type" content="website">
 <style>
 :root {--night:#080808; --paper:#fffaf4; --orange:#ff7541; --dim:#b9b3ab; --edge:clamp(20px,5vw,88px)}
 * {box-sizing:border-box}
@@ -63,19 +68,19 @@ footer a {color:var(--paper); text-underline-offset:5px}
 <body>
 <header>
   <div class="logo"><svg viewBox="0 0 48 40" aria-hidden="true"><path d="M4 35V17a10 10 0 0 1 20 0v7a10 10 0 0 1-20 0M44 5v18a10 10 0 0 1-20 0v-7a10 10 0 0 1 20 0"/></svg>Mesh</div>
-  <a href="https://github.com/akniles/mesh">GitHub</a>
+  <nav><a href="protocol.html">Protocol</a> · <a href="https://github.com/akniles/mesh">GitHub</a></nav>
 </header>
 
 <main>
 <section class="hero">
   <div>
-    <h1>The messenger nobody can shut down.</h1>
-    <p class="lead">There is no company in the middle. Just you, your friends, and messages nobody else can read.</p>
+    <h1>What if you’re never online together?</h1>
+    <p class="lead">In Mesh Direct, another device can hold an encrypted message until your friend comes back. Our research asks how those devices can stay connected.</p>
     <div class="actions">
-      <a class="button" href="https://github.com/akniles/mesh/tree/main/messenger">See the prototype</a>
-      <a href="#how">How it works</a>
+      <a class="button" href="protocol.html">Explore Mesh Protocol</a>
+      <a href="how.html">Follow a message</a>
     </div>
-    <p class="status">Early version for Android and Windows.</p>
+    <p class="status"><a href="https://github.com/akniles/mesh/tree/main/messenger">Android and Windows prototype</a> · Test messages only</p>
   </div>
   <figure>
     <img src="friends.webp" width="850" height="680" alt="Six friends sitting by the sea with their arms around each other">
@@ -86,12 +91,12 @@ footer a {color:var(--paper); text-underline-offset:5px}
 
 <section class="reasons" aria-label="Why Mesh">
   <div>
-    <h2>It doesn’t need us.</h2>
-    <p>Apps close, get sold or get banned. If we quit tomorrow, you could still write to your friends.</p>
+    <h2>Who keeps the network together?</h2>
+    <p>Two friends connect their networks, then both leave. Can everyone else still reach each other? <a href="protocol.html">See how two rings become one.</a></p>
   </div>
   <div>
-    <h2>Nobody keeps your chats.</h2>
-    <p>They stay on your phone and your friend’s. We have no copy to read, sell, leak or hand over.</p>
+    <h2>What can we prove?</h2>
+    <p>We use Lean 4 to check when paths survive as devices leave. The chat prototype uses an earlier design. <a href="https://github.com/akniles/mesh/tree/main/protocol#check-the-proof">Inspect the proofs.</a></p>
   </div>
   <div>
     <h2>No number, no email.</h2>
@@ -100,19 +105,19 @@ footer a {color:var(--paper); text-underline-offset:5px}
 </section>
 
 <section class="how" id="how">
-  <h2>How it works</h2>
+  <h2>Private messages in Mesh Direct</h2>
   <div class="cases">
     <div>
       <h3>Your friend is online</h3>
-      <p>Your phone locks the message so only your friend can open it, and sends it straight to them.</p>
+      <p>If the devices can connect, yours can send the encrypted message directly. Public servers can help the devices find each other.</p>
     </div>
     <div>
       <h3>Your friend is offline</h3>
-      <p>A few other people on Mesh hold the locked message on their devices and pass it on when your friend is back.</p>
+      <p>A reachable helper can keep an encrypted copy. If every copy expires before your friend connects, the message may never arrive.</p>
     </div>
   </div>
-  <p class="so">So there is no main computer to hack, seize or switch off.</p>
-  <small>The people who hold a message can’t read it. They can see which two devices it travels between.</small>
+  <p class="so">Use test messages only.</p>
+  <small>Helpers can see which devices exchange messages. Channels are public. The prototype has not had an independent <a href="https://github.com/akniles/mesh/blob/main/messenger/SECURITY.md">security review</a>.</small>
 </section>
 </main>
 
