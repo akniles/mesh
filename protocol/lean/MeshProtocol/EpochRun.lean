@@ -21,14 +21,17 @@ private def hold (s : Boundary α) (t : Nat) : Nat → α → α → Prop
 
 variable [DecidableEq α]
 
-noncomputable def step (t : Nat) (E : Nat → α → α → Prop) (s : Boundary α) : Boundary α :=
-  let targets := fun back row x =>
+noncomputable def targets (t : Nat) (E : Nat → α → α → Prop) (s : Boundary α)
+    (back : Bool) (row : α → List α) : α → List α :=
+  fun x =>
     let old := plan w E t H row x
     match slots (t/5) with
     | none => old
     | some (z,r) => readMail H back x old (notices w E t H s.front s.back z r x)
-  let f := targets false s.front
-  let b := targets true s.back
+
+noncomputable def step (t : Nat) (E : Nat → α → α → Prop) (s : Boundary α) : Boundary α :=
+  let f := fun x => targets w H slots t E s false s.front x
+  let b := fun x => targets w H slots t E s true s.back x
   let next := cutover w E t f b
   ⟨fun x y => next x y = true, fun x => (f x).filter (next x), fun x => (b x).filter (next x)⟩
 
@@ -61,7 +64,7 @@ private theorem localStep (t : Nat) (E F : Nat → α → α → Prop) (s : Boun
     exact congrArg (fun G => plan w (fun _ => G) t H row x) first
   have c : cutover w E t = cutover w F t := by
     exact congrArg (fun G => cutover w (fun _ => G) t) last
-  simp only [step, notices, p, c]
+  simp only [step, targets, notices, p, c]
 
 /-- A single graph trace realizes every switch and both filtered lists.
 No bound on departures is required to construct this trace. -/
@@ -97,17 +100,92 @@ theorem history
     have div : 5*n/5 = n := by omega
     cases e : slots n with
     | none =>
-      simp only [required, step, div, e] at eq ⊢
+      simp only [required, step, targets, div, e] at eq ⊢
       apply ih.renewStep q (div.symm ▸ e : slots (5*n/5) = none)
       rw [eq]
       intros; rfl
     | some p =>
       obtain ⟨z,r⟩ := p
       obtain ⟨sep,hz,hr⟩ := events n z r e
-      simp only [required, step, div, e] at eq ⊢
+      simp only [required, step, targets, div, e] at eq ⊢
       apply ih.spliceStep pos budget width q (show slots (5*n/5) = some (z,r) by rw [div,e]) sep hz hr
       rw [eq]
       intros; rfl
+
+/-- Count partners using the actual pre-filter plans. In particular a caller
+leaving at cutover is still charged, even on an unrelated renewing cycle. -/
+theorem decisionPeak
+    (base : History w (trace w H slots init) H groups slots 0 init.front init.back (together groups))
+    (events : ∀ n z r, slots n = some (z,r) → ¬required groups slots n z r ∧
+      w.live (5*n+5) z ∧ w.live (5*n+5) r)
+    (pos : 0 < W) (budget : w.Budget (trace w H slots init) W k)
+    (width : 25*k+1 ≤ H) (n : Nat) (x : α) (hx : w.live (5*n+4) x)
+    (partners : List α) (nd : partners.Nodup) :
+    let s := run w H slots init n
+    let select := targets w H slots (5*n) (trace w H slots init) s
+    let wants := fun u v => v ∈ select false s.front u ∨ v ∈ select true s.back u
+    (∀ y ∈ partners, wants x y ∨ (w.live (5*n+4) y ∧ wants y x)) →
+      partners.length ≤ 2*H := by
+  classical
+  intro s select wants source
+  let live := fun y => decide (w.live (5*n+4) y)
+  refine partnerPeak (alive := live) (f := select false s.front) (b := select true s.back)
+    (x := x) ?_ (decide_eq_true hx) partners nd ?_
+  case refine_2 =>
+    intro y hy
+    exact (source y hy).imp_right fun h => ⟨decide_eq_true h.1, h.2⟩
+  obtain ⟨parts, p, eq⟩ := (history base events pos budget width n).reserves pos budget width rfl
+  have q := quiet w H slots init n
+  have still : ∀ y, live y = true → w.live (5*n+4) y := fun _ h => of_decide_eq_true h
+  intro y hy
+  obtain ⟨d, hd, yd⟩ := p.cover y (w.earlier (by omega) (still y hy))
+  obtain ⟨a, ar, edges⟩ := p.installed d hd
+  have div : 5*n/5 = n := by omega
+  cases e : slots n with
+  | none =>
+    unfold select targets
+    simp only [div, e]
+    exact ⟨d, yd, a.unique, a.frozenPlans ar pos budget width rfl
+      (fun i hi => w.earlier (by omega) (still i hi))⟩
+  | some pair =>
+    obtain ⟨z,r⟩ := pair
+    obtain ⟨diff,hz,hr⟩ := events n z r e
+    have lz := w.earlier (show 5*n ≤ 5*n+5 by omega) hz
+    have lr := w.earlier (show 5*n ≤ 5*n+5 by omega) hr
+    obtain ⟨l,hl,zl⟩ := p.cover z lz
+    obtain ⟨j,hj,rj⟩ := p.cover r lr
+    obtain ⟨u,au,left⟩ := atIntroducer (p.installed l hl) zl
+    obtain ⟨v,av,right⟩ := atIntroducer (p.installed j hj) rj
+    let m := (u ++ [z]) ++ (v ++ [r])
+    have unique : m.Nodup := by
+      refine List.nodup_append.mpr ⟨au.1.unique, av.1.unique, ?_⟩
+      rintro i hi b hb rfl
+      have same := p.separate l hl j hj i ((left i).mp hi) ((right i).mp hb)
+      exact diff ((eq z r lz lr).mp ⟨l,hl,zl,same.symm ▸ rj⟩)
+    have recv := p.notices_exact q z r
+    unfold select targets
+    simp only [div, e]
+    by_cases mem : y ∈ m
+    · refine ⟨m, mem, unique, mergedPlans au.1 au.2.1 av.1 av.2.1 ?_ unique pos budget q
+        width rfl hz hr still _ recv⟩
+      intro i hi
+      exact (List.mem_append.mp hi).elim (au.2.2 i) (av.2.2 i)
+    have away : z ∉ d ∧ r ∉ d := by
+      constructor
+      · intro zd
+        exact mem (List.mem_append.mpr (.inl ((left y).mpr (p.separate d hd l hl z zd zl ▸ yd))))
+      · intro rd
+        exact mem (List.mem_append.mpr (.inr ((right y).mpr (p.separate d hd j hj r rd rj ▸ yd))))
+    refine ⟨d, yd, a.unique, ?_⟩
+    intro pre i post cut li
+    have hi : i ∈ d := by rw [cut]; simp
+    dsimp only [s]
+    rw [a.emptyInbox ar edges q _ (by
+      rintro b hb packet (h | h)
+      · exact away.1 (h.1 ▸ hb)
+      · exact away.2 (h.1 ▸ hb)) _ recv i hi]
+    exact a.frozenPlans ar pos budget width rfl (alive := live)
+      (fun b h => w.earlier (by omega) (still b h)) pre i post cut li
 
 /-- No terminal horizon: the latest switch already counts at its own snapshot. -/
 theorem continuous
