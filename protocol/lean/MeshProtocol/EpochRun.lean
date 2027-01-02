@@ -646,7 +646,50 @@ variable {starts : Nat → List (α × α)} {links : α → α → Prop} {ids : 
     (online : ∀ x y, links x y → w.live 0 x)
     (pos : 0 < W) (budget : w.Budget (linksAt w H k (seed links ids) (schedule starts)) W k)
     (width : 25*k+1 ≤ H)
+/-- Count both prefix occurrences even when they describe the same peers. -/
+def repeatIDs (copies : List (α × Packet α)) :=
+  (copies.map fun c => 1 + c.2.2.1.length + c.2.2.2.length).sum
+
+omit [DecidableEq α] in
+private theorem volume (copies : List (α × Packet α))
+    (cap : ∀ c ∈ copies, c.2.2.1.length ≤ H ∧ c.2.2.2.length ≤ H) :
+    repeatIDs copies ≤ copies.length * (2*H+1) := by
+  induction copies with
+  | nil => simp [repeatIDs]
+  | cons c cs ih =>
+    have first := cap c (by simp)
+    have rest := ih (fun d hd => cap d (by simp [hd]))
+    simp only [repeatIDs, List.map_cons, List.sum_cons, List.length_cons, Nat.succ_mul] at *
+    omega
+
 include a cover base online pos budget width
+
+open Classical in
+theorem repeatTraffic (n : Nat) (y : α) (hy : w.live (5*n+3) y) :
+    let E := linksAt w H k (seed links ids) (schedule starts)
+    let s := states w H k (seed links ids) (schedule starts) n
+    let alive := fun x => decide (w.live (5*n+3) x)
+    let peers := (s.front y ++ s.back y).eraseDups.filter alive
+    let queue := incoming alive s.front s.back (fun x z => if selected k s.front s.back x z then
+      receipts w E (5*n) H s.front s.back (schedule starts n) x else [])
+    let copies := attempts peers queue
+    (∀ x, x ∈ peers ↔ E (5*n+3) x y) ∧ copies.length ≤ 2*(4*k+1) ∧
+      repeatIDs copies ≤ 2*(4*k+1)*(2*H+1) := by
+  intro E s alive peers queue copies
+  obtain ⟨_,part,hist⟩ := invariant cover base online a.separate a.valid pos budget width n
+  obtain ⟨channels,count⟩ := part.attemptPeak hist (a.separate n)
+    (fun z r ev => (a.valid n z r ev).1) (quietAt w H k _ _ n) k y hy
+  refine ⟨channels,count, Nat.le_trans (volume (H := H) copies ?_) (Nat.mul_le_mul_right _ count)⟩
+  rintro ⟨x,p⟩ hp
+  simp only [copies, attempts, List.mem_flatMap, List.mem_map, Prod.mk.injEq] at hp
+  obtain ⟨z,_,v,got,rfl,rfl⟩ := hp
+  unfold queue incoming at got
+  split at got <;> simp at got
+  obtain ⟨u,_,_,sent⟩ := got
+  simp only [receipts, List.mem_flatMap, List.mem_append] at sent
+  obtain ⟨⟨l,r⟩,_,sent⟩ := sent
+  rcases sent with sent | sent <;> unfold tagged at sent <;> split at sent <;> simp at sent
+  all_goals subst v; exact ⟨List.length_take_le .., List.length_take_le ..⟩
 
 theorem paths (s : Nat) (x y : α) (hx : w.live s x) (hy : w.live s y)
     (pair : joined (schedule starts) groups (s/5) x y) :
