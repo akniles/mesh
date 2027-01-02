@@ -354,9 +354,10 @@ theorem transition (n : Nat) :
 
 variable {w H events init}
 
-noncomputable def selectiveStep (w : Mesh.World α) (H k t : Nat)
+noncomputable def selectiveStep (sliced : Bool) (w : Mesh.World α) (H k t : Nat)
     (E : Nat → α → α → Prop) (s : Boundary α) (pairs : List (α × α)) : Boundary α :=
-  let mail := selectiveNotices w E t H k s.front s.back pairs
+  let mail := if sliced then slicedNotices w E t H (H-10*k) k s.front s.back pairs
+    else selectiveNotices w E t H k s.front s.back pairs
   let f := fun x => readMail H false x (plan w E t H s.front x) (mail x)
   let b := fun x => readMail H true x (plan w E t H s.back x) (mail x)
   let link := cutover w E t f b
@@ -365,26 +366,28 @@ noncomputable def selectiveStep (w : Mesh.World α) (H k t : Nat)
 open Classical in
 /-- Both endpoints use the same decisions as with unrestricted repeats.
 The entire next state agrees, including links not requested by both endpoints. -/
-theorem selectiveStep_eq {t : Nat} {E : Nat → α → α → Prop} {s : Boundary α}
+theorem selectiveStep_eq (sliced : Bool) {t : Nat} {E : Nat → α → α → Prop} {s : Boundary α}
     {parts : List α → Prop} (part : Partition w E t H (H-10*k) s.front s.back parts)
     {rel : α → α → Prop}
     (history : ∀ x y, w.live t x → w.live t y → (together parts x y ↔ rel x y))
     {pairs : List (α × α)} (sep : pairs.Pairwise (independent rel))
     (valid : ∀ z r, (z,r) ∈ pairs → ¬rel z r ∧ w.live (t+5) z ∧ w.live (t+5) r)
     (pos : 0 < W) (budget : w.Budget E W k) (q : Quiet w E t) (width : 25*k+1 ≤ H) :
-    selectiveStep w H k t E s pairs = step w H t E s pairs := by
+    selectiveStep sliced w H k t E s pairs = step w H t E s pairs := by
   let full := collect (fun x => decide (w.live (t+4) x)) s.front s.back
     (collect (fun x => decide (w.live (t+3) x)) s.front s.back
       (receipts w E t H s.front s.back pairs))
-  let small := selectiveNotices w E t H k s.front s.back pairs
+  let small := if sliced then slicedNotices w E t H (H-10*k) k s.front s.back pairs
+    else selectiveNotices w E t H k s.front s.back pairs
   let choose := fun dir row (mail : α → List (Packet α)) x =>
     readMail H dir x (plan w E t H row x) (mail x)
   have same : ∀ x, choose false s.front small x = choose false s.front full x ∧
       choose true s.back small x = choose true s.back full x := by
     intro x
     by_cases hx : w.live (t+4) x
-    · exact part.selectiveDecisions history sep valid pos budget q width rfl x hx
-    · simp [choose, small, full, selectiveNotices, selectiveBoxes, collect, hx]
+    · exact part.selectiveDecisions sliced history sep valid pos budget q width rfl x hx
+    · cases sliced <;> simp [choose, small, full, selectiveNotices, selectiveBoxes,
+        slicedNotices, slicedBoxes, collect, hx]
   have f := funext fun x => (same x).1
   have b := funext fun x => (same x).2
   let install := fun (u v : α → List α) =>
@@ -559,47 +562,49 @@ end
 
 namespace Selective
 
+variable (sliced : Bool)
+
 variable (w : Mesh.World α) (H k : Nat) (init : Boundary α) (events : Nat → List (α × α))
 
 noncomputable def states : Nat → Boundary α
   | 0 => init
   | n+1 =>
     let s := states n
-    selectiveStep w H k (5*n) (fun j => hold w s (5*n) (j-5*n)) s (events n)
+    selectiveStep sliced w H k (5*n) (fun j => hold w s (5*n) (j-5*n)) s (events n)
 
 noncomputable def linksAt (j : Nat) :=
-  hold w (states w H k init events (j/5)) (5*(j/5)) (j%5)
+  hold w (states sliced w H k init events (j/5)) (5*(j/5)) (j%5)
 
 private theorem atPhase (n i : Nat) (hi : i < 5) :
-    linksAt w H k init events (5*n+i) = hold w (states w H k init events n) (5*n) i := by
+    linksAt sliced w H k init events (5*n+i) = hold w (states sliced w H k init events n) (5*n) i := by
   unfold linksAt
   rw [show (5*n+i)/5 = n by omega, show (5*n+i)%5 = i by omega]
 
-private theorem quietAt (n : Nat) : Quiet w (linksAt w H k init events) (5*n) := by
+private theorem quietAt (n : Nat) : Quiet w (linksAt sliced w H k init events) (5*n) := by
   intro i hi x y
-  rw [Nat.add_assoc, atPhase w H k init events n (i+1) (by omega),
-    atPhase w H k init events n i (by omega)]
+  rw [Nat.add_assoc, atPhase sliced w H k init events n (i+1) (by omega),
+    atPhase sliced w H k init events n i (by omega)]
   rfl
 
 private theorem advance (n : Nat) :
-    states w H k init events (n+1) = selectiveStep w H k (5*n) (linksAt w H k init events)
-      (states w H k init events n) (events n) := by
-  let E := fun j => hold w (states w H k init events n) (5*n) (j-5*n)
-  let F := linksAt w H k init events
+    states sliced w H k init events (n+1) = selectiveStep sliced w H k (5*n) (linksAt sliced w H k init events)
+      (states sliced w H k init events n) (events n) := by
+  let E := fun j => hold w (states sliced w H k init events n) (5*n) (j-5*n)
+  let F := linksAt sliced w H k init events
   have first : E (5*n) = F (5*n) := by
-    simpa [E,F] using (atPhase w H k init events n 0 (by decide)).symm
+    simpa [E,F] using (atPhase sliced w H k init events n 0 (by decide)).symm
   have last : E (5*n+4) = F (5*n+4) := by
-    simpa [E,F] using (atPhase w H k init events n 4 (by decide)).symm
+    simpa [E,F] using (atPhase sliced w H k init events n 4 (by decide)).symm
   have p : plan w E (5*n) H = plan w F (5*n) H := by
     funext row x
     exact congrArg (fun G => plan w (fun _ => G) (5*n) H row x) first
   have c : cutover w E (5*n) = cutover w F (5*n) :=
     congrArg (fun G => cutover w (fun _ => G) (5*n)) last
-  change selectiveStep w H k (5*n) E _ _ = selectiveStep w H k (5*n) F _ _
+  change selectiveStep sliced w H k (5*n) E _ _ = selectiveStep sliced w H k (5*n) F _ _
   have mail : receipts w E (5*n) H = receipts w F (5*n) H := by
     funext row rev pairs x
     simp only [receipts, p]
-  simp only [selectiveStep, selectiveNotices, mail, p, c]
+  simp only [selectiveStep, selectiveNotices, slicedNotices, mail, p, c]
 
 variable {w H k init events}
 
@@ -613,25 +618,25 @@ theorem invariant {links : α → α → Prop} {ids : α → List α}
     (sep : ∀ n, (events n).Pairwise (independent (joined events groups n)))
     (valid : ∀ n z r, (z,r) ∈ events n → ¬joined events groups n z r ∧
       w.live (5*n+5) z ∧ w.live (5*n+5) r)
-    (pos : 0 < W) (budget : w.Budget (linksAt w H k (seed links ids) events) W k)
+    (pos : 0 < W) (budget : w.Budget (linksAt sliced w H k (seed links ids) events) W k)
     (width : 25*k+1 ≤ H) (n : Nat) :
-    let s := states w H k (seed links ids) events n
-    ∃ parts, Partition w (linksAt w H k (seed links ids) events) (5*n) H (H-10*k)
+    let s := states sliced w H k (seed links ids) events n
+    ∃ parts, Partition w (linksAt sliced w H k (seed links ids) events) (5*n) H (H-10*k)
       s.front s.back parts ∧ ∀ x y, w.live (5*n) x → w.live (5*n) y →
         (together parts x y ↔ joined events groups n x y) := by
   induction n with
   | zero =>
-    exact ⟨groups,Partition.founding (E := linksAt w H k (seed links ids) events) ids
+    exact ⟨groups,Partition.founding (E := linksAt sliced w H k (seed links ids) events) ids
       (Nat.sub_le _ _) cover base online,fun _ _ _ _ => Iff.rfl⟩
   | succ n ih =>
     obtain ⟨parts,a,hist⟩ := ih
-    have q := quietAt w H k (seed links ids) events n
-    have next := (advance w H k (seed links ids) events n).trans
-      (selectiveStep_eq a hist (sep n) (valid n) pos budget q width)
-    have eq : linksAt w H k (seed links ids) events (5*n+5) =
-        (states w H k (seed links ids) events (n+1)).links := by
+    have q := quietAt sliced w H k (seed links ids) events n
+    have next := (advance sliced w H k (seed links ids) events n).trans
+      (selectiveStep_eq sliced a hist (sep n) (valid n) pos budget q width)
+    have eq : linksAt sliced w H k (seed links ids) events (5*n+5) =
+        (states sliced w H k (seed links ids) events (n+1)).links := by
       rw [← Nat.mul_succ]
-      exact atPhase w H k (seed links ids) events (n+1) 0 (by decide)
+      exact atPhase sliced w H k (seed links ids) events (n+1) 0 (by decide)
     rw [next] at eq
     rw [Nat.mul_succ,next,joined]
     exact a.assemble hist (sep n) (valid n) (a.concurrentBands hist (sep n) (valid n)
@@ -644,7 +649,7 @@ variable {starts : Nat → List (α × α)} {links : α → α → Prop} {ids : 
     (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
       ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
     (online : ∀ x y, links x y → w.live 0 x)
-    (pos : 0 < W) (budget : w.Budget (linksAt w H k (seed links ids) (schedule starts)) W k)
+    (pos : 0 < W) (budget : w.Budget (linksAt sliced w H k (seed links ids) (schedule starts)) W k)
     (width : 25*k+1 ≤ H)
 /-- Count both prefix occurrences even when they describe the same peers. -/
 def repeatIDs (copies : List (α × Packet α)) :=
@@ -665,9 +670,10 @@ private theorem volume (copies : List (α × Packet α))
 include a cover base online pos budget width
 
 open Classical in
+-- Counts whole-neighborhood repeats, not destination slices.
 theorem repeatTraffic (n : Nat) (y : α) (hy : w.live (5*n+3) y) :
-    let E := linksAt w H k (seed links ids) (schedule starts)
-    let s := states w H k (seed links ids) (schedule starts) n
+    let E := linksAt sliced w H k (seed links ids) (schedule starts)
+    let s := states sliced w H k (seed links ids) (schedule starts) n
     let alive := fun x => decide (w.live (5*n+3) x)
     let peers := (s.front y ++ s.back y).eraseDups.filter alive
     let queue := incoming alive s.front s.back (fun x z => if selected k s.front s.back x z then
@@ -679,9 +685,9 @@ theorem repeatTraffic (n : Nat) (y : α) (hy : w.live (5*n+3) y) :
       repeatIDs sent ≤ 2*H*(2*H+1) ∧
       repeatIDs copies + repeatIDs sent ≤ (2*H+8*k+1)*(2*H+1) := by
   intro E s alive peers queue copies sent
-  obtain ⟨_,part,hist⟩ := invariant cover base online a.separate a.valid pos budget width n
+  obtain ⟨_,part,hist⟩ := invariant sliced cover base online a.separate a.valid pos budget width n
   obtain ⟨channels,degree,one,total⟩ := part.attemptPeak hist (a.separate n)
-    (fun z r ev => (a.valid n z r ev).1) (quietAt w H k _ _ n) k y hy
+    (fun z r ev => (a.valid n z r ev).1) (quietAt sliced w H k _ _ n) k y hy
   change peers.length ≤ 2*H at degree
   change (queue y).length ≤ 1 at one
   change (queue y).length + copies.length ≤ 2*(4*k+1) at total
@@ -711,8 +717,8 @@ theorem repeatTraffic (n : Nat) (y : α) (hy : w.live (5*n+3) y) :
 
 theorem paths (s : Nat) (x y : α) (hx : w.live s x) (hy : w.live s y)
     (pair : joined (schedule starts) groups (s/5) x y) :
-    Mesh.Path (linksAt w H k (seed links ids) (schedule starts) s) x y := by
-  obtain ⟨parts,bands,hist⟩ := invariant cover base online a.separate a.valid pos budget width (s/5)
+    Mesh.Path (linksAt sliced w H k (seed links ids) (schedule starts) s) x y := by
+  obtain ⟨parts,bands,hist⟩ := invariant sliced cover base online a.separate a.valid pos budget width (s/5)
   obtain ⟨d,hd,xd,yd⟩ := (hist x y (w.earlier (by omega) hx) (w.earlier (by omega) hy)).mpr pair
   obtain ⟨i,u,rfl⟩ := List.mem_iff_getElem.mp xd
   obtain ⟨j,v,rfl⟩ := List.mem_iff_getElem.mp yd
@@ -720,7 +726,7 @@ theorem paths (s : Nat) (x y : α) (hx : w.live s x) (hy : w.live s y)
     have := Nat.mul_le_mul_right k (show s%5 ≤ 4 by omega)
     omega
   have span := (bands.installed d hd).1.spanPaths pos budget
-    (quietAt w H k (seed links ids) (schedule starts) (s/5)).hold (s%5) (by omega) wide
+    (quietAt sliced w H k (seed links ids) (schedule starts) (s/5)).hold (s%5) (by omega) wide
   rw [show 5*(s/5)+s%5 = s by omega] at span
   by_cases le : i ≤ j
   · exact (span i j u v le hx hy).1
@@ -729,8 +735,8 @@ theorem paths (s : Nat) (x y : α) (hx : w.live s x) (hy : w.live s y)
 theorem crossing (c : Nat) (z r x y : α) (ev : (z,r) ∈ starts c)
     (left : joined starts groups c x z) (right : joined starts groups c y r)
     (s : Nat) (due : c+9 ≤ s) (hx : w.live s x) (hy : w.live s y) :
-    Mesh.Path (linksAt w H k (seed links ids) (schedule starts) s) x y := by
-  apply paths a cover base online pos budget width s x y hx hy
+    Mesh.Path (linksAt sliced w H k (seed links ids) (schedule starts) s) x y := by
+  apply paths sliced a cover base online pos budget width s x y hx hy
   apply persists (a := (c+4)/5+1) (by omega)
   exact Or.inr ⟨(z,r),(scheduled starts).mpr ⟨c,ev,rfl⟩,
     Or.inl (a.side c _ ev z (by simp) x left),Or.inr (a.side c _ ev r (by simp) y right)⟩
@@ -749,15 +755,15 @@ include a cover base online pos width
 
 /-- A budget on either execution suffices. The two switches read ordinary
 links only at refresh and at the decision, both before the next boundary. -/
-theorem sameRun (allowed : w.Budget (linksAt w H k (seed links ids) (schedule starts)) W k ∨
+theorem sameRun (allowed : w.Budget (linksAt sliced w H k (seed links ids) (schedule starts)) W k ∨
     w.Budget (graph w H (events := schedule starts) (seed links ids)) W k) :
-    states w H k (seed links ids) (schedule starts) =
+    states sliced w H k (seed links ids) (schedule starts) =
       run w H (events := schedule starts) (seed links ids) ∧
-    linksAt w H k (seed links ids) (schedule starts) =
+    linksAt sliced w H k (seed links ids) (schedule starts) =
       graph w H (events := schedule starts) (seed links ids) := by
-  let S := states w H k (seed links ids) (schedule starts)
+  let S := states sliced w H k (seed links ids) (schedule starts)
   let U := run w H (events := schedule starts) (seed links ids)
-  let E := linksAt w H k (seed links ids) (schedule starts)
+  let E := linksAt sliced w H k (seed links ids) (schedule starts)
   let F := graph w H (events := schedule starts) (seed links ids)
   have same : S = U := by
     funext n
@@ -766,7 +772,7 @@ theorem sameRun (allowed : w.Budget (linksAt w H k (seed links ids) (schedule st
     | succ n ih =>
       have phase (i : Nat) (hi : i < 5) : E (5*n+i) = F (5*n+i) := by
         unfold E F
-        rw [atPhase _ _ _ _ _ n i hi, inside _ _ _ _ n i hi]
+        rw [atPhase sliced _ _ _ _ _ n i hi, inside _ _ _ _ n i hi]
         exact congrArg (fun s => hold w s (5*n) i) ih
       have first : E (5*n) = F (5*n) := phase 0 (by decide)
       have p : plan w E (5*n) H = plan w F (5*n) H := by
@@ -777,29 +783,29 @@ theorem sameRun (allowed : w.Budget (linksAt w H k (seed links ids) (schedule st
       have mail : receipts w E (5*n) H = receipts w F (5*n) H := by
         funext row rev pairs x
         simp only [receipts, p]
-      refine (advance w H k _ _ n).trans (Eq.trans ?_ (transition w H _ _ n).symm)
-      change selectiveStep w H k (5*n) E (S n) _ = step w H (5*n) F (U n) _
+      refine (advance sliced w H k _ _ n).trans (Eq.trans ?_ (transition w H _ _ n).symm)
+      change selectiveStep sliced w H k (5*n) E (S n) _ = step w H (5*n) F (U n) _
       rcases allowed with b | b
-      · obtain ⟨_,part,hist⟩ := invariant cover base online a.separate a.valid pos b width n
-        refine (selectiveStep_eq part hist (a.separate n) (a.valid n) pos b
-          (quietAt _ _ _ _ _ n) width).trans ?_
+      · obtain ⟨_,part,hist⟩ := invariant sliced cover base online a.separate a.valid pos b width n
+        refine (selectiveStep_eq sliced part hist (a.separate n) (a.valid n) pos b
+          (quietAt sliced _ _ _ _ _ n) width).trans ?_
         change step w H (5*n) E (S n) _ = step w H (5*n) F (U n) _
         simp only [step, ih, mail, p, c]
       · obtain ⟨_,part,hist⟩ := reserves cover base online a.separate a.valid pos b width n
-        refine Eq.trans ?_ (selectiveStep_eq part hist (a.separate n) (a.valid n) pos b
+        refine Eq.trans ?_ (selectiveStep_eq sliced part hist (a.separate n) (a.valid n) pos b
           (retained _ _ _ _ n) width)
-        change selectiveStep w H k (5*n) E (S n) _ = selectiveStep w H k (5*n) F (U n) _
-        simp only [selectiveStep, selectiveNotices, ih, mail, p, c]
+        change selectiveStep sliced w H k (5*n) E (S n) _ = selectiveStep sliced w H k (5*n) F (U n) _
+        simp only [selectiveStep, selectiveNotices, slicedNotices, ih, mail, p, c]
   exact ⟨same, congrArg (fun (f : Nat → Boundary α) j => hold w (f (j/5)) (5*(j/5)) (j%5)) same⟩
 
-theorem budget_iff : w.Budget (linksAt w H k (seed links ids) (schedule starts)) W k ↔
+theorem budget_iff : w.Budget (linksAt sliced w H k (seed links ids) (schedule starts)) W k ↔
     w.Budget (graph w H (events := schedule starts) (seed links ids)) W k := by
   constructor
   · intro b
-    rw [← (sameRun a cover base online pos width (.inl b)).2]
+    rw [← (sameRun sliced a cover base online pos width (.inl b)).2]
     exact b
   · intro b
-    rw [(sameRun a cover base online pos width (.inr b)).2]
+    rw [(sameRun sliced a cover base online pos width (.inr b)).2]
     exact b
 
 end

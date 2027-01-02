@@ -3294,6 +3294,7 @@ theorem Band.untouched [DecidableEq α] {s : List α} (a : Band w E t H h row re
 ordered decisions on every network before the switch, even for a caller
 that will leave during that transition. -/
 theorem Partition.selectiveDecisions [DecidableEq α] (part : Partition w E t H h row rev parts)
+    (sliced : Bool)
     {rel : α → α → Prop}
     (history : ∀ x y, w.live t x → w.live t y → (together parts x y ↔ rel x y))
     {events : List (α × α)} (sep : events.Pairwise (independent rel))
@@ -3302,11 +3303,14 @@ theorem Partition.selectiveDecisions [DecidableEq α] (part : Partition w E t H 
     (width : 25*k+1 ≤ H) (radius : h = H-10*k) :
     let full := collect (fun x => decide (w.live (t+4) x)) row rev
       (collect (fun x => decide (w.live (t+3) x)) row rev (receipts w E t H row rev events))
-    let small := selectiveNotices w E t H k row rev events
+    let small := if sliced then slicedNotices w E t H h k row rev events
+      else selectiveNotices w E t H k row rev events
     ∀ x, w.live (t+4) x →
       readMail H false x (plan w E t H row x) (small x) = readMail H false x (plan w E t H row x) (full x) ∧
       readMail H true x (plan w E t H rev x) (small x) = readMail H true x (plan w E t H rev x) (full x) := by
   intro full small x hx
+  have safe : ∀ e ∈ events, w.live (t+5) e.1 ∧ w.live (t+5) e.2 :=
+    fun e he => (valid _ _ he).2
   have live := w.earlier (show t ≤ t+4 by omega) hx
   obtain ⟨s, hs, mem⟩ := part.cover x live
   have a := part.installed s hs
@@ -3317,17 +3321,27 @@ theorem Partition.selectiveDecisions [DecidableEq α] (part : Partition w E t H 
     have same := fun y hy => (history x y live (a.1.live y hy)).mp ⟨s,hs,mem,hy⟩
     obtain ⟨l,d,cut⟩ := List.append_of_mem ((cover x).mpr ⟨live, side.imp (same z) (same r)⟩)
     have f := plans l x d cut (decide_eq_true hx)
-    have g := part.selectivePlans b c nd pos budget q width radius hz hr events one l x d cut (decide_eq_true hx)
+    have plansSmall : Plans H ((u ++ [z]) ++ (v ++ [r])) (fun i => decide (w.live (t+4) i))
+        (fun i => readMail H false i (plan w E t H row i) (small i))
+        (fun i => readMail H true i (plan w E t H rev i) (small i)) := by
+      unfold small
+      split
+      · exact part.slicedPlans b c nd pos budget q width radius events safe ev one
+      · exact part.selectivePlans b c nd pos budget q width radius hz hr events one
+    have g := plansSmall l x d cut (decide_eq_true hx)
     exact ⟨g.1.trans f.1.symm, g.2.trans f.2.symm⟩
   have empty : full x = [] := a.untouched hit x mem
   have none : small x = [] := by
     apply List.eq_nil_iff_forall_not_mem.mpr
     intro p hp
     have got : p ∈ full x := by
+      unfold small at hp
+      split at hp
+      · exact part.slicedSubset q safe hp
       unfold full
       rw [part.collect_exact q 3 (by decide)]
       simp only [part.collect_exact q 2 (by decide)]
-      unfold small selectiveNotices at hp
+      unfold selectiveNotices at hp
       rw [part.selective_exact q] at hp
       exact flaggedSubset hp
     simp [empty] at got
