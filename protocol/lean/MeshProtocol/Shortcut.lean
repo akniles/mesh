@@ -352,6 +352,100 @@ theorem advanceExact (once : mids.Nodup) (l : Exclusive s.back) (r : Exclusive s
     (up := up) (edge := edge) stay old other y x a h
   exact ⟨hx,hy,p,hp,hm,sx,dy,la⟩
 
+/-- One cohort follows its original order, even while other levels are
+reseeded from later splices. The walk need only cover the cycle of interest. -/
+structure Cohort (s : Slots) (id : Nat → Nat) (j : Nat) : Prop where
+  pairedSlots : ∀ x y a, s.front x = some (y,a) ↔ s.back y = some (x,a)
+  walk : ∀ i y a, s.front (id i) = some (y,a) →
+    y = id (i + 2^j) ∧ Tag id i (2^j) a
+
+/-- Test both channels before submitting a midpoint's instructions. -/
+def readyMids (s : Slots) (edge : Nat → Nat → Bool) (ms : List Nat) :=
+  ms.filter fun m => (s.back m).all (fun p => edge m p.1) &&
+    (s.front m).all (fun p => edge m p.1)
+
+def nextLevel (s : Slots) (j : Nat) (ms : List Nat) (up stay : Nat → Bool)
+    (edge old other : Nat → Nat → Bool) : Slots :=
+  let ps := batch s j (readyMids s edge ms)
+  advance ps up edge (cutover ps up edge stay old other)
+
+theorem Cohort.step (h : Cohort s id j) (once : mids.Nodup)
+    (stay : Nat → Bool) (old other : Nat → Nat → Bool)
+    (during : ∀ x, stay x = true → up x = true) :
+    Cohort (nextLevel s j mids up stay edge old other) id (j+1) := by
+  have l : Exclusive s.back := by
+    intro m n x a b f g
+    have e := (h.pairedSlots x m a).mpr f
+    rw [(h.pairedSlots x n b).mpr g] at e
+    exact (Prod.mk.inj (Option.some.inj e)).1.symm
+  have r : Exclusive s.front := by
+    intro m n x a b f g
+    have e := (h.pairedSlots m x a).mp f
+    rw [(h.pairedSlots n x b).mp g] at e
+    exact (Prod.mk.inj (Option.some.inj e)).1.symm
+  have nodup : (readyMids s edge mids).Nodup := once.filter _
+  have exactMarks := advanceExact nodup l r (edge := edge) (by
+    intro m hm x a ha
+    have e := (List.mem_filter.mp hm).2
+    rcases ha with f | f <;> simp [f] at e
+    · exact e.1
+    · exact e.2) stay old other during j
+  constructor
+  · intro x y a
+    exact (exactMarks x y a).1.trans (exactMarks x y a).2.symm
+  intro i y a mark
+  obtain ⟨_,_,p,hp,_,hx,hy,ha⟩ := (exactMarks _ _ _).1.mp mark
+  obtain ⟨m,_,send⟩ := List.mem_filterMap.mp hp
+  unfold Slots.send at send
+  split at send
+  · rename_i x b z c left right
+    split at send
+    · contradiction
+    · rename_i test
+      cases send
+      change x = id i at hx
+      change z = y at hy
+      change min b c = a at ha
+      subst x y a
+      have ne : b ≠ c := fun eq => test (by simp [eq])
+      obtain ⟨em,t⟩ := h.walk i m b ((h.pairedSlots _ _ _).mpr left)
+      rw [em] at right
+      obtain ⟨ez,u⟩ := h.walk _ z c right
+      rw [Nat.pow_succ, Nat.mul_two, ← Nat.add_assoc]
+      exact ⟨ez, .join t u ne⟩
+  · contradiction
+
+/-- Follow a single seed through arbitrary later switches. The other
+requests can include the new cycle and every other shortcut level. -/
+theorem installedCutoff (levels : Nat → Slots)
+    (pairedSeed : ∀ x y a, (levels 0).front x = some (y,a) ↔
+      (levels 0).back y = some (x,a))
+    (seed : ∀ i y a, (levels 0).front (id i) = some (y,a) → y = id (i+1) ∧ a = id i)
+    (steps : ∀ t < j, ∃ ms up stay edge old other, List.Nodup ms ∧
+      (∀ x, stay x = true → up x = true) ∧
+      levels (t+1) = nextLevel (levels t) t ms up stay edge old other)
+    (pos : 0 < n) (period : ∀ x y, x % n = y % n → id x = id y)
+    {y : Nat} (mark : (levels j).front (id i) = some (y,a)) :
+    (levels j).back y = some (id i,a) ∧ y = id (i + 2^j) ∧
+    Least id i (2^j) a ∧ 2^j < 2*n := by
+  have all : ∀ t ≤ j, Cohort (levels t) id t := by
+    intro t
+    induction t with
+    | zero =>
+      intro _
+      refine ⟨pairedSeed, ?_⟩
+      intro u v b h
+      obtain ⟨e,rfl⟩ := seed u v b h
+      exact ⟨e, .seed u⟩
+    | succ t ih =>
+      intro le
+      obtain ⟨ms,up,stay,edge,old,other,once,during,e⟩ := steps t le
+      rw [e]
+      exact (ih (by omega)).step once stay old other during
+  have c := all j (Nat.le_refl _)
+  obtain ⟨dest,tag⟩ := c.walk i y a mark
+  exact ⟨(c.pairedSlots _ _ _).mp mark,dest,tag.least,tag.cutoff pos period⟩
+
 section PairLoss
 
 variable {V : Type} {base physical : V → V → Prop}
