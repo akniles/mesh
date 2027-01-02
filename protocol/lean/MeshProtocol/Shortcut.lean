@@ -914,5 +914,58 @@ theorem recordPeak (ages : List Nat) (distinct : ages.Nodup) (row : Nat → Slot
   have r := side (fun j => (row j).back x) (fun _ _ _ e => Or.inr e)
   omega
 
+private theorem roleCharge (ages : List Nat) (ps : Nat → List Offer)
+    (key : Offer → Nat) (x : Nat) (occupied : Nat → Bool)
+    (unique : ∀ j ∈ ages, (ps j).Pairwise (fun p q => key p ≠ key q))
+    (localSlot : ∀ j ∈ ages, ∀ p ∈ ps j, key p = x → occupied j = true) :
+    ((ages.flatMap ps).filter fun p => key p == x).length ≤ (ages.filter occupied).length := by
+  induction ages with
+  | nil => simp
+  | cons j js ih =>
+    have tail := ih (fun i hi => unique i (by simp [hi]))
+      (fun i hi => localSlot i (by simp [hi]))
+    rw [List.flatMap_cons, List.filter_append, List.length_append, List.filter_cons]
+    split
+    · rw [List.length_cons]
+      have one := oneRole key x (unique j (by simp))
+      omega
+    · rename_i empty
+      have noneHere : ((ps j).filter fun p => key p == x) = [] :=
+        List.filter_eq_nil_iff.mpr fun p hp e => empty (localSlot j (by simp) p hp (eq_of_beq e))
+      simpa [noneHere] using (Nat.add_le_add_left tail 0)
+
+/-- Charge every addressed instruction before delivery losses to the recipient's
+old slot, even if the proposed partner leaves or both roles name one peer. -/
+theorem addressedPeak (ages : List Nat) (distinct : ages.Nodup) (row : Nat → Slots)
+    (ms : Nat → List Nat) (once : ∀ j ∈ ages, (ms j).Nodup)
+    (pair : ∀ j ∈ ages, ∀ u v a, (row j).front u = some (v,a) ↔ (row j).back v = some (u,a))
+    (x n k : Nat) (bound : ∀ j ∈ ages, ∀ y a,
+      (row j).front x = some (y,a) ∨ (row j).back x = some (y,a) →
+      4^j < 3^j * (2*(n+15*k))) :
+    let ps := ages.flatMap fun j => batch (row j) j (ms j)
+    (ps.filter fun p => p.src == x).length + (ps.filter fun p => p.dst == x).length ≤
+      6*((2*(n+15*k)).log2+1) := by
+  have uniq (j) (hj : j ∈ ages) := batchUnique (s := row j) (j := j) (once j hj)
+    (by
+      intro m q u a b l r
+      have eq := ((pair j hj u m a).mpr l).symm.trans ((pair j hj u q b).mpr r)
+      exact (Prod.mk.inj (Option.some.inj eq)).1)
+    (by
+      intro m q u a b l r
+      have eq := ((pair j hj m u a).mp l).symm.trans ((pair j hj q u b).mp r)
+      exact (Prod.mk.inj (Option.some.inj eq)).1)
+  apply Nat.le_trans _ (recordPeak ages distinct row x n k bound)
+  apply Nat.add_le_add
+  · apply roleCharge ages _ Offer.src x _ (fun j hj => (uniq j hj).imp fun e => e.1)
+    intro j hj p hp e
+    obtain ⟨m,_,hm⟩ := List.mem_filterMap.mp hp
+    obtain ⟨a,ha⟩ := (sent hm).2.1
+    simp [← e, (pair j hj _ _ _).mpr ha]
+  · apply roleCharge ages _ Offer.dst x _ (fun j hj => (uniq j hj).imp fun e => e.2)
+    intro j hj p hp e
+    obtain ⟨m,_,hm⟩ := List.mem_filterMap.mp hp
+    obtain ⟨a,ha⟩ := (sent hm).2.2
+    simp [← e, (pair j hj _ _ _).mp ha]
+
 end Population
 end MeshProtocol.Shortcut
