@@ -502,4 +502,84 @@ theorem pairedLimit (preserve : ∀ x y, PairAllowed base x y → PairAllowed ph
 
 end PairLoss
 
+section Seeds
+open MeshProtocol.Splice
+variable {w : Mesh.World Nat} {E : Nat → Nat → Nat → Prop} {t H h : Nat}
+  {f b : Nat → List Nat} {parts : List Nat → Prop} {xs : List Nat} {x y : Nat}
+
+private theorem firstRow (pos : 0 < h) (c : CycleRows w E t H h f (x :: xs)) :
+    (f x).head? = xs.head? := by
+  have r := c.cover 0 (by simp)
+  simp at r
+  obtain ⟨d,hd,_,eq⟩ := r
+  simp [eq, List.head?_take, show d ≠ 0 by omega]
+
+private theorem opposite (pos : 0 < h) (c : CycleRows w E t H h f xs)
+    (r : CycleRows w E t H h b xs.reverse) (mem : x ∈ xs)
+    (mark : (f x).head? = some y) : w.live t y ∧ E t x y ∧ (b y).head? = some x := by
+  obtain ⟨u,v,rfl⟩ := List.append_of_mem mem
+  have a := CycleRows.recut u (x :: v) c
+  rw [List.cons_append] at a
+  rw [firstRow pos a] at mark
+  obtain ⟨z,eq⟩ := List.head?_eq_some_iff.mp mark
+  rw [eq] at a
+  have rev : CycleRows w E t H h b (z.reverse ++ [y,x]) := by
+    have d := CycleRows.recut (x :: v).reverse u.reverse (by rwa [List.reverse_append] at r)
+    rw [← List.reverse_append, List.cons_append, eq] at d
+    simpa using d
+  exact ⟨a.live y (by simp), a.ahead 0 1 (by simp) (by simp) (by decide) (by omega),
+    firstRow pos (CycleRows.recut z.reverse [y,x] rev)⟩
+
+/-- Only online devices have slots. Each reads its own two installed lists. -/
+noncomputable def seedRows (w : Mesh.World Nat) (t : Nat) (f b : Nat → List Nat) : Slots := by
+  classical
+  exact ⟨fun y => if w.live t y then (b y).head?.map (fun x => (x,x)) else none,
+    fun x => if w.live t x then (f x).head?.map (fun y => (y,x)) else none⟩
+
+theorem seedPair (p : CycleRows.Partition w E t H h f b parts) (pos : 0 < h) (x y a : Nat) :
+    (seedRows w t f b).front x = some (y,a) ↔ (seedRows w t f b).back y = some (x,a) := by
+  classical
+  simp [seedRows, Option.map_eq_some_iff]
+  constructor
+  · rintro ⟨hx,_,hy,rfl,rfl⟩
+    obtain ⟨s,hs,m⟩ := p.cover x hx
+    obtain ⟨c,r,_⟩ := p.installed s hs
+    obtain ⟨live,_,mark⟩ := opposite pos c r m hy
+    exact ⟨live,mark,rfl⟩
+  · rintro ⟨hy,hx,rfl⟩
+    obtain ⟨s,hs,m⟩ := p.cover y hy
+    obtain ⟨c,r,_⟩ := p.installed s hs
+    obtain ⟨live,_,mark⟩ := opposite pos r (by simpa using c : CycleRows w E t H h f s.reverse.reverse)
+      (List.mem_reverse.mpr m) hx
+    exact ⟨live,_,mark,rfl,rfl⟩
+
+/-- The periodic order is used only to measure the span of a mark. -/
+def position (s : List Nat) (ne : 0 < s.length) (i : Nat) :=
+  s[i % s.length]'(Nat.mod_lt _ ne)
+
+theorem seedStep (c : CycleRows w E t H h f xs) (pos : 0 < h) (ne : 0 < xs.length)
+    (i y a : Nat) (mark : (seedRows w t f b).front (position xs ne i) = some (y,a)) :
+    y = position xs ne (i+1) ∧ a = position xs ne i := by
+  classical
+  simp [seedRows, Option.map_eq_some_iff] at mark
+  obtain ⟨_,_,head,rfl,rfl⟩ := mark
+  refine ⟨?_,rfl⟩
+  let j := i % xs.length
+  have lt : j < xs.length := Nat.mod_lt _ ne
+  obtain ⟨d,hd,_,eq⟩ := c.cover j lt
+  unfold position at *
+  rw [eq, List.head?_take] at head
+  simp only [show d ≠ 0 by omega, ↓reduceIte, List.head?_eq_getElem?] at head
+  obtain ⟨ok,e⟩ := List.getElem?_eq_some_iff.mp head
+  rw [← e]
+  simp only [List.length_append, List.length_drop, List.length_take] at ok
+  have step : (i+1) % xs.length = (j+1) % xs.length := by
+    rw [Nat.add_mod i 1, Nat.mod_eq_of_lt (show 1 < xs.length by omega)]
+  by_cases next : j+1 < xs.length
+  · rw [List.getElem_append_left (by simp; omega), List.getElem_drop]
+    simp only [step, Nat.mod_eq_of_lt next, Nat.add_zero]
+  · rw [List.getElem_append_right (by simp; omega), List.getElem_take]
+    simp [step, show j+1 = xs.length by omega]
+end Seeds
+
 end MeshProtocol.Shortcut
