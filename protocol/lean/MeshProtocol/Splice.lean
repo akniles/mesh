@@ -102,7 +102,7 @@ private theorem stopAtSelf [DecidableEq α] (x : α) (rest wrap : List α)
 recover the frozen view, even when the packet crosses the reader. -/
 theorem extendView [DecidableEq α] (x : α) (through rest wrap : List α)
     (H h k b : Nat) (width : 25*k+1 ≤ H) (radius : h = H-10*k)
-    (reply : h ≤ through.length + k) (packet : h ≤ b) (fresh : x ∉ rest) :
+    (reply : h ≤ through.length + k) (packet : 11*k ≤ b) (fresh : x ∉ rest) :
     (through ++ (((rest ++ x :: wrap).take b).takeWhile (· != x))).take H =
       (through ++ rest).take H := by
   rw [stopAtSelf x rest wrap b fresh]
@@ -196,7 +196,7 @@ theorem refresh [DecidableEq α] {w : Mesh.World α} {E : Nat → α → α → 
     (linked : ∀ y ∈ row, w.live t y ∧ E t x y)
     (mail : α → Option (List α))
     (exchange : ∀ pre y tail, row = pre ++ y :: tail →
-      ∃ b ≥ h, mail y = if w.live (t+1) y then
+      ∃ b ≥ 11*k, mail y = if w.live (t+1) y then
         some ((tail ++ suffix ++ x :: pre).take b) else none) :
     ((scan x mail row).getD row).take H = (row ++ suffix).take H := by
   classical
@@ -259,8 +259,38 @@ theorem afterSwitch (peers : List α) (linked alive : α → Bool) (H h : Nat)
       simp
 
 open Classical in
-/-- Each neighbor sends its own stored row. A single cyclic order at the
-switch suffices even if different senders retained different lengths. -/
+/-- A sender can cap its own row without knowing the recipient's deficit.
+Even an empty payload is a reply, distinct from a missing packet. -/
+theorem renewCapped [DecidableEq α] {w : Mesh.World α} {E : Nat → α → α → Prop}
+    {W k t H h : Nat} (cap : Nat) (enough : 11*k ≤ cap)
+    (pos : 0 < W) (budget : w.Budget E W k)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (x : α) (peers : List α) (unique : (x :: peers).Nodup)
+    (state : α → List α) (localRow : Covers H h (state x) peers)
+    (others : ∀ pre y post, peers = pre ++ y :: post →
+      Covers H h (state y) (post ++ x :: pre))
+    (reader : w.live (t+1) x)
+    (linked : ∀ y ∈ state x, w.live t y ∧ E t x y) :
+    let mail := fun y => if E t x y ∧ w.live (t+1) y then some ((state y).take cap) else none
+    ((scan x mail (state x)).getD (state x)).take H = peers.take H := by
+  obtain ⟨b, hb, _, row⟩ := localRow
+  have splitRow : state x ++ peers.drop b = peers := by rw [row, List.take_append_drop]
+  obtain ⟨fresh, nd⟩ := List.nodup_cons.mp unique
+  rw [← splitRow] at fresh nd
+  intro mail
+  refine (refresh pos budget width radius x (state x) (peers.drop b)
+    (List.nodup_append.mp nd).1 fresh ?_ reader linked mail ?_).trans (by rw [splitRow])
+  · by_cases small : peers.length ≤ b
+    · exact Or.inl (List.drop_eq_nil_of_le small)
+    · right; rw [row, List.length_take]; omega
+  · intro pre y tail eq
+    have edge := (linked y (by simp [eq])).2
+    obtain ⟨a, ha, _, packet⟩ := others pre y (tail ++ peers.drop b)
+      (splitRow.symm.trans (by simp [eq]))
+    exact ⟨min cap a, by omega, by simp [mail, edge, packet, List.take_take]⟩
+
+open Classical in
+/-- The full-row and capped exchanges reconstruct the same frozen order. -/
 theorem renew [DecidableEq α] {w : Mesh.World α} {E : Nat → α → α → Prop}
     {W k t H h : Nat} (pos : 0 < W) (budget : w.Budget E W k)
     (width : 25*k+1 ≤ H) (radius : h = H-10*k)
@@ -286,7 +316,7 @@ theorem renew [DecidableEq α] {w : Mesh.World α} {E : Nat → α → α → Pr
     have edge := (linked y (by simp [eq])).2
     obtain ⟨a, ha, _, packet⟩ := others pre y (tail ++ peers.drop b)
       (splitRow.symm.trans (by simp [eq]))
-    exact ⟨a, ha, by simp [mail, edge, packet]⟩
+    exact ⟨a, by omega, by simp [mail, edge, packet]⟩
 
 private theorem inPrefix (pre post : List α) (y : α) (H : Nat) (fresh : y ∉ pre) :
     y ∈ (pre ++ y :: post).take H ↔ pre.length < H := by

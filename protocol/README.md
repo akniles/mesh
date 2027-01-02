@@ -122,6 +122,8 @@ At most `2H` open links, outgoing attempts (including stale targets), incoming a
 
 For the first round of each renewal, `Sequential.refreshPeak` bounds the two lists sent to each ordinary neighbor: at most `4H²` ID entries outgoing and `4H²` incoming per device, before departures suppress delivery. Send once per neighbor, but count repeated IDs in the two lists separately. For example, with `H = 51`, a full neighborhood of 102 peers each sending two full lists costs 10,404 entries in each direction every five rounds, even without any new links. This count excludes headers and the later merge notices.
 
+**Shorter refresh packets.** Instead of sending both full lists, send just the first `11k` entries of each, still signaling a reply for empty lists. The farthest reply in an incomplete list reaches at least position `h−k`, leaving at most `H−h+k = 11k` positions to fill. In a complete list at most `k` positions follow the last reply, and the sender's list stops contributing at the reader. With no replies the original list is complete. `renewCapped` proves the same frozen plan for one direction given the installed reserve and the loss budget. This reduces the first-round bound to `44Hk` entries each way by the same neighbor count (4,488 for `k = 2`, `H = 51`). The repeated-merge trace proof still uses full packets.
+
 ## What remains open
 
 In a network of a million devices, Flood can ask one device to contact 999,999 others in a single round. The [experiments](lab/README.md) explore whether keeping a few nearby devices connected in ID order can reduce that cost. Preserving local links alone doesn't establish that two networks can merge cheaply or that routes stay short.
