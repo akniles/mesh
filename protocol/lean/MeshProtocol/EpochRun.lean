@@ -557,6 +557,126 @@ theorem Sequential.side (a : Sequential starts groups w) (c : Nat) (p : α × α
 
 end
 
+namespace Selective
+
+variable (w : Mesh.World α) (H k : Nat) (init : Boundary α) (events : Nat → List (α × α))
+
+noncomputable def states : Nat → Boundary α
+  | 0 => init
+  | n+1 =>
+    let s := states n
+    selectiveStep w H k (5*n) (fun j => hold w s (5*n) (j-5*n)) s (events n)
+
+noncomputable def linksAt (j : Nat) :=
+  hold w (states w H k init events (j/5)) (5*(j/5)) (j%5)
+
+private theorem atPhase (n i : Nat) (hi : i < 5) :
+    linksAt w H k init events (5*n+i) = hold w (states w H k init events n) (5*n) i := by
+  unfold linksAt
+  rw [show (5*n+i)/5 = n by omega, show (5*n+i)%5 = i by omega]
+
+private theorem quietAt (n : Nat) : Quiet w (linksAt w H k init events) (5*n) := by
+  intro i hi x y
+  rw [Nat.add_assoc, atPhase w H k init events n (i+1) (by omega),
+    atPhase w H k init events n i (by omega)]
+  rfl
+
+private theorem advance (n : Nat) :
+    states w H k init events (n+1) = selectiveStep w H k (5*n) (linksAt w H k init events)
+      (states w H k init events n) (events n) := by
+  let E := fun j => hold w (states w H k init events n) (5*n) (j-5*n)
+  let F := linksAt w H k init events
+  have first : E (5*n) = F (5*n) := by
+    simpa [E,F] using (atPhase w H k init events n 0 (by decide)).symm
+  have last : E (5*n+4) = F (5*n+4) := by
+    simpa [E,F] using (atPhase w H k init events n 4 (by decide)).symm
+  have p : plan w E (5*n) H = plan w F (5*n) H := by
+    funext row x
+    exact congrArg (fun G => plan w (fun _ => G) (5*n) H row x) first
+  have c : cutover w E (5*n) = cutover w F (5*n) :=
+    congrArg (fun G => cutover w (fun _ => G) (5*n)) last
+  change selectiveStep w H k (5*n) E _ _ = selectiveStep w H k (5*n) F _ _
+  have mail : receipts w E (5*n) H = receipts w F (5*n) H := by
+    funext row rev pairs x
+    simp only [receipts, p]
+  simp only [selectiveStep, selectiveNotices, mail, p, c]
+
+variable {w H k init events}
+
+/-- The budget is tested only on the selective execution. At each boundary
+its own installed rows justify replacing the next switch, not conversely. -/
+theorem invariant {links : α → α → Prop} {ids : α → List α}
+    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, links x y → w.live 0 x)
+    (sep : ∀ n, (events n).Pairwise (independent (joined events groups n)))
+    (valid : ∀ n z r, (z,r) ∈ events n → ¬joined events groups n z r ∧
+      w.live (5*n+5) z ∧ w.live (5*n+5) r)
+    (pos : 0 < W) (budget : w.Budget (linksAt w H k (seed links ids) events) W k)
+    (width : 25*k+1 ≤ H) (n : Nat) :
+    let s := states w H k (seed links ids) events n
+    ∃ parts, Partition w (linksAt w H k (seed links ids) events) (5*n) H (H-10*k)
+      s.front s.back parts ∧ ∀ x y, w.live (5*n) x → w.live (5*n) y →
+        (together parts x y ↔ joined events groups n x y) := by
+  induction n with
+  | zero =>
+    exact ⟨groups,Partition.founding (E := linksAt w H k (seed links ids) events) ids
+      (Nat.sub_le _ _) cover base online,fun _ _ _ _ => Iff.rfl⟩
+  | succ n ih =>
+    obtain ⟨parts,a,hist⟩ := ih
+    have q := quietAt w H k (seed links ids) events n
+    have next := (advance w H k (seed links ids) events n).trans
+      (selectiveStep_eq a hist (sep n) (valid n) pos budget q width)
+    have eq : linksAt w H k (seed links ids) events (5*n+5) =
+        (states w H k (seed links ids) events (n+1)).links := by
+      rw [← Nat.mul_succ]
+      exact atPhase w H k (seed links ids) events (n+1) 0 (by decide)
+    rw [next] at eq
+    rw [Nat.mul_succ,next,joined]
+    exact a.assemble hist (sep n) (valid n) (a.concurrentBands hist (sep n) (valid n)
+      pos budget q width rfl (fun x y => by rw [eq]; rfl))
+
+section
+variable {starts : Nat → List (α × α)} {links : α → α → Prop} {ids : α → List α}
+    (a : Sequential starts groups w)
+    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, links x y → w.live 0 x)
+    (pos : 0 < W) (budget : w.Budget (linksAt w H k (seed links ids) (schedule starts)) W k)
+    (width : 25*k+1 ≤ H)
+include a cover base online pos budget width
+
+theorem paths (s : Nat) (x y : α) (hx : w.live s x) (hy : w.live s y)
+    (pair : joined (schedule starts) groups (s/5) x y) :
+    Mesh.Path (linksAt w H k (seed links ids) (schedule starts) s) x y := by
+  obtain ⟨parts,bands,hist⟩ := invariant cover base online a.separate a.valid pos budget width (s/5)
+  obtain ⟨d,hd,xd,yd⟩ := (hist x y (w.earlier (by omega) hx) (w.earlier (by omega) hy)).mpr pair
+  obtain ⟨i,u,rfl⟩ := List.mem_iff_getElem.mp xd
+  obtain ⟨j,v,rfl⟩ := List.mem_iff_getElem.mp yd
+  have wide : s%5*k < H-10*k := by
+    have := Nat.mul_le_mul_right k (show s%5 ≤ 4 by omega)
+    omega
+  have span := (bands.installed d hd).1.spanPaths pos budget
+    (quietAt w H k (seed links ids) (schedule starts) (s/5)).hold (s%5) (by omega) wide
+  rw [show 5*(s/5)+s%5 = s by omega] at span
+  by_cases le : i ≤ j
+  · exact (span i j u v le hx hy).1
+  exact (span j i v u (by omega) hy hx).2
+
+theorem crossing (c : Nat) (z r x y : α) (ev : (z,r) ∈ starts c)
+    (left : joined starts groups c x z) (right : joined starts groups c y r)
+    (s : Nat) (due : c+9 ≤ s) (hx : w.live s x) (hy : w.live s y) :
+    Mesh.Path (linksAt w H k (seed links ids) (schedule starts) s) x y := by
+  apply paths a cover base online pos budget width s x y hx hy
+  apply persists (a := (c+4)/5+1) (by omega)
+  exact Or.inr ⟨(z,r),(scheduled starts).mpr ⟨c,ev,rfl⟩,
+    Or.inl (a.side c _ ev z (by simp) x left),Or.inr (a.side c _ ev r (by simp) y right)⟩
+
+end
+end Selective
+
 theorem Sequential.crossing {starts : Nat → List (α × α)} {links : α → α → Prop} {ids : α → List α}
     (a : Sequential starts groups w)
     (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
