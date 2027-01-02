@@ -20,6 +20,14 @@ python3 protocol/lab/epoch.py
 
 In the startup comparison, each path has 16 devices. The right endpoints introduce the networks. All 14 interior devices on each path leave in the first round, then both introducers leave in round five. Each device loses at most two neighbors in any two rounds. Sampling the last 15 IDs before the first departure misses the left endpoint on each side. All three crossing links then depend on the introducers. Sampling after the first round instead gives the two left endpoints a direct link before the introducers leave. Both variants send once in round two; the difference is when they choose the IDs.
 
+## Can fewer devices repeat the merge notice?
+
+`epoch.py` tests a variant of the five-round cycle. The introducer marks positions `10k+1` through `14k+1` in each stored direction, counting from one before departures. It flags those recipients in the first broadcast. Everyone keeps direct copies, but only marked recipients repeat. The test counts incoming copies before delivery losses and compares every decision with the frozen combined order.
+
+For any reader beyond direct coverage but within the horizon, every marked position in that direction is within direct coverage of both ends. At most `4k` of the `4k+1` positions can disappear in four rounds at the protected introducer. [Lean](../lean/MeshProtocol/Splice.lean) proves this common surviving relay from installed rows and link retention. The full execution proof still uses unrestricted repeats.
+
+With `k = 2` and horizon 51, the incoming repeat bound drops from 102 to 18 packets per device before deduplication (10,506 to 1,854 ID entries including the pivot, excluding headers). A selected sender can still send 102 packets. Selection needs no new links.
+
 ## Can forwarding overload a single device?
 
 Start with one device linked to the lowest ID in a stable ordered network. Every three rounds it sends its ID across all its crossing links, the recipients forward it within 11 positions including themselves, and everyone reached calls it once. Accept all calls and keep all links. With 96 peers, at most 11 new links arrive per batch, yet eventually all 96 call at once. Forwarding only to the six lowest IDs in each local packet instead keeps the peak at six. Neither run has departures.

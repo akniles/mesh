@@ -58,6 +58,7 @@ def run(k, window, size, count, seed, saturate=False, *, balanced=False):
         plan = {}
         truth = {x: views(g, x, width) for g in ([a, b] if pair else [a]) for x in g}
         informed = {}
+        marked = set()
         for step in range(5):
             # Select exits against pre-transition links, including departing observers.
             gone = set()
@@ -95,9 +96,24 @@ def run(k, window, size, count, seed, saturate=False, *, balanced=False):
                 for p, q in (pair, pair[::-1]):
                     f, bwd = plan[q]
                     informed[p] = p, ((f+[q])[:width], ([q]+bwd)[:width])
-            if step in (2, 3):
+            if step == 2:
+                # A per-recipient flag from the pivot, using its frozen rows.
+                marked = {y for p in informed for row in state[p]
+                          for y in row[10*k:14*k+1] if y in edges[p]}
                 informed = {y: info for x, info in informed.items() if x in active
                             for y in (edges[x] | {x}) & active}
+            if step == 3:
+                # Keep direct copies. Count repeat attempts before exits or deduplication.
+                inbox = {}
+                copies = {x: info for x, info in informed.items() if x in active}
+                for x in marked & informed.keys():
+                    for y in edges[x]:
+                        inbox[y] = inbox.get(y, 0) + 1
+                        if x in active and y in active:
+                            previous = copies.setdefault(y, informed[x])
+                            assert previous == informed[x]
+                assert max(inbox.values(), default=0) <= 2*(4*k+1)
+                informed = copies
             if step == 4:
                 survivors = [y for y in merged if y in active]
                 targets = {}

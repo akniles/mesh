@@ -696,6 +696,55 @@ theorem home {x : α} (c : CycleRows w E t H h row (xs ++ [x]))
   have p := (c.segment x reader ⟨xs, Or.inr rfl⟩).take xs.length
   simpa using p
 
+/-- Mark a fixed slice of the introducer's stored row before any losses. -/
+def repeaters (k : Nat) (neighbors : List α) :=
+  (neighbors.drop (10*k)).take (4*k+1)
+
+open Classical in
+/-- With the introducer at zero, a single surviving marked neighbor can
+reach every distant reader in this direction during the repeat. -/
+theorem commonRepeater {W k : Nat} (c : CycleRows w E t H h row xs)
+    (pos : 0 < W) (budget : w.Budget E W k) (keep : Hold w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (a : 0 < xs.length) (long : h+1 < xs.length) (src : w.live (t+4) xs[0]) :
+    ∃ z ∈ repeaters k (row xs[0]), w.live (t+4) z ∧ E (t+2) xs[0] z ∧
+      ∀ d (b : d < xs.length), h < d → d ≤ H → w.live (t+4) xs[d] → E (t+3) z xs[d] := by
+  obtain ⟨r, hr, _, eq⟩ := c.cover 0 a
+  simp only [List.take_zero, List.append_nil] at eq
+  let mids := repeaters k (row xs[0])
+  have sub : mids.Sublist xs := by
+    unfold mids repeaters
+    rw [eq]
+    exact (List.take_sublist _ _).trans ((List.drop_sublist _ _).trans
+      ((List.take_sublist _ _).trans (List.drop_sublist _ _)))
+  have many : 4*k < mids.length := by
+    simp only [mids, repeaters, eq, List.length_take, List.length_drop]; omega
+  have span : ∀ z ∈ mids, E t xs[0] z ∧
+      ∀ d (b : d < xs.length), h < d → d ≤ H → E t z xs[d] := by
+    intro z hz
+    unfold mids repeaters at hz
+    rw [eq] at hz
+    obtain ⟨i, hi, e⟩ := List.mem_iff_getElem.mp hz
+    rw [List.getElem_take, List.getElem_drop, List.getElem_take, List.getElem_drop] at e
+    rw [List.length_take] at hi
+    subst z
+    exact ⟨c.ahead 0 _ a _ (by omega) (by omega),
+      fun d b hd dh => c.ahead _ d _ b (by omega) (by omega)⟩
+  have bound := starLoss pos budget _ mids (c.unique.sublist sub) src
+    (fun z hz => c.live z (sub.subset hz)) (fun i hi z hz _ now =>
+      keep.untilSwitch (span z hz).1 i (by omega) (w.earlier (by omega) src) now)
+  have ne : (mids.filter fun z => decide (w.live (t+4) z)) ≠ [] := by
+    intro empty
+    rw [empty, List.length_nil] at bound
+    omega
+  obtain ⟨z,hz⟩ := List.exists_mem_of_ne_nil _ ne
+  obtain ⟨mem, alive⟩ := List.mem_filter.mp hz
+  have live := of_decide_eq_true alive
+  exact ⟨z, mem, live, keep.untilSwitch (span z mem).1 2 (by omega)
+    (w.earlier (by omega) src) (w.earlier (by omega) live),
+    fun d b hd dh dst => keep.untilSwitch ((span z mem).2 d b hd dh) 3 (by omega)
+      (w.earlier (by omega) live) (w.earlier (by omega) dst)⟩
+
 /-- Reception by the end of round four: retain the introducer's own
 packet, keep a direct copy, or receive a repeat from a first recipient. -/
 def Notice (w : Mesh.World α) (E : Nat → α → α → Prop) (t : Nat) (src dst : α) : Prop :=
