@@ -3117,6 +3117,87 @@ theorem Partition.notices_exact [DecidableEq α]
   rw [a.collect_exact q 3 (by decide)]
   simp only [a.collect_exact q 2 (by decide), List.mem_append, tagged_exact]
 
+/-- Destination slicing may remove copies outside the insertion range. It
+preserves both ordered plans, even with other introductions in the batch. -/
+theorem Partition.slicedPlans [DecidableEq α] (part : Partition w E t H h row rev parts)
+    {u v : List α} {z r : α} (a : Band w E t H h row rev (u ++ [z]))
+    (b : Band w E t H h row rev (v ++ [r])) (nd : ((u ++ [z]) ++ (v ++ [r])).Nodup)
+    (pos : 0 < W) (budget : w.Budget E W k) (q : Quiet w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (events : List (α × α)) (safe : ∀ e ∈ events, w.live (t+5) e.1 ∧ w.live (t+5) e.2)
+    (event : (z,r) ∈ events)
+    (one : ∀ s ∈ [u ++ [z], v ++ [r]],
+      (events.filter fun p => decide (p.1 ∈ s ∨ p.2 ∈ s)) = [(z,r)]) :
+    let mail := slicedNotices w E t H h k row rev events
+    Plans H ((u ++ [z]) ++ (v ++ [r])) (fun x => decide (w.live (t+4) x))
+      (fun x => readMail H false x (plan w E t H row x) (mail x))
+      (fun x => readMail H true x (plan w E t H rev x) (mail x)) := by
+  intro mail
+  let send := fun x y => exchange w t H x y (plan w E t H row y) (plan w E t H rev y)
+  have side {s peers : List α} {x y : α}
+      (c : Band w E t H h row rev (s ++ [x])) (d : Band w E t H h row rev (peers ++ [y]))
+      (hs : s ++ [x] ∈ [u ++ [z], v ++ [r]]) (apart : y ∉ s ++ [x])
+      (order : (x,y) = (z,r) ∨ (y,x) = (z,r)) :
+      SegmentPlans H (s ++ [x]) (peers ++ [y]) (fun i => decide (w.live (t+4) i))
+        (fun i => readMail H false i (plan w E t H row i) (mail i))
+        (fun i => readMail H true i (plan w E t H rev i) (mail i)) := by
+    have lx : w.live (t+5) x ∧ w.live (t+5) y := by
+      rcases order with e | e <;> cases e
+      · exact safe _ event
+      · exact (safe _ event).symm
+    have live : w.live (t+1) y := w.earlier (by omega) lx.2
+    have cf : CycleRows w E t H h row (y :: peers) := recut peers [y] d.1
+    have cb : CycleRows w E t H h rev (y :: peers.reverse) := by simpa using d.2.1
+    have fw := front [y] peers H H H (by omega) (by omega)
+    have bw := front peers.reverse [y] H H H (by omega) (by omega)
+    have single : [y].take H = [y] := List.take_of_length_le (by simp; omega)
+    simp only [single, List.cons_append, List.nil_append] at fw bw
+    let msg : Packet α := (x, (peers ++ [y]).take H, (peers ++ [y]).reverse.take H)
+    have payload : (x, (plan w E t H row y ++ [y]).take H, (y :: plan w E t H rev y).take H) = msg := by
+      unfold msg
+      rw [cf.planned pos budget width radius live, cb.planned pos budget width radius live]
+      simp only [fw, bw, List.reverse_append, List.reverse_singleton, List.cons_append, List.nil_append]
+    have sent : msg ∈ receipts w E t H row rev events x := by
+      apply List.mem_flatMap.mpr
+      refine ⟨(z,r), event, ?_⟩
+      have seed : send x y x msg := ⟨rfl, w.earlier (by omega) lx.1, w.earlier (by omega) lx.2, payload.symm⟩
+      rcases order with e | e <;> cases e <;> simp only [List.mem_append, tagged_exact]
+      · exact .inl seed
+      · exact .inr seed
+    have upper (j : α) (hj : j ∈ s ++ [x]) (p : Packet α) (hp : p ∈ mail j) : p = msg := by
+      have full := part.slicedSubset q safe hp
+      rw [c.concurrentNotices events z r (one _ hs) j hj, part.notices_exact q] at full
+      have got : repeatMail w E (t+3) (repeatMail w E (t+2) (fun i v =>
+          send x y i v ∨ send y x i v)) j p := by
+        rcases order with e | e <;> cases e
+        · exact full
+        · conv => arg 4; arg 4; ext i v; rw [or_comm]
+          exact full
+      have only := (isolated q (c.1.closed c.2.1 c.2.2) (send x y) (send y x)
+        (fun i hi _ e => apart (e.1 ▸ hi)) j hj p).mp got
+      obtain ⟨_, _, ⟨_, _, ⟨_, _, _, eq⟩, _⟩, _⟩ := only
+      exact eq.trans payload
+    refine segmentMail _ (c.1.frozenPlans c.2.1 pos budget width radius
+      (fun i hi => w.earlier (by omega) (of_decide_eq_true hi))) ?_ mail ?_ ?_ ?_
+    · intro hx
+      exact (List.nodup_append.mp c.1.unique).2.2 x hx x (by simp) rfl
+    · intro j hj _ p hp; rw [upper j hj p hp]
+    · intro p
+      refine ⟨upper x (by simp) p, ?_⟩
+      rintro rfl
+      have keep := w.earlier (show t+4 ≤ t+5 by omega) lx.1
+      exact (part.sliced_exact q k _ (protectedReceipt safe) x msg).mpr
+        ⟨x, sent, keep, keep, .inl rfl⟩
+    · intro l j m cut hj near p
+      subst s
+      refine ⟨upper j (by simp) p, ?_⟩
+      rintro rfl
+      exact part.slicedCoverage pos budget q width radius events safe c near.symm
+        (of_decide_eq_true hj) sent
+  have sep := (List.nodup_append.mp nd).2.2
+  exact joinPlans (side a b (by simp) (fun hr => sep r hr r (by simp) rfl) (.inl rfl))
+    (side b a (by simp) (fun hz => sep z (by simp) z hz rfl) (.inr rfl))
+
 /-- Both sides of an introduction compute the same spliced order from
 shared broadcasts, including readers about to leave on the switch. -/
 theorem Partition.eventPlans [DecidableEq α] (part : Partition w E t H h row rev parts)
