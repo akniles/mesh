@@ -2501,6 +2501,91 @@ theorem Partition.concurrentBands [DecidableEq α] (part : Partition w E t H h r
   have empty : mail x = [] := a.untouched miss x hx
   simp [f,b,empty,readMail]
 
+/-- A shared event joins the two prior classes, without using survivor lists
+as input to the history update. -/
+def batchRelation (rel : α → α → Prop) (events : List (α × α)) (x y : α) : Prop :=
+  rel x y ∨ ∃ p ∈ events, (rel x p.1 ∨ rel x p.2) ∧ (rel y p.1 ∨ rel y p.2)
+
+/-- Assemble the installed bands into one reusable partition. Empty renewals
+can coincide: only an actual survivor needs a unique output cycle. -/
+theorem Partition.assemble [DecidableEq α] (part : Partition w E t H h row rev parts)
+    {rel : α → α → Prop} {events : List (α × α)} {f b : α → List α}
+    (history : ∀ x y, w.live t x → w.live t y → (together parts x y ↔ rel x y))
+    (sep : events.Pairwise (independent rel))
+    (valid : ∀ z r, (z,r) ∈ events → ¬rel z r ∧ w.live (t+5) z ∧ w.live (t+5) r)
+    (bands : (∀ z r, (z,r) ∈ events → ∃ s, Band w E (t+5) H h f b s ∧
+      ∀ x, x ∈ s ↔ w.live (t+5) x ∧ (rel x z ∨ rel x r)) ∧
+      ∀ s, parts s → (¬∃ p ∈ events, p.1 ∈ s ∨ p.2 ∈ s) →
+        Band w E (t+5) H h f b (s.filter fun x => decide (w.live (t+5) x))) :
+    ∃ out, Partition w E (t+5) H h f b out ∧ ∀ x y, w.live (t+5) x → w.live (t+5) y →
+      (together out x y ↔ batchRelation rel events x y) := by
+  let live := fun x => decide (w.live (t+5) x)
+  let hit := fun (s : List α) (p : α × α) => p.1 ∈ s ∨ p.2 ∈ s
+  let merged := fun (p : α × α) (hp : p ∈ events) => (bands.1 p.1 p.2 hp).choose
+  let out := fun d => (∃ p, ∃ hp : p ∈ events, d = merged p hp) ∨
+    ∃ s, parts s ∧ (¬∃ p ∈ events, hit s p) ∧ d = s.filter live
+  have same {s} (hs : parts s) {x} (hx : x ∈ s) {y} (hy : w.live (t+5) y) :
+      rel x y ↔ y ∈ s := by
+    rw [← history x y ((part.installed s hs).1.live x hx) (w.earlier (by omega) hy)]
+    constructor
+    · rintro ⟨d,hd,xd,yd⟩
+      rwa [part.separate s hs d hd x hx xd]
+    exact fun ys => ⟨s,hs,hx,ys⟩
+  have meets {s} (hs : parts s) {x} (hx : x ∈ s) {p : α × α} (hp : p ∈ events) :
+      (rel x p.1 ∨ rel x p.2) ↔ hit s p := by
+    obtain ⟨_,hz,hr⟩ := valid p.1 p.2 hp
+    exact or_congr (same hs hx hz) (same hs hx hr)
+  have unique {s} (hs : parts s) {p q : α × α} (hp : p ∈ events) (hq : q ∈ events)
+      (a : hit s p) (c : hit s q) : p = q := by
+    have on := (part.installed s hs).1.live
+    have all := fun x hx y hy => (history x y (on x hx) (on y hy)).mp ⟨s,hs,hx,hy⟩
+    exact List.singleton_inj.mp ((isolatedEvent all sep hp a).symm.trans (isolatedEvent all sep hq c))
+  have locate {s d x} (hs : parts s) (hx : x ∈ s) (hd : out d) (xd : x ∈ d) :
+      (∃ p, ∃ hp : p ∈ events, hit s p ∧ d = merged p hp) ∨
+      (¬∃ p ∈ events, hit s p) ∧ d = s.filter live := by
+    rcases hd with ⟨p,hp,rfl⟩ | ⟨u,hu,miss,rfl⟩
+    · exact .inl ⟨p,hp,(meets hs hx hp).mp (((bands.1 p.1 p.2 hp).choose_spec.2 x).mp xd).2,rfl⟩
+    · obtain rfl := part.separate s hs u hu x hx (List.mem_filter.mp xd).1
+      exact .inr ⟨miss,rfl⟩
+  have installed : ∀ d, out d → Band w E (t+5) H h f b d := by
+    rintro d (⟨p,hp,rfl⟩ | ⟨s,hs,miss,rfl⟩)
+    · exact (bands.1 p.1 p.2 hp).choose_spec.1
+    exact bands.2 s hs miss
+  have cover : ∀ x, w.live (t+5) x → ∃ d, out d ∧ x ∈ d := by
+    intro x hx
+    obtain ⟨s,hs,xs⟩ := part.cover x (w.earlier (by omega) hx)
+    by_cases h : ∃ p ∈ events, hit s p
+    · obtain ⟨p,hp,a⟩ := h
+      exact ⟨merged p hp,.inl ⟨p,hp,rfl⟩,((bands.1 p.1 p.2 hp).choose_spec.2 x).mpr
+        ⟨hx,(meets hs xs hp).mpr a⟩⟩
+    exact ⟨_,.inr ⟨s,hs,h,rfl⟩,List.mem_filter.mpr ⟨xs,decide_eq_true hx⟩⟩
+  refine ⟨out,⟨installed,cover,?_⟩,?_⟩
+  · intro d hd e he x xd xe
+    obtain ⟨s,hs,xs⟩ := part.cover x (w.earlier (by omega) ((installed d hd).1.live x xd))
+    rcases locate hs xs hd xd with ⟨p,hp,a,rfl⟩ | ⟨miss,rfl⟩ <;>
+      rcases locate hs xs he xe with ⟨q,hq,c,rfl⟩ | ⟨none,rfl⟩
+    · obtain rfl := unique hs hp hq a c
+      rfl
+    · exact (none ⟨p,hp,a⟩).elim
+    · exact (miss ⟨q,hq,c⟩).elim
+    · rfl
+  intro x y hx hy
+  obtain ⟨s,hs,xs⟩ := part.cover x (w.earlier (by omega) hx)
+  constructor
+  · rintro ⟨d,hd,xd,yd⟩
+    rcases locate hs xs hd xd with ⟨p,hp,a,rfl⟩ | ⟨_,rfl⟩
+    · exact .inr ⟨p,hp,(meets hs xs hp).mpr a,(((bands.1 p.1 p.2 hp).choose_spec.2 y).mp yd).2⟩
+    exact .inl ((same hs xs hy).mpr (List.mem_filter.mp yd).1)
+  rintro (old | ⟨p,hp,a,c⟩)
+  · have ys := (same hs xs hy).mp old
+    obtain ⟨d,hd,xd⟩ := cover x hx
+    refine ⟨d,hd,xd,?_⟩
+    rcases locate hs xs hd xd with ⟨p,hp,a,rfl⟩ | ⟨_,rfl⟩
+    · exact ((bands.1 p.1 p.2 hp).choose_spec.2 y).mpr ⟨hy,(meets hs ys hp).mpr a⟩
+    exact List.mem_filter.mpr ⟨ys,decide_eq_true hy⟩
+  have spec := (bands.1 p.1 p.2 hp).choose_spec.2
+  exact ⟨merged p hp,.inl ⟨p,hp,rfl⟩,(spec x).mpr ⟨hx,a⟩,(spec y).mpr ⟨hy,c⟩⟩
+
 /-- Transport symmetry does not depend on any group remaining inhabited. -/
 theorem History.symmetric [DecidableEq α] {rev : α → List α} {rel : α → α → Prop}
     (run : History w E H groups slots t row rev rel) : ∀ x y, E t x y → E t y x := by
