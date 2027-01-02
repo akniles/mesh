@@ -2125,6 +2125,28 @@ def collect [DecidableEq α] (alive : α → Bool) (row rev : α → List α)
 
 variable {rev : α → List α} {parts : List α → Prop}
 
+/-- Concurrent introductions elsewhere cannot change even the order of the
+packets read here. The cycle is a proof witness, not a mailbox filter. -/
+theorem Band.collectLocal [DecidableEq α] (a : Band w E t H h row rev xs)
+    (alive : α → Bool) {left right : α → List (Packet α)}
+    (same : ∀ x ∈ xs, left x = right x) (y : α) (hy : y ∈ xs) :
+    collect alive row rev left y = collect alive row rev right y := by
+  unfold collect
+  split
+  · rw [List.flatMap_def, List.flatMap_def]
+    apply congrArg List.eraseDups
+    apply congrArg List.flatten
+    apply List.map_congr_left
+    intro x hx
+    apply same
+    have mem := (List.mem_filter.mp hx).1
+    simp only [List.mem_cons, List.mem_append] at mem
+    rcases mem with rfl | f | b
+    · exact hy
+    · exact a.1.inside hy f
+    · exact List.mem_reverse.mp (a.2.1.inside (List.mem_reverse.mpr hy) b)
+  · rfl
+
 private theorem Partition.collect_exact [DecidableEq α]
     (a : Partition w E t H h row rev parts) (q : Quiet w E t)
     (i : Nat) (hi : i < 4) (boxes : α → List (Packet α)) (y : α) (p : Packet α) :
@@ -2167,6 +2189,19 @@ noncomputable def notices [DecidableEq α] (w : Mesh.World α) (E : Nat → α �
     tagged w t H r z (plan w E t H row z) (plan w E t H rev z) x
   collect (fun x => decide (w.live (t+4) x)) row rev
     (collect (fun x => decide (w.live (t+3) x)) row rev seed)
+
+/-- A shared batch of channel receipts gives the isolated splice's exact
+inbox after both broadcasts if the receipts agree on this input cycle. -/
+theorem Band.sharedNotices [DecidableEq α] (a : Band w E t H h row rev xs)
+    (z r : α) (batch : α → List (Packet α))
+    (same : ∀ x ∈ xs, batch x =
+      tagged w t H z r (plan w E t H row r) (plan w E t H rev r) x ++
+      tagged w t H r z (plan w E t H row z) (plan w E t H rev z) x)
+    (y : α) (hy : y ∈ xs) :
+    collect (fun x => decide (w.live (t+4) x)) row rev
+      (collect (fun x => decide (w.live (t+3) x)) row rev batch) y =
+      notices w E t H row rev z r y :=
+  a.collectLocal _ (a.collectLocal _ same) y hy
 
 /-- Construct the finite mailbox for a merge step from installed rows,
 without enumerating the network or choosing a successful relay. -/
