@@ -138,4 +138,77 @@ theorem projectedBudget {α : Type} {w : Mesh.World α} {W k : Nat}
   obtain ⟨lost, size, cover⟩ := budget v b
   exact ⟨lost, size, fun i lo hi z hv e => cover i lo hi z hv e.1⟩
 
+/-- Local (peer, minimum ID) slots for one level. -/
+structure Slots where
+  back : Nat → Option (Nat × Nat)
+  front : Nat → Option (Nat × Nat)
+
+def Slots.send (s : Slots) (j m : Nat) : Option Offer :=
+  match s.back m, s.front m with
+  | some (x,a), some (y,b) =>
+    if x == y || a == b then none else some ⟨m,x,y,j+1,min a b⟩
+  | _, _ => none
+
+def batch (s : Slots) (j : Nat) (mids : List Nat) := mids.filterMap (s.send j)
+
+variable {s : Slots} {j : Nat} {mids : List Nat}
+
+private theorem sent {m : Nat} {p : Offer} (h : s.send j m = some p) :
+    p.mid = m ∧ (∃ a, s.back m = some (p.src,a)) ∧ (∃ b, s.front m = some (p.dst,b)) := by
+  unfold Slots.send at h
+  split at h
+  · split at h
+    · contradiction
+    · cases h; exact ⟨rfl, ⟨_, by assumption⟩, ⟨_, by assumption⟩⟩
+  · contradiction
+
+theorem batchChannels
+    (linked : ∀ m ∈ mids, ∀ x a, s.back m = some (x,a) ∨ s.front m = some (x,a) →
+      edge m x = true) :
+    ∀ p ∈ batch s j mids, edge p.mid p.src = true ∧ edge p.mid p.dst = true := by
+  intro p hp
+  obtain ⟨m,hm,h⟩ := List.mem_filterMap.mp hp
+  obtain ⟨e,⟨a,l⟩,⟨b,r⟩⟩ := sent h
+  rw [e]
+  exact ⟨linked m hm _ a (.inl l), linked m hm _ b (.inr r)⟩
+
+def Exclusive (slot : Nat → Option (Nat × Nat)) :=
+  ∀ m n x a b, slot m = some (x,a) → slot n = some (x,b) → m = n
+
+/-- Before delivery filtering, no two offers address the same source
+or the same destination. Arbitrary later deletions preserve both bounds. -/
+theorem batchUnique (once : mids.Nodup) (l : Exclusive s.back) (r : Exclusive s.front) :
+    (batch s j mids).Pairwise (fun p q => p.src ≠ q.src ∧ p.dst ≠ q.dst) := by
+  apply List.pairwise_filterMap.mpr
+  refine List.Pairwise.imp (fun {m n} ne p hp q hq => ?_) once
+  obtain ⟨_,⟨a,la⟩,⟨b,rb⟩⟩ := sent hp
+  obtain ⟨_,⟨c,lc⟩,⟨d,rd⟩⟩ := sent hq
+  exact ⟨fun e => ne (l m n _ a c la (e.symm ▸ lc)),
+         fun e => ne (r m n _ b d rb (e.symm ▸ rd))⟩
+
+private theorem oneRole (key : Offer → Nat) (x : Nat)
+    (h : offers.Pairwise (fun p q => key p ≠ key q)) :
+    (offers.filter fun p => key p == x).length ≤ 1 := by
+  induction offers with
+  | nil => simp
+  | cons p ps ih =>
+    obtain ⟨avoid,tail⟩ := List.pairwise_cons.mp h
+    by_cases e : key p = x
+    · have empty : (ps.filter fun q => key q == x) = [] := by
+        apply List.eq_nil_iff_forall_not_mem.mpr
+        intro q hq
+        obtain ⟨mem,eq⟩ := List.mem_filter.mp hq
+        exact avoid q mem (e.trans (eq_of_beq eq).symm)
+      simp [e,empty]
+    · simpa [List.filter_cons,e] using ih tail
+
+/-- Count both instruction copies before testing recipient or sender survival. -/
+theorem instructionPeak (once : mids.Nodup) (l : Exclusive s.back) (r : Exclusive s.front)
+    (x : Nat) :
+    ((batch s j mids).filter fun p => p.src == x).length +
+    ((batch s j mids).filter fun p => p.dst == x).length ≤ 2 := by
+  have h := batchUnique (j := j) once l r
+  exact Nat.add_le_add (oneRole Offer.src x (h.imp fun e => e.1))
+    (oneRole Offer.dst x (h.imp fun e => e.2))
+
 end MeshProtocol.Shortcut
