@@ -77,6 +77,13 @@ if __name__ == '__main__':
     old = replay({}, {}, {})
     new = replay({}, {}, {}, {})
     assert 81 not in old.links[0] and new.slots[0][5, 1] == (81, 0)
+    assert old.slots[0][4, 1][0] == 93 and old.slots[93][4, 1][0] == 81
+    for step in (3, 4):
+        trace = replay({}, {}, {}, {step: {93}})
+        assert not trace.excess
+        assert (81 in trace.links[0]) == (step == 4)
+        assert trace.slots[0].get((5, 1)) == ((81, 0) if step == 4 else None)
+        assert trace.slots[81].get((5, -1)) == ((0, 0) if step == 4 else None)
     assert not old.links[21] & old.links[81]
     assert new.links[21] & new.links[81] == {0, 102}
     assert not replay({}, {}, {}, {4: {21, 81}}, {}, {}).excess

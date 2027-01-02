@@ -313,6 +313,45 @@ theorem advanceHit (once : mids.Nodup) (l : Exclusive s.back) (r : Exclusive s.f
   exact ⟨both.1,both.2,installHit Offer.src Offer.dst link (uniq.imp fun e => e.1) p f both.1,
     installHit Offer.dst Offer.src link (uniq.imp fun e => e.2) p g both.2⟩
 
+private theorem origin (home peer : Offer → Nat) (stay : Nat → Bool)
+    (old other : Nat → Nat → Bool) (x y a : Nat)
+    (h : install home peer (inbox offers up edge) (cutover offers up edge stay old other)
+      x = some (y,a)) :
+    stay x = true ∧ stay y = true ∧ ∃ p ∈ offers,
+      up p.mid = true ∧ home p = x ∧ peer p = y ∧ p.label = a := by
+  unfold install at h
+  split at h
+  · contradiction
+  · rename_i p hp
+    cases h
+    have test := List.find?_some hp
+    obtain ⟨eq,live⟩ := Bool.and_eq_true_iff.mp test
+    obtain ⟨mem,got⟩ := List.mem_filter.mp (List.mem_of_find?_eq_some hp)
+    simp only [Bool.and_eq_true] at got
+    simp only [cutover, switchLink, Bool.and_eq_true] at live
+    exact ⟨live.1.1.1.1, live.1.1.1.2, p, mem, got.1.1.2, eq_of_beq eq, rfl, rfl⟩
+
+/-- Even a link kept by another role cannot generate a mark without a
+successful midpoint transmission. Either endpoint certifies both marks. -/
+theorem advanceExact (once : mids.Nodup) (l : Exclusive s.back) (r : Exclusive s.front)
+    (linked : ∀ m ∈ mids, ∀ x a, s.back m = some (x,a) ∨ s.front m = some (x,a) →
+      edge m x = true) (stay : Nat → Bool) (old other : Nat → Nat → Bool)
+    (during : ∀ x, stay x = true → up x = true) (j x y a : Nat) :
+    let ps := batch s j mids
+    let t := advance ps up edge (cutover ps up edge stay old other)
+    let valid := stay x = true ∧ stay y = true ∧ ∃ p ∈ ps,
+      up p.mid = true ∧ p.src = x ∧ p.dst = y ∧ p.label = a
+    (t.front x = some (y,a) ↔ valid) ∧ (t.back y = some (x,a) ↔ valid) := by
+  intro ps t valid
+  have both : valid → t.front x = some (y,a) ∧ t.back y = some (x,a) := by
+    rintro ⟨hx,hy,p,hp,hm,rfl,rfl,rfl⟩
+    exact (advanceHit once l r linked p hp stay old other during hm hx hy).2.2
+  refine ⟨⟨origin Offer.src Offer.dst stay old other x y a, fun h => (both h).1⟩,
+    ⟨fun h => ?_, fun h => (both h).2⟩⟩
+  obtain ⟨hy,hx,p,hp,hm,dy,sx,la⟩ := origin Offer.dst Offer.src (offers := ps)
+    (up := up) (edge := edge) stay old other y x a h
+  exact ⟨hx,hy,p,hp,hm,sx,dy,la⟩
+
 section PairLoss
 
 variable {V : Type} {base physical : V → V → Prop}
