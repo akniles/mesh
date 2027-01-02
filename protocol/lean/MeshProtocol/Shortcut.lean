@@ -967,5 +967,41 @@ theorem addressedPeak (ages : List Nat) (distinct : ages.Nodup) (row : Nat → S
     obtain ⟨a,ha⟩ := (sent hm).2.2
     simp [← e, (pair j hj _ _ _).mp ha]
 
+/-- The shortcut part of a call decision uses only the caller's inbox and old links. -/
+def dials (ps : List Offer) (up : Nat → Bool) (edge old : Nat → Nat → Bool)
+    (u v : Nat) : Bool :=
+  !old u v && (inbox ps up edge u).any fun p =>
+    (p.src == u && p.dst == v) || (p.dst == u && p.src == v)
+
+/-- Count distinct partners across both call directions before switch exits.
+Even an offline target can be charged: use addressed copies, not its inbox. -/
+theorem dialPeak (ages : List Nat) (distinct : ages.Nodup) (row : Nat → Slots)
+    (ms : Nat → List Nat) (once : ∀ j ∈ ages, (ms j).Nodup)
+    (pair : ∀ j ∈ ages, ∀ u v a, (row j).front u = some (v,a) ↔ (row j).back v = some (u,a))
+    (x n k : Nat) (bound : ∀ j ∈ ages, ∀ y a,
+      (row j).front x = some (y,a) ∨ (row j).back x = some (y,a) →
+      4^j < 3^j * (2*(n+15*k))) (up : Nat → Bool) (edge old : Nat → Nat → Bool)
+    (peers : List Nat) (uniq : peers.Nodup) :
+    let ps := ages.flatMap fun j => batch (row j) j (ms j)
+    let call := dials ps up edge old
+    (∀ y ∈ peers, call x y = true ∨ call y x = true) →
+      peers.length ≤ 6*((2*(n+15*k)).log2+1) := by
+  intro ps call calls
+  let names := fun u => ((ps.filter fun p => p.src == u).map Offer.dst ++
+    (ps.filter fun p => p.dst == u).map Offer.src)
+  have both (u v) (h : call u v = true) : v ∈ names u ∧ u ∈ names v := by
+    obtain ⟨p,hp,test⟩ := List.any_eq_true.mp (Bool.and_eq_true_iff.mp h).2
+    have mem := (List.mem_filter.mp hp).1
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at test
+    simp only [names, List.mem_append, List.mem_map, List.mem_filter, beq_iff_eq]
+    rcases test with ⟨l,r⟩ | ⟨r,l⟩
+    · exact ⟨.inl ⟨p,⟨mem,l⟩,r⟩, .inr ⟨p,⟨mem,r⟩,l⟩⟩
+    · exact ⟨.inr ⟨p,⟨mem,r⟩,l⟩, .inl ⟨p,⟨mem,l⟩,r⟩⟩
+  have sub : peers ⊆ names x := fun y hy => (calls y hy).elim
+    (fun h => (both x y h).1) (fun h => (both y x h).2)
+  apply Nat.le_trans (uniq.length_le_of_subset sub)
+  simp only [names, List.length_append, List.length_map]
+  exact addressedPeak ages distinct row ms once pair x n k bound
+
 end Population
 end MeshProtocol.Shortcut
