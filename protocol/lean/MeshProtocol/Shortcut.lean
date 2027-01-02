@@ -1,4 +1,4 @@
-import Std
+import MeshProtocol.Splice
 
 namespace MeshProtocol.Shortcut
 
@@ -79,5 +79,63 @@ theorem currentBound {j live k : Nat}
   rw [← Nat.mul_pow, show 2*2 = 4 by decide, Nat.mul_left_comm (2^j) 2 n] at t
   rw [Nat.mul_left_comm (3^j) 2]
   omega
+
+open MeshProtocol.Splice
+
+/-- Filter by the local cycle request. Even inconsistent shortcut requests
+cannot perturb a reciprocal cycle decision. Old link states can differ. -/
+theorem cycleProjection (physical cycle live left right extra other : Bool)
+    (agree : live = true → left = right) :
+    (switchLink physical live (left || extra) (right || other) && left) =
+      switchLink cycle live left right := by
+  cases live with
+  | false => simp [switchLink]
+  | true =>
+    rw [agree rfl]
+    cases right <;> cases physical <;> cases cycle <;> simp [switchLink]
+
+structure Offer where
+  mid : Nat
+  src : Nat
+  dst : Nat
+  level : Nat
+  label : Nat
+
+def inbox (offers : List Offer) (up : Nat → Bool) (edge : Nat → Nat → Bool)
+    (x : Nat) := offers.filter fun p =>
+  up x && up p.mid && edge p.mid x && (p.src == x || p.dst == x)
+
+variable {offers : List Offer} {up : Nat → Bool} {edge : Nat → Nat → Bool}
+
+/-- Check both channels independently. The midpoint need only survive
+the instruction round, not the subsequent switch. -/
+theorem paired (channels : ∀ p ∈ offers, edge p.mid p.src = true ∧ edge p.mid p.dst = true)
+    (p : Offer) (x : up p.src = true) (y : up p.dst = true) :
+    p ∈ inbox offers up edge p.src ↔ p ∈ inbox offers up edge p.dst := by
+  by_cases h : p ∈ offers
+  · simp [inbox, h, x, y, (channels p h).1, (channels p h).2]
+  · simp [inbox, h]
+
+/-- An instruction at either surviving endpoint suffices even when
+the old link was used only by the cycle. -/
+theorem offerInstalled (channels : ∀ p ∈ offers, edge p.mid p.src = true ∧ edge p.mid p.dst = true)
+    (p : Offer) (x : up p.src = true) (y : up p.dst = true)
+    (old left right : Bool)
+    (askL : p ∈ inbox offers up edge p.src → left = true)
+    (askR : p ∈ inbox offers up edge p.dst → right = true)
+    (got : p ∈ inbox offers up edge p.src ∨ p ∈ inbox offers up edge p.dst) :
+    switchLink old true left right = true := by
+  rw [← paired channels p x y, or_self] at got
+  rw [askL got, askR ((paired channels p x y).mp got)]
+  cases old <;> rfl
+
+/-- Reuse the same loss cover across all layer changes in a window. -/
+theorem projectedBudget {α : Type} {w : Mesh.World α} {W k : Nat}
+    {physical : Nat → α → α → Prop} (role : Nat → α → α → Prop)
+    (budget : w.Budget physical W k) :
+    w.Budget (fun t x y => physical t x y ∧ role t x y) W k := by
+  intro v b
+  obtain ⟨lost, size, cover⟩ := budget v b
+  exact ⟨lost, size, fun i lo hi z hv e => cover i lo hi z hv e.1⟩
 
 end MeshProtocol.Shortcut
