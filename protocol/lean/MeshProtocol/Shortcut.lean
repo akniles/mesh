@@ -260,4 +260,57 @@ theorem advanceBound (once : mids.Nodup) (l : Exclusive s.back) (r : Exclusive s
   have f := installBound (up := up) (edge := edge) Offer.src Offer.dst link (h.imp fun e => e.2)
   exact ⟨b.1,f.1,fun m x a e => e.elim (b.2 m x a) (f.2 m x a)⟩
 
+private theorem installHit (home peer : Offer → Nat) (link : Nat → Nat → Bool)
+    (unique : offers.Pairwise (fun p q => home p ≠ home q)) (p : Offer)
+    (got : p ∈ inbox offers up edge (home p)) (live : link (home p) (peer p) = true) :
+    install home peer (inbox offers up edge) link (home p) = some (peer p,p.label) := by
+  unfold install
+  split
+  · rename_i h
+    exact False.elim (List.find?_eq_none.mp h p got (by simp [live]))
+  · rename_i q h
+    have test := List.find?_some h
+    have eq := eq_of_beq (Bool.and_eq_true_iff.mp test).1
+    have same : q = p := List.Pairwise.forall_of_forall_of_flip
+      (R := fun u v => home u = home v → u = v) (fun _ _ _ => rfl)
+      (unique.imp fun ne e => False.elim (ne e))
+      (unique.imp fun ne e => False.elim (ne e.symm))
+      (List.mem_filter.mp (List.mem_of_find?_eq_some h)).1 (List.mem_filter.mp got).1 eq
+    rw [same]
+
+/-- Other roles may request the same physical pair independently. -/
+def cutover (offers : List Offer) (up : Nat → Bool) (edge : Nat → Nat → Bool)
+    (stay : Nat → Bool) (old other : Nat → Nat → Bool) (x y : Nat) : Bool :=
+  let ask := fun u v => other u v || (inbox offers up edge u).any fun p =>
+    (p.src == u && p.dst == v) || (p.dst == u && p.src == v)
+  switchLink (old x y) (stay x && stay y) (ask x y) (ask y x)
+
+/-- The midpoint can leave at cutover. Both survivors obtain matching marks
+from their own inboxes, whether or not the physical link already existed. -/
+theorem advanceHit (once : mids.Nodup) (l : Exclusive s.back) (r : Exclusive s.front)
+    (linked : ∀ m ∈ mids, ∀ x a, s.back m = some (x,a) ∨ s.front m = some (x,a) →
+      edge m x = true) (p : Offer) (hp : p ∈ batch s j mids)
+    (stay : Nat → Bool) (old other : Nat → Nat → Bool)
+    (during : ∀ x, stay x = true → up x = true)
+    (mid : up p.mid = true) (x : stay p.src = true) (y : stay p.dst = true) :
+    let link := cutover (batch s j mids) up edge stay old other
+    let t := advance (batch s j mids) up edge link
+    link p.src p.dst = true ∧ link p.dst p.src = true ∧
+      t.front p.src = some (p.dst,p.label) ∧ t.back p.dst = some (p.src,p.label) := by
+  have uniq := batchUnique (j := j) once l r
+  obtain ⟨a,b⟩ := batchChannels linked p hp
+  let mail := inbox (batch s j mids) up edge
+  have f : p ∈ mail p.src := by simp [mail,inbox,hp,during _ x,mid,a]
+  have g : p ∈ mail p.dst := by simp [mail,inbox,hp,during _ y,mid,b]
+  have u : (mail p.src).any (fun q => (q.src == p.src && q.dst == p.dst) ||
+      (q.dst == p.src && q.src == p.dst)) = true := List.any_eq_true.mpr ⟨p,f,by simp⟩
+  have v : (mail p.dst).any (fun q => (q.src == p.dst && q.dst == p.src) ||
+      (q.dst == p.dst && q.src == p.src)) = true := List.any_eq_true.mpr ⟨p,g,by simp⟩
+  unfold mail at u v
+  intro link t
+  have both : link p.src p.dst = true ∧ link p.dst p.src = true := by
+    simp [link,cutover,x,y,u,v,switchLink]
+  exact ⟨both.1,both.2,installHit Offer.src Offer.dst link (uniq.imp fun e => e.1) p f both.1,
+    installHit Offer.dst Offer.src link (uniq.imp fun e => e.2) p g both.2⟩
+
 end MeshProtocol.Shortcut
