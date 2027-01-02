@@ -567,6 +567,65 @@ theorem Sequential.decisionPeak {links : α → α → Prop} {ids : α → List 
     exact (source y hy).imp_right fun h => ⟨decide_eq_true h.1,h.2⟩
   · exact fun y hy => cycles y (of_decide_eq_true hy)
 
+omit [DecidableEq α] in
+private theorem payloadBound (peers : List α) (payload : α → List α)
+    (small : ∀ y ∈ peers, (payload y).length ≤ 2*H) :
+    (peers.flatMap payload).length ≤ peers.length * (2*H) := by
+  induction peers with
+  | nil => simp
+  | cons y ys ih =>
+    rw [List.flatMap_cons, List.length_append, List.length_cons, Nat.succ_mul, Nat.add_comm _ (2*H)]
+    exact Nat.add_le_add (small y (by simp)) (ih fun z hz => small z (by simp [hz]))
+
+/-- One packet per ordinary neighbor at the start of renewal. Count both
+ordered rows in full, even where they overlap, before delivery losses. -/
+theorem Sequential.refreshPeak {links : α → α → Prop} {ids : α → List α}
+    (a : Sequential starts groups w)
+    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, links x y → w.live 0 x)
+    (pos : 0 < W) (budget : w.Budget (graph w H (seed links ids) (schedule starts)) W k)
+    (width : 25*k+1 ≤ H) (n : Nat) (x : α) (hx : w.live (5*n) x)
+    (peers : List α) (nd : peers.Nodup)
+    (edge : ∀ y ∈ peers, graph w H (seed links ids) (schedule starts) (5*n) x y) :
+    let s := run w H (seed links ids) (schedule starts) n
+    let packet := fun u => s.front u ++ s.back u
+    peers.length ≤ 2*H ∧ (peers.flatMap packet).length ≤ 2*H * (2*H) ∧
+      (peers.flatMap fun _ => packet x).length ≤ 2*H * (2*H) := by
+  intro s packet
+  obtain ⟨_,part,_⟩ := reserves cover base online a.separate a.valid pos budget width n
+  obtain ⟨xs,mem,here⟩ := part.cover x hx
+  obtain ⟨f,b,exactLinks⟩ := part.installed xs mem
+  have short : ∀ u ∈ xs, (packet u).length ≤ 2*H := by
+    intro u hu
+    obtain ⟨i,hi,ei⟩ := List.getElem_of_mem hu
+    obtain ⟨j,hj,ej⟩ := List.getElem_of_mem (List.mem_reverse.mpr hu)
+    obtain ⟨_,_,_,ef⟩ := f.cover i hi
+    obtain ⟨_,_,_,eb⟩ := b.cover j hj
+    rw [ei] at ef
+    rw [ej] at eb
+    change (s.front u ++ s.back u).length ≤ _
+    rw [List.length_append, ef, eb, List.length_take, List.length_take]
+    omega
+  have sub : peers ⊆ packet x := fun y hy => List.mem_append.mpr ((exactLinks x here y).mp (edge y hy))
+  have cap := Nat.le_trans (nd.length_le_of_subset sub) (short x here)
+  have bound := Nat.mul_le_mul_right (2*H) cap
+  refine ⟨cap, Nat.le_trans (payloadBound peers packet ?_) bound,
+    Nat.le_trans (payloadBound peers (fun _ => packet x) (fun _ _ => short x here)) bound⟩
+  intro y hy
+  apply short
+  rcases List.mem_append.mp (sub hy) with h | h
+  · obtain ⟨i,hi,rfl⟩ := List.getElem_of_mem here
+    obtain ⟨_,_,_,eq⟩ := f.cover i hi
+    rw [eq] at h
+    exact (List.mem_append.mp (List.mem_of_mem_take h)).elim List.mem_of_mem_drop List.mem_of_mem_take
+  · apply List.mem_reverse.mp
+    obtain ⟨i,hi,rfl⟩ := List.getElem_of_mem (List.mem_reverse.mpr here)
+    obtain ⟨_,_,_,eq⟩ := b.cover i hi
+    rw [eq] at h
+    exact (List.mem_append.mp (List.mem_of_mem_take h)).elim List.mem_of_mem_drop List.mem_of_mem_take
+
 end Batch
 end Boundary
 end MeshProtocol.Splice.CycleRows
