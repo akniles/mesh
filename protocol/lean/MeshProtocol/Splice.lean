@@ -2303,6 +2303,63 @@ theorem Partition.notices_exact [DecidableEq α]
   rw [a.collect_exact q 3 (by decide)]
   simp only [a.collect_exact q 2 (by decide), List.mem_append, tagged_exact]
 
+/-- Both sides of an introduction compute the same spliced order from
+shared broadcasts, including readers about to leave on the switch. -/
+theorem Partition.eventPlans [DecidableEq α] (part : Partition w E t H h row rev parts)
+    {rel : α → α → Prop}
+    (history : ∀ x y, w.live t x → w.live t y → (together parts x y ↔ rel x y))
+    {events : List (α × α)} (sep : events.Pairwise (independent rel))
+    {z r : α} (event : (z,r) ∈ events) (diff : ¬rel z r)
+    (src : w.live (t+5) z) (other : w.live (t+5) r)
+    (pos : 0 < W) (budget : w.Budget E W k) (q : Quiet w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k) :
+    let mail := collect (fun x => decide (w.live (t+4) x)) row rev
+      (collect (fun x => decide (w.live (t+3) x)) row rev (receipts w E t H row rev events))
+    ∃ u v : List α, Band w E t H h row rev (u ++ [z]) ∧ Band w E t H h row rev (v ++ [r]) ∧
+      ((u ++ [z]) ++ (v ++ [r])).Nodup ∧
+      (∀ x, x ∈ (u ++ [z]) ++ (v ++ [r]) ↔ w.live t x ∧ (rel x z ∨ rel x r)) ∧
+      Plans H ((u ++ [z]) ++ (v ++ [r])) (fun x => decide (w.live (t+4) x))
+        (fun x => readMail H false x (plan w E t H row x) (mail x))
+        (fun x => readMail H true x (plan w E t H rev x) (mail x)) := by
+  intro mail
+  have hz := w.earlier (show t ≤ t+5 by omega) src
+  have hr := w.earlier (show t ≤ t+5 by omega) other
+  obtain ⟨a, ha, za⟩ := part.cover z hz
+  obtain ⟨c, hc, rc⟩ := part.cover r hr
+  obtain ⟨u, au, left⟩ := atIntroducer (part.installed a ha) za
+  obtain ⟨v, cv, right⟩ := atIntroducer (part.installed c hc) rc
+  have nd : ((u ++ [z]) ++ (v ++ [r])).Nodup := by
+    refine List.nodup_append.mpr ⟨au.1.unique, cv.1.unique, ?_⟩
+    rintro x hx y hy rfl
+    have eq := part.separate a ha c hc x ((left x).mp hx) ((right x).mp hy)
+    exact diff ((history z r hz hr).mp ⟨a, ha, za, eq.symm ▸ rc⟩)
+  have side (s : List α) (hs : parts s) (p : α) (hp : p ∈ s) (x : α) :
+      x ∈ s ↔ w.live t x ∧ rel x p := by
+    have live := (part.installed s hs).1.live
+    constructor
+    · intro hx
+      exact ⟨live x hx, (history x p (live x hx) (live p hp)).mp ⟨s, hs, hx, hp⟩⟩
+    · rintro ⟨hx, hxp⟩
+      obtain ⟨l, hl, xl, pl⟩ := (history x p hx (live p hp)).mpr hxp
+      exact part.separate l hl s hs p pl hp ▸ xl
+  refine ⟨u, v, au, cv, nd, ?_, ?_⟩
+  · intro x
+    rw [List.mem_append, left, right, side a ha z za, side c hc r rc, and_or_left]
+  have links : ∀ y ∈ (u ++ [z]) ++ (v ++ [r]), ∀ x, E t y x ↔ x ∈ row y ∨ x ∈ rev y := by
+    intro y hy
+    exact (List.mem_append.mp hy).elim (au.2.2 y) (cv.2.2 y)
+  have single := mergedPlans au.1 au.2.1 cv.1 cv.2.1 links nd pos budget q width radius src other
+    (alive := fun x => decide (w.live (t+4) x)) (fun _ hx => of_decide_eq_true hx)
+    _ (part.notices_exact q z r)
+  intro pre x post cut live
+  have hx : x ∈ (u ++ [z]) ++ (v ++ [r]) := by rw [cut]; simp
+  have same : mail x = notices w E t H row rev z r x := by
+    rcases List.mem_append.mp hx with hx | hx
+    · exact part.eventNotices history sep event ha (.inl za) x ((left x).mp hx)
+    · exact part.eventNotices history sep event hc (.inr rc) x ((right x).mp hx)
+  simpa only [same] using (show readMail H false x (plan w E t H row x) (notices w E t H row rev z r x) = _ ∧
+    readMail H true x (plan w E t H rev x) (notices w E t H row rev z r x) = _ from single pre x post cut live)
+
 /-- Each endpoint chooses before the last departures. Only transport checks
 survival; even asymmetric plans have a well-defined outcome. -/
 noncomputable def cutover [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α → Prop)
