@@ -2360,6 +2360,53 @@ theorem Partition.eventPlans [DecidableEq α] (part : Partition w E t H h row re
   simpa only [same] using (show readMail H false x (plan w E t H row x) (notices w E t H row rev z r x) = _ ∧
     readMail H true x (plan w E t H rev x) (notices w E t H row rev z r x) = _ from single pre x post cut live)
 
+/-- The same broadcast gives a cyclic witness for every potential caller,
+including unrelated networks and devices leaving at cutover. -/
+theorem Partition.callerPlans [DecidableEq α] (part : Partition w E t H h row rev parts)
+    {rel : α → α → Prop}
+    (history : ∀ x y, w.live t x → w.live t y → (together parts x y ↔ rel x y))
+    {events : List (α × α)} (sep : events.Pairwise (independent rel))
+    (valid : ∀ z r, (z,r) ∈ events → ¬rel z r ∧ w.live (t+5) z ∧ w.live (t+5) r)
+    (pos : 0 < W) (budget : w.Budget E W k) (q : Quiet w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k) :
+    let mail := collect (fun x => decide (w.live (t+4) x)) row rev
+      (collect (fun x => decide (w.live (t+3) x)) row rev (receipts w E t H row rev events))
+    ∀ x, w.live (t+4) x → ∃ s : List α, x ∈ s ∧ s.Nodup ∧
+      Plans H s (fun y => decide (w.live (t+4) y))
+        (fun y => readMail H false y (plan w E t H row y) (mail y))
+        (fun y => readMail H true y (plan w E t H rev y) (mail y)) := by
+  intro mail x hx
+  have live := w.earlier (show t ≤ t+4 by omega) hx
+  obtain ⟨s, hs, mem⟩ := part.cover x live
+  have a := part.installed s hs
+  by_cases hit : ∃ p ∈ events, p.1 ∈ s ∨ p.2 ∈ s
+  · obtain ⟨⟨z,r⟩, ev, side⟩ := hit
+    obtain ⟨diff, hz, hr⟩ := valid z r ev
+    obtain ⟨u,v,_,_,nd,cover,plans⟩ := part.eventPlans history sep ev diff hz hr pos budget q width radius
+    have same := fun y hy => (history x y live (a.1.live y hy)).mp ⟨s,hs,mem,hy⟩
+    exact ⟨_, (cover x).mpr ⟨live, side.imp (same z) (same r)⟩, nd, plans⟩
+  have none : ∀ y ∈ s, receipts w E t H row rev events y = [] := by
+    intro y hy
+    rw [receipts_project events hy, List.filter_eq_nil_iff.mpr]
+    · rfl
+    intro p hp
+    simp only [decide_eq_true_eq]
+    exact fun h => hit ⟨p,hp,h⟩
+  have silent (alive : α → Bool) (boxes : α → List (Packet α)) (empty : ∀ y ∈ s, boxes y = []) :
+      ∀ y ∈ s, collect alive row rev boxes y = [] := by
+    intro y hy
+    rw [a.collectLocal alive (right := fun _ => []) empty y hy]
+    have flat (l : List α) : l.flatMap (fun _ => ([] : List (Packet α))) = [] := by
+      induction l <;> simp_all only [List.flatMap_nil, List.flatMap_cons, List.nil_append]
+    simp [collect, flat]
+  refine ⟨s, mem, a.1.unique, ?_⟩
+  intro l y r cut ay
+  have quiet : mail y = [] := silent _ _ (silent _ _ none) y (by rw [cut]; simp)
+  simp only [quiet, readMail]
+  exact a.1.frozenPlans a.2.1 pos budget width radius
+    (alive := fun u => decide (w.live (t+4) u))
+    (fun _ hu => w.earlier (by omega) (of_decide_eq_true hu)) l y r cut ay
+
 /-- Each endpoint chooses before the last departures. Only transport checks
 survival; even asymmetric plans have a well-defined outcome. -/
 noncomputable def cutover [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α → Prop)
