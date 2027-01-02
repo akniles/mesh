@@ -34,7 +34,7 @@ def splice(x, rows, pivot, remote, width):
 
 
 def run(k, window, size, count, seed, saturate=False, *, balanced=False,
-        traffic=None, retire=True):
+        traffic=None, retire=True, sliced=False):
     rng = Random(seed)
     width = max(size-1, 25*k+1)
     groups = [list(range(i*size, (i+1)*size)) for i in range(count)]
@@ -59,7 +59,7 @@ def run(k, window, size, count, seed, saturate=False, *, balanced=False,
         plan = {}
         truth = {x: views(g, x, width) for g in ([a, b] if pair else [a]) for x in g}
         informed = {}
-        marked = set()
+        marks = {}
         for step in range(5):
             # Select exits against pre-transition links, including departing observers.
             gone = set()
@@ -98,22 +98,34 @@ def run(k, window, size, count, seed, saturate=False, *, balanced=False,
                     f, bwd = plan[q]
                     informed[p] = p, ((f+[q])[:width], ([q]+bwd)[:width])
             if step == 2:
-                # A per-recipient flag from the pivot, using its frozen rows.
-                marked = {y for p in informed for row in state[p]
-                          for y in row[10*k:14*k+1] if y in edges[p]}
+                # Per-recipient marks from the pivot, using its frozen rows.
+                for p in informed:
+                    for d, row in enumerate(state[p]):
+                        for j, y in enumerate(row[10*k:14*k+1], 10*k+1):
+                            if y in edges[p]:
+                                marks.setdefault(y, []).append((d, j))
+
                 informed = {y: info for x, info in informed.items() if x in active
                             for y in (edges[x] | {x}) & active}
             if step == 3:
                 # Keep direct copies. Count repeat attempts before exits or deduplication.
                 inbox = {}
                 copies = {x: info for x, info in informed.items() if x in active}
-                senders = marked & informed.keys()
+                senders = marks.keys() & informed.keys()
                 received = dict.fromkeys(before, 0)
                 sent = dict.fromkeys(before, 0)
                 for x in senders:
                     f, r = informed[x][1]
                     cost = 1 + len(f) + len(r)
-                    for y in edges[x]:
+                    recipients = edges[x]
+                    if sliced:
+                        # Index before removing lost links: distances are frozen.
+                        recipients = set()
+                        if len(marks[x]) == 1:
+                            d, j = marks[x][0]
+                            recipients = edges[x].intersection(state[x][d][width-10*k-j:width-j])
+                        assert len(recipients) <= 10*k
+                    for y in recipients:
                         sent[x] += cost
                         received[y] += cost
                         inbox[y] = inbox.get(y, 0) + 1
@@ -231,9 +243,17 @@ if __name__ == '__main__':
     run(2, 9, 6, 64, 42, balanced=True, traffic=traffic, retire=False)
     assert (1854, 0) in traffic and (1751, 10506) in traffic
     assert max(a+b for a, b in traffic) == 12257
+    for retire in (True, False):
+        traffic.clear()
+        args = (2, 9, 6, 64, 42)
+        assert run(*args, balanced=True, retire=retire, sliced=True, traffic=traffic) == run(
+            *args, balanced=True, retire=retire)
+        assert max(b for a, b in traffic) == 2060
+        assert max(a+b for a, b in traffic) == (2987 if retire else 2060)
     # Device 4 chooses three calls on its last transition; survivors peak at two.
     assert run(1, 1, 2, 3, 112) == (0, 6, 3, 8)
     # Each clique can lose five non-introducers before the first crossing.
     assert run(1, 1, 6, 2, 42, True)[1] == 12
     for params in [(0, 1, 1, 50), (1, 3, 4, 60), (2, 1, 6, 80), (2, 4, 5, 65)]:
+        assert run(*params, 42, sliced=True) == run(*params, 42)
         print(params, 'survivors, exits, peak outgoing, new links:', run(*params, 42))

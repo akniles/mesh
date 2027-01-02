@@ -34,6 +34,14 @@ With `k = 2` and horizon 51, the incoming repeat bound drops from 102 to 18 pack
 
 With `k = 2`, a nine-round window and 64 founding groups of six, `epoch.py` merges equal-sized networks in pairs at successive deadlines. Without departures one relay sends 10,506 entries and receives 1,751 in the same round, reaching the combined bound of 12,257. Another device receives 1,854 and sends none. When both introducers leave immediately after each deadline, the observed combined peak is 12,051. These counts include attempts lost to departures, not headers or other rounds.
 
+## Can a relay send fewer copies?
+
+In the sliced variant the introducer replaces the repeat flag with a direction and a one-based position `j` in its frozen row. If both directions mark the same relay, suppress that repeat: the two positions sum to the cycle length, at most `28k+2`, so everyone is within direct range `h = H−10k` in at least one direction. Otherwise the relay skips `h−j` entries of its own frozen row in the marked direction and takes the next `10k`. Only then does it discard missing links. Filtering first could shift the first needed reader out of the slice.
+
+A reader at distance `h < d ≤ H` occurs at position `d−j` from the relay. This fits even the shortest guaranteed row because `j ≥ 10k+1`. [Lean](../lean/MeshProtocol/Splice.lean) checks this inclusion, the slice length and the arithmetic for double marks. Applying the surviving relay argument to these slices is a paper argument; the execution proof still uses unrestricted destinations for marked repeats.
+
+In the same 64-group tests the peak outgoing repeat volume was 2,060 ID entries both with and without departures. The peak sum of incoming and outgoing entries was 2,987 with retirement and 2,060 without it. These figures exclude the direction and offset header on the preceding broadcast, which still goes to all linked neighbors. The simulator checks every ordered plan against the frozen splice before installation.
+
 ## Can forwarding overload a single device?
 
 Start with one device linked to the lowest ID in a stable ordered network. Every three rounds it sends its ID across all its crossing links, the recipients forward it within 11 positions including themselves, and everyone reached calls it once. Accept all calls and keep all links. With 96 peers, at most 11 new links arrive per batch, yet eventually all 96 call at once. Forwarding only to the six lowest IDs in each local packet instead keeps the peak at six. Neither run has departures.

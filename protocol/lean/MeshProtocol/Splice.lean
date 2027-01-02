@@ -700,6 +700,38 @@ theorem home {x : α} (c : CycleRows w E t H h row (xs ++ [x]))
 def repeaters (k : Nat) (neighbors : List α) :=
   (neighbors.drop (10*k)).take (4*k+1)
 
+/-- The mark carries the direction and one-based offset j. Slice the frozen
+row before testing channels, so intervening losses cannot shift the bounds. -/
+def repeatSlice (h k j : Nat) (neighbors : List α) :=
+  (neighbors.drop (h-j)).take (10*k)
+
+theorem repeatSlice_length (h k j : Nat) (neighbors : List α) :
+    (repeatSlice h k j neighbors).length ≤ 10*k := by
+  simp only [repeatSlice, List.length_take]
+  omega
+
+/-- If the same relay is marked in both directions, the two offsets
+sum to the cycle length. Every reader is already in direct range. -/
+theorem doubleMark {k n j r d : Nat} (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (size : n = j+r) (f : j ≤ 14*k+1) (b : r ≤ 14*k+1) :
+    d ≤ h ∨ n-d ≤ h := by omega
+
+/-- Every marked offset, not just a specially chosen relay, covers the tail.
+Apply to the surviving sender of commonRepeater in the same orientation. -/
+theorem repeatSlice_covers {k : Nat} (c : CycleRows w E t H h row xs)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (j d : Nat) (a : j < xs.length) (b : d < xs.length)
+    (lo : 10*k < j) (hi : j ≤ 14*k+1) (far : h < d) (near : d ≤ H) :
+    xs[d] ∈ repeatSlice h k j (row xs[j]) := by
+  obtain ⟨r, hr, _, eq⟩ := c.cover j a
+  unfold repeatSlice
+  rw [eq]
+  apply List.mem_iff_getElem.mpr
+  refine ⟨d-(h+1), by simp only [List.length_take, List.length_drop, List.length_append]; omega, ?_⟩
+  rw [List.getElem_take, List.getElem_drop, List.getElem_take,
+    List.getElem_append_left (by rw [List.length_drop]; omega), List.getElem_drop]
+  simp only [show j+1+(h-j+(d-(h+1))) = d by omega]
+
 open Classical in
 /-- With the introducer at zero, a single surviving marked neighbor can
 reach every distant reader in this direction during the repeat. -/
