@@ -1004,4 +1004,77 @@ theorem dialPeak (ages : List Nat) (distinct : ages.Nodup) (row : Nat → Slots)
   exact addressedPeak ages distinct row ms once pair x n k bound
 
 end Population
+
+/-- Read one output level locally, after delivery and a single shared switch. -/
+def readLevel (ps : List Offer) (up : Nat → Bool) (edge link : Nat → Nat → Bool)
+    (j : Nat) : Slots :=
+  let mail := fun x => (inbox ps up edge x).filter fun p => p.level == j+1
+  ⟨install Offer.dst Offer.src mail link, install Offer.src Offer.dst mail link⟩
+
+private theorem taggedBatch (row : Nat → Slots) (ms : Nat → List Nat)
+    (ages : List Nat) (once : ages.Nodup) (j : Nat) (mem : j ∈ ages) :
+    ((ages.flatMap fun i => batch (row i) i (ms i)).filter fun p => p.level == j+1) =
+      batch (row j) j (ms j) := by
+  have tag (i) (p) (hp : p ∈ batch (row i) i (ms i)) : p.level = i+1 := by
+    obtain ⟨m,_,h⟩ := List.mem_filterMap.mp hp
+    unfold Slots.send at h
+    split at h
+    · split at h
+      · contradiction
+      · cases h; rfl
+    · contradiction
+  induction ages with
+  | nil => contradiction
+  | cons i is ih =>
+    rw [List.nodup_cons] at once
+    rw [List.flatMap_cons, List.filter_append]
+    rcases List.mem_cons.mp mem with e | h
+    · subst i
+      rw [List.filter_eq_self.mpr (fun p hp => by simp [tag j p hp]),
+        List.filter_eq_nil_iff.mpr (by
+          intro p hp
+          obtain ⟨i,hi,hp⟩ := List.mem_flatMap.mp hp
+          simp [tag i p hp, show i ≠ j from fun e => once.1 (e ▸ hi)]), List.append_nil]
+    · rw [List.filter_eq_nil_iff.mpr (fun p hp => by
+        simp [tag i p hp, show i ≠ j from fun e => once.1 (e.symm ▸ h)]), List.nil_append]
+      exact ih once.2 h
+
+/-- The isolated handler sees all shared requests as auxiliary demand. Repeating
+its own demand cannot change either endpoint's veto or open an extra link. -/
+theorem sharedLevel (row : Nat → Slots) (ms : Nat → List Nat)
+    (ages : List Nat) (once : ages.Nodup) (j : Nat) (mem : j ∈ ages)
+    (up stay : Nat → Bool) (edge old base : Nat → Nat → Bool) :
+    let ready := fun i => readyMids (row i) edge (ms i)
+    let ps := ages.flatMap fun i => batch (row i) i (ready i)
+    let demand := fun u v => base u v || (inbox ps up edge u).any fun p =>
+      (p.src == u && p.dst == v) || (p.dst == u && p.src == v)
+    readLevel ps up edge (cutover ps up edge stay old base) j =
+      nextLevel (row j) j (ms j) up stay edge old demand := by
+  intro ready ps demand
+  let part := batch (row j) j (ready j)
+  have mail (x) : ((inbox ps up edge x).filter fun p => p.level == j+1) =
+      inbox part up edge x := by
+    have eq : (ps.filter fun p => p.level == j+1) = part := taggedBatch row ready ages once j mem
+    unfold inbox
+    rw [← eq, List.filter_filter, List.filter_filter]
+    simp only [Bool.and_comm]
+  have absorb (u v) : (demand u v || (inbox part up edge u).any fun p =>
+      (p.src == u && p.dst == v) || (p.dst == u && p.src == v)) = demand u v := by
+    rw [← mail]
+    apply Bool.eq_iff_iff.mpr
+    rw [Bool.or_eq_true]
+    refine ⟨fun h => h.elim id fun hit => ?_, Or.inl⟩
+    obtain ⟨p,hp,test⟩ := List.any_eq_true.mp hit
+    unfold demand
+    rw [Bool.or_eq_true]
+    exact .inr (List.any_eq_true.mpr ⟨p,(List.mem_filter.mp hp).1,test⟩)
+  have links : cutover part up edge stay old demand = cutover ps up edge stay old base := by
+    funext x y
+    unfold cutover
+    dsimp only
+    rw [absorb, absorb]
+  change _ = advance part up edge (cutover part up edge stay old demand)
+  rw [links]
+  simp only [readLevel, advance, mail]
+
 end MeshProtocol.Shortcut
