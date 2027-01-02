@@ -2679,6 +2679,56 @@ noncomputable def receipts [DecidableEq α] (w : Mesh.World α) (E : Nat → α 
     tagged w t H z r (plan w E t H row r) (plan w E t H rev r) x ++
     tagged w t H r z (plan w E t H row z) (plan w E t H rev z) x
 
+/-- Swapping the two local rows flips the instruction bit, not the offset. -/
+theorem slicedSwap [DecidableEq α] {x y : α}
+    (got : slicedReceipt w E t h k rev row x y) : slicedReceipt w E t h k row rev x y := by
+  obtain ⟨a, b, path⟩ := got
+  refine ⟨a, b, path.imp_right (Or.imp_right ?_)⟩
+  rintro ⟨z, dir, j, e, l, inst, mem, last⟩
+  refine ⟨z, !dir, j, e, l, ?_, ?_, last⟩
+  · by_cases f : z ∈ repeaters k (row x) <;> by_cases r : z ∈ repeaters k (rev x) <;>
+      simp [instruction, f, r] at inst ⊢ <;> simp [← inst.1, inst.2]
+  · cases dir <;> exact mem
+
+noncomputable def slicedNotices [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α → Prop)
+    (t H h k : Nat) (row rev : α → List α) (events : List (α × α)) :=
+  slicedBoxes (fun x => decide (w.live (t+3) x)) (fun x => decide (w.live (t+4) x))
+    row rev h k (receipts w E t H row rev events)
+
+/-- Protection is required only for endpoints of actual introductions.
+Every seeded packet reaches the decision inbox in either reading direction. -/
+theorem Partition.slicedCoverage [DecidableEq α] (part : Partition w E t H h row rev parts)
+    (pos : 0 < W) (budget : w.Budget E W k) (q : Quiet w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k) (events : List (α × α))
+    (safe : ∀ e ∈ events, w.live (t+5) e.1 ∧ w.live (t+5) e.2)
+    {z x : α} {a b : List α} (band : Band w E t H h row rev ((a ++ x :: b) ++ [z]))
+    (near : a.length < H ∨ b.length < H) (dst : w.live (t+4) x)
+    {p : Packet α} (sent : p ∈ receipts w E t H row rev events z) :
+    p ∈ slicedNotices w E t H h k row rev events x := by
+  have protectedSrc : ∀ u, ∀ v ∈ receipts w E t H row rev events u, w.live (t+4) u := by
+    intro u v hv
+    obtain ⟨⟨s,r⟩, he, got⟩ := List.mem_flatMap.mp hv
+    obtain ⟨hs,hr⟩ := safe _ he
+    simp only [List.mem_append, tagged_exact, exchange] at got
+    rcases got with ⟨rfl,_⟩ | ⟨rfl,_⟩
+    · exact w.earlier (by omega) hs
+    · exact w.earlier (by omega) hr
+  refine (part.sliced_exact q k _ protectedSrc x p).mpr ⟨z, sent, ?_⟩
+  have reach {f g : α → List α} (l r : List α)
+      (c : CycleRows w E t H h f (z :: (l ++ x :: r)))
+      (o : CycleRows w E t H h g (z :: (l ++ x :: r).reverse)) (small : l.length < H) :
+      slicedReceipt w E t h k f g z x := by
+    have idx : l.length < (l ++ x :: r).length := by simp
+    have eq : (l ++ x :: r)[l.length] = x := by simp
+    have got := c.slicedDelivery o pos budget q.hold width radius _ idx small
+      (protectedSrc z p sent) (by rwa [eq])
+    rwa [eq] at got
+  have f := recut _ [z] band.1
+  rcases near with left | right
+  · exact reach a b f (by simpa using band.2.1) left
+  · apply slicedSwap
+    exact reach b.reverse a.reverse (by simpa using band.2.1) (by simpa using f) (by simpa)
+
 /-- Project events for analysis only. Even repeated introductions touching
 this cycle are preserved in order, not silently discarded. -/
 theorem receipts_project [DecidableEq α] {xs : List α} {x : α}
