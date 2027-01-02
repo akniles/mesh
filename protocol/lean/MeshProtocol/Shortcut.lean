@@ -415,19 +415,14 @@ theorem Cohort.step (h : Cohort s id j) (once : mids.Nodup)
       exact ⟨ez, .join t u ne⟩
   · contradiction
 
-/-- Follow a single seed through arbitrary later switches. The other
-requests can include the new cycle and every other shortcut level. -/
-theorem installedCutoff (levels : Nat → Slots)
+theorem followSeed (levels : Nat → Slots)
     (pairedSeed : ∀ x y a, (levels 0).front x = some (y,a) ↔
       (levels 0).back y = some (x,a))
     (seed : ∀ i y a, (levels 0).front (id i) = some (y,a) → y = id (i+1) ∧ a = id i)
     (steps : ∀ t < j, ∃ ms up stay edge old other, List.Nodup ms ∧
       (∀ x, stay x = true → up x = true) ∧
       levels (t+1) = nextLevel (levels t) t ms up stay edge old other)
-    (pos : 0 < n) (period : ∀ x y, x % n = y % n → id x = id y)
-    {y : Nat} (mark : (levels j).front (id i) = some (y,a)) :
-    (levels j).back y = some (id i,a) ∧ y = id (i + 2^j) ∧
-    Least id i (2^j) a ∧ 2^j < 2*n := by
+    : Cohort (levels j) id j := by
   have all : ∀ t ≤ j, Cohort (levels t) id t := by
     intro t
     induction t with
@@ -442,7 +437,22 @@ theorem installedCutoff (levels : Nat → Slots)
       obtain ⟨ms,up,stay,edge,old,other,once,during,e⟩ := steps t le
       rw [e]
       exact (ih (by omega)).step once stay old other during
-  have c := all j (Nat.le_refl _)
+  exact all j (Nat.le_refl _)
+
+/-- Follow a single seed through arbitrary later switches. The other
+requests can include the new cycle and every other shortcut level. -/
+theorem installedCutoff (levels : Nat → Slots)
+    (pairedSeed : ∀ x y a, (levels 0).front x = some (y,a) ↔
+      (levels 0).back y = some (x,a))
+    (seed : ∀ i y a, (levels 0).front (id i) = some (y,a) → y = id (i+1) ∧ a = id i)
+    (steps : ∀ t < j, ∃ ms up stay edge old other, List.Nodup ms ∧
+      (∀ x, stay x = true → up x = true) ∧
+      levels (t+1) = nextLevel (levels t) t ms up stay edge old other)
+    (pos : 0 < n) (period : ∀ x y, x % n = y % n → id x = id y)
+    {y : Nat} (mark : (levels j).front (id i) = some (y,a)) :
+    (levels j).back y = some (id i,a) ∧ y = id (i + 2^j) ∧
+    Least id i (2^j) a ∧ 2^j < 2*n := by
+  have c := followSeed levels pairedSeed seed steps
   obtain ⟨dest,tag⟩ := c.walk i y a mark
   exact ⟨(c.pairedSlots _ _ _).mp mark,dest,tag.least,tag.cutoff pos period⟩
 
@@ -785,9 +795,9 @@ theorem batchShrink {α : Type} [DecidableEq α] {w : Mesh.World α} {H W k : Na
     rw [Nat.mul_left_comm]
     exact Nat.mul_le_mul_left _ step
 
-/-- A surviving source pays for its installed level against its present network,
-not the size of the network in which the first step was taken. The level
-transitions need not preserve the old order or deliver all instructions. -/
+/-- Both endpoints pay for an installed level against their present network.
+Only the switch survival filter needs to match the departure trace; missing
+transmissions cannot inflate the bound. -/
 theorem liveCutoff {w : Mesh.World Nat} {H W k : Nat}
     {groups : List Nat → Prop} {events : Nat → List (Nat × Nat)}
     {links : Nat → Nat → Prop} {ids : Nat → List Nat}
@@ -800,31 +810,65 @@ theorem liveCutoff {w : Mesh.World Nat} {H W k : Nat}
       w.live (5*n+5) z ∧ w.live (5*n+5) r)
     (pos : 0 < W) (budget : w.Budget (graph w H (seed links ids) events) W k)
     (width : 25*k+1 ≤ H) (n j x : Nat) (ys : List Nat)
-    (alive : w.live (5*(n+j)) x)
-    (finish : ∀ y, w.live (5*(n+j)) y → joined events groups (n+j) x y → y ∈ ys)
     (levels : Nat → Slots)
     (init : levels 0 = seedRows w (5*n) (Batch.run w H (seed links ids) events n).front
       (Batch.run w H (seed links ids) events n).back)
     (steps : ∀ t < j, ∃ ms up stay edge old other, List.Nodup ms ∧
-      (∀ u, stay u = true → up u = true) ∧
+      (∀ u, stay u = true → up u = true ∧ w.live (5*(n+(t+1))) u) ∧
       levels (t+1) = nextLevel (levels t) t ms up stay edge old other)
-    {y a : Nat} (mark : (levels j).front x = some (y,a)) :
-    (levels j).back y = some (x,a) ∧ 4^j < 3^j * (2*(ys.length + 15*k)) := by
-  have now := w.earlier (Nat.mul_le_mul_left 5 (Nat.le_add_right n j)) alive
+    {y a z : Nat} (mark : (levels j).front x = some (y,a) ∨ (levels j).back y = some (x,a))
+    (endpt : z = x ∨ z = y)
+    (finish : ∀ u, w.live (5*(n+j)) u → joined events groups (n+j) z u → u ∈ ys) :
+    w.live (5*(n+j)) x ∧ w.live (5*(n+j)) y ∧
+    (levels j).front x = some (y,a) ∧ (levels j).back y = some (x,a) ∧
+    4^j < 3^j * (2*(ys.length + 15*k)) := by
+  have rad : 0 < H-10*k := by omega
   obtain ⟨parts,p,hist⟩ := reserves cover base online sep valid pos budget width n
+  have pair : ∀ u v b, (levels 0).front u = some (v,b) ↔ (levels 0).back v = some (u,b) := by
+    rw [init]; exact seedPair p rad
+  have live : w.live (5*(n+j)) x ∧ w.live (5*(n+j)) y := by
+    cases j with
+    | zero =>
+      have f := mark.elim id (pair x y a).mpr
+      have b := (pair x y a).mp f
+      rw [init] at f b
+      simp [seedRows] at f b
+      exact ⟨f.1,b.1⟩
+    | succ t =>
+      obtain ⟨ms,up,stay,edge,old,other,_,ok,e⟩ := steps t (by omega)
+      rw [e] at mark
+      let ps := batch (levels t) t (readyMids (levels t) edge ms)
+      rcases mark with f | b
+      · have h := origin Offer.src Offer.dst (offers := ps) (up := up) (edge := edge)
+          stay old other x y a f
+        exact ⟨(ok x h.1).2,(ok y h.2.1).2⟩
+      · have h := origin Offer.dst Offer.src (offers := ps) (up := up) (edge := edge)
+          stay old other y x a b
+        exact ⟨(ok x h.2.1).2,(ok y h.1).2⟩
+  have alive := live.1
+  have now := w.earlier (Nat.mul_le_mul_left 5 (Nat.le_add_right n j)) alive
   obtain ⟨xs,hs,hx⟩ := p.cover x now
   have c := (p.installed xs hs).1
-  have shrink := batchShrink cover base online sep valid pos budget width n j x xs ys c.unique
-    (fun z hz => ⟨c.live z hz,(hist x z now (c.live z hz)).mp ⟨xs,hs,hx,hz⟩⟩) alive finish
   obtain ⟨i,lt,e⟩ := List.getElem_of_mem hx
   have ne : 0 < xs.length := by omega
   have atX : position xs ne i = x := by simp [position, Nat.mod_eq_of_lt lt,e]
-  have rad : 0 < H-10*k := by omega
-  rw [← atX] at mark ⊢
-  obtain ⟨back,_,_,bound⟩ := installedCutoff (id := position xs ne) levels
-    (by rw [init]; exact seedPair p rad) (by rw [init]; exact seedStep c rad ne)
-    steps ne (fun _ _ h => getElem_congr rfl h _) mark
-  refine ⟨back,?_⟩
+  have cohort := followSeed (j := j) (id := position xs ne) levels pair
+    (by rw [init]; exact seedStep c rad ne) (by
+      intro t lt
+      obtain ⟨ms,up,stay,edge,old,other,d,ok,e⟩ := steps t lt
+      exact ⟨ms,up,stay,edge,old,other,d,fun u hu => (ok u hu).1,e⟩)
+  have f := mark.elim id (cohort.pairedSlots x y a).mpr
+  refine ⟨live.1,live.2,f,(cohort.pairedSlots x y a).mp f,?_⟩
+  rw [← atX] at f
+  obtain ⟨dest,tag⟩ := cohort.walk i y a f
+  have bound := tag.cutoff ne (fun _ _ h => getElem_congr rfl h _)
+  have hz : z ∈ xs ∧ w.live (5*(n+j)) z := by
+    rcases endpt with rfl | rfl
+    · exact ⟨hx,live.1⟩
+    · exact ⟨dest ▸ (show position xs ne (i+2^j) ∈ xs from List.getElem_mem _),live.2⟩
+  have shrink := batchShrink cover base online sep valid pos budget width n j z xs ys c.unique
+    (fun u hu => ⟨c.live u hu,(hist z u (c.live z hz.1) (c.live u hu)).mp
+      ⟨xs,hs,hz.1,hu⟩⟩) hz.2 finish
   have t := Nat.mul_lt_mul_of_pos_left bound (Nat.pow_pos (by decide : 0 < 2) (n := j))
   rw [← Nat.mul_pow, show 2*2 = 4 by decide, Nat.mul_left_comm (2^j) 2 xs.length] at t
   rw [Nat.mul_left_comm (3^j) 2]
