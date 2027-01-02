@@ -582,4 +582,64 @@ theorem seedStep (c : CycleRows w E t H h f xs) (pos : 0 < h) (ne : 0 < xs.lengt
     simp [step, show j+1 = xs.length by omega]
 end Seeds
 
+section Population
+open MeshProtocol.Splice Classical
+
+/-- Even a block that disappears has a final observer. Charge earlier exits
+at that device and simultaneous exits on its pre-switch links. Only the
+observer's own departure can go uncharged. -/
+theorem blockLoss {α : Type} {w : Mesh.World α} {E : Nat → α → α → Prop}
+    {W k t : Nat} (pos : 0 < W) (budget : w.Budget E W k) (keep : Hold w E t)
+    (xs : List α) (unique : xs.Nodup) (start : ∀ x ∈ xs, w.live t x)
+    (clique : ∀ x ∈ xs, ∀ y ∈ xs, y ≠ x → E t x y) (r : Nat) (hr : r ≤ 5) :
+    let left := (xs.filter fun x => decide (w.live (t+r) x)).length
+    xs.length ≤ left + r*k + (if left = 0 then 1 else 0) := by
+  let row := fun i => xs.filter fun x => decide (w.live (t+i) x)
+  have charge : ∀ i ≤ 5, ∀ x ∈ row i, xs.length ≤ (row i).length + i*k := by
+    intro i hi x hx
+    obtain ⟨mem, alive⟩ := List.mem_filter.mp hx
+    have live := of_decide_eq_true alive
+    exact starLoss pos budget x xs unique live start fun j hj y hy ne now =>
+      keep.untilSwitch (clique x mem y hy ne) j (by omega) (w.earlier (by omega) live) now
+  change xs.length ≤ (row r).length + r*k + (if (row r).length = 0 then 1 else 0)
+  induction r with
+  | zero =>
+    have init : row 0 = xs := List.filter_eq_self.mpr fun x hx => decide_eq_true (start x hx)
+    rw [init]; omega
+  | succ i ih =>
+    rw [Nat.succ_mul]
+    by_cases last : ∃ x, x ∈ row (i+1)
+    · obtain ⟨x, hx⟩ := last
+      have := charge (i+1) hr x hx
+      rw [Nat.succ_mul] at this
+      omega
+    have empty : row (i+1) = [] := List.eq_nil_iff_forall_not_mem.mpr fun x hx => last ⟨x, hx⟩
+    rw [empty, List.length_nil, ite_eq_left rfl]
+    by_cases prev : ∃ x, x ∈ row i
+    · obtain ⟨x, hx⟩ := prev
+      have bound := charge i (by omega) x hx
+      obtain ⟨mem, alive⟩ := List.mem_filter.mp hx
+      have live := of_decide_eq_true alive
+      obtain ⟨lost, size, cover⟩ := budget x (t+i)
+      have sub : row i ⊆ x :: lost := by
+        intro y hy
+        obtain ⟨my, ay⟩ := List.mem_filter.mp hy
+        have now := of_decide_eq_true ay
+        apply List.mem_cons.mpr
+        by_cases ne : y = x
+        · exact Or.inl ne
+        refine Or.inr (cover (t+i) (by omega) (by omega) y live
+          (keep.untilSwitch (clique x mem y my ne) i (by omega) live now) now ?_)
+        intro next
+        exact last ⟨y, List.mem_filter.mpr ⟨my, decide_eq_true (by rwa [← Nat.add_assoc])⟩⟩
+      have nd : (row i).Nodup := unique.filter _
+      have := nd.length_le_of_subset sub
+      rw [List.length_cons] at this
+      omega
+    · have h := ih (by omega)
+      rw [show row i = [] from List.eq_nil_iff_forall_not_mem.mpr fun x hx => prev ⟨x, hx⟩,
+        List.length_nil, ite_eq_left rfl] at h
+      omega
+
+end Population
 end MeshProtocol.Shortcut
