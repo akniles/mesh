@@ -1715,5 +1715,39 @@ theorem outgoing {groups : List Nat → Prop} {W k : Nat}
   · exact Nat.le_trans (Nat.le_add_left _ _) (occupied w H ids initial events roster trace
       t x ys finish a.ages a.distinct)
 
+/-- The finite list models parallel execution, not a local address book. -/
+def founders (gs : List (List Nat)) : {xs : List Nat // xs.Nodup} :=
+  ⟨gs.flatten.eraseDups, erasedUnique _⟩
+
+/-- Even on schedules exceeding the loss budget, each online midpoint runs
+exactly its local loop and departed midpoints contribute no attempts. -/
+theorem complete (gs : List (List Nat))
+    (cover : ∀ x, w.live 0 x → ∃ s ∈ gs, x ∈ s) (t x : Nat) :
+    let c := combined w H ids initial events (founders gs) t
+    let a := dispatch w H events (founders gs) t c.frame
+    let keys := a.ages.filter fun i => ((c.levels i).back x).isSome
+    (packets a c.levels).filter (fun p => p.mid == x) =
+      if w.live (5*t+3) x then keys.filterMap (fun i => localOffer a.edge x (c.levels i) i)
+      else [] := by
+  intro c a keys
+  split
+  · rename_i live
+    obtain ⟨s,hs,hx⟩ := cover x (w.earlier (Nat.zero_le _) live)
+    exact sparsePackets a c.levels x fun _ _ =>
+      List.mem_eraseDups.mpr (List.mem_flatten.mpr ⟨s,hs,hx⟩)
+  · rename_i dead
+    apply List.filter_eq_nil_iff.mpr
+    intro p hp eq
+    obtain ⟨i,_,hi⟩ := List.mem_flatMap.mp hp
+    have ch := batchChannels (edge := a.edge) (s := c.levels i)
+      (mids := readyMids (c.levels i) a.edge (a.mids i)) (by
+        intro m hm y b slot
+        have test := Bool.and_eq_true_iff.mp (List.mem_filter.mp hm).2
+        rcases slot with h | h
+        · simpa [h] using test.1
+        · simpa [h] using test.2) p hi
+    have e : keep w c.frame (5*t) 3 p.mid p.src := of_decide_eq_true ch.1
+    exact dead ((beq_iff_eq.mp eq) ▸ (show w.live (5*t+3) p.mid from e.2.1))
+
 end Engine
 end MeshProtocol.Shortcut
