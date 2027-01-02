@@ -675,6 +675,73 @@ theorem crossing (c : Nat) (z r x y : α) (ev : (z,r) ∈ starts c)
     Or.inl (a.side c _ ev z (by simp) x left),Or.inr (a.side c _ ev r (by simp) y right)⟩
 
 end
+
+section
+variable {starts : Nat → List (α × α)} {links : α → α → Prop} {ids : α → List α}
+    (a : Sequential starts groups w)
+    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, links x y → w.live 0 x)
+    (pos : 0 < W) (width : 25*k+1 ≤ H)
+include a cover base online pos width
+
+/-- A budget on either execution suffices. The two switches read ordinary
+links only at refresh and at the decision, both before the next boundary. -/
+theorem sameRun (allowed : w.Budget (linksAt w H k (seed links ids) (schedule starts)) W k ∨
+    w.Budget (graph w H (events := schedule starts) (seed links ids)) W k) :
+    states w H k (seed links ids) (schedule starts) =
+      run w H (events := schedule starts) (seed links ids) ∧
+    linksAt w H k (seed links ids) (schedule starts) =
+      graph w H (events := schedule starts) (seed links ids) := by
+  let S := states w H k (seed links ids) (schedule starts)
+  let U := run w H (events := schedule starts) (seed links ids)
+  let E := linksAt w H k (seed links ids) (schedule starts)
+  let F := graph w H (events := schedule starts) (seed links ids)
+  have same : S = U := by
+    funext n
+    induction n with
+    | zero => rfl
+    | succ n ih =>
+      have phase (i : Nat) (hi : i < 5) : E (5*n+i) = F (5*n+i) := by
+        unfold E F
+        rw [atPhase _ _ _ _ _ n i hi, inside _ _ _ _ n i hi]
+        exact congrArg (fun s => hold w s (5*n) i) ih
+      have first : E (5*n) = F (5*n) := phase 0 (by decide)
+      have p : plan w E (5*n) H = plan w F (5*n) H := by
+        funext row x
+        exact congrArg (fun G => plan w (fun _ => G) (5*n) H row x) first
+      have c : cutover w E (5*n) = cutover w F (5*n) :=
+        congrArg (fun G => cutover w (fun _ => G) (5*n)) (phase 4 (by decide))
+      have mail : receipts w E (5*n) H = receipts w F (5*n) H := by
+        funext row rev pairs x
+        simp only [receipts, p]
+      refine (advance w H k _ _ n).trans (Eq.trans ?_ (transition w H _ _ n).symm)
+      change selectiveStep w H k (5*n) E (S n) _ = step w H (5*n) F (U n) _
+      rcases allowed with b | b
+      · obtain ⟨_,part,hist⟩ := invariant cover base online a.separate a.valid pos b width n
+        refine (selectiveStep_eq part hist (a.separate n) (a.valid n) pos b
+          (quietAt _ _ _ _ _ n) width).trans ?_
+        change step w H (5*n) E (S n) _ = step w H (5*n) F (U n) _
+        simp only [step, ih, mail, p, c]
+      · obtain ⟨_,part,hist⟩ := reserves cover base online a.separate a.valid pos b width n
+        refine Eq.trans ?_ (selectiveStep_eq part hist (a.separate n) (a.valid n) pos b
+          (retained _ _ _ _ n) width)
+        change selectiveStep w H k (5*n) E (S n) _ = selectiveStep w H k (5*n) F (U n) _
+        simp only [selectiveStep, selectiveNotices, ih, mail, p, c]
+  exact ⟨same, congrArg (fun (f : Nat → Boundary α) j => hold w (f (j/5)) (5*(j/5)) (j%5)) same⟩
+
+theorem budget_iff : w.Budget (linksAt w H k (seed links ids) (schedule starts)) W k ↔
+    w.Budget (graph w H (events := schedule starts) (seed links ids)) W k := by
+  constructor
+  · intro b
+    rw [← (sameRun a cover base online pos width (.inl b)).2]
+    exact b
+  · intro b
+    rw [(sameRun a cover base online pos width (.inr b)).2]
+    exact b
+
+end
 end Selective
 
 theorem Sequential.crossing {starts : Nat → List (α × α)} {links : α → α → Prop} {ids : α → List α}
