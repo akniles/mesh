@@ -2519,6 +2519,85 @@ theorem receipts_project [DecidableEq α] {xs : List α} {x : α}
       have hr : x ≠ r := fun e => hit (.inr (e ▸ hx))
       simpa [receipts, hit, tagged, hz, hr] using ih
 
+private theorem Band.incomingLocal [DecidableEq α] (a : Band w E t H h row rev xs)
+    (alive : α → Bool) {left right : α → α → List (Packet α)}
+    (same : ∀ x ∈ xs, ∀ y, left x y = right x y) (y : α) (hy : y ∈ xs) :
+    incoming alive row rev left y = incoming alive row rev right y := by
+  unfold incoming
+  split
+  · rw [List.flatMap_def, List.flatMap_def]
+    apply congrArg List.eraseDups
+    apply congrArg List.flatten
+    apply List.map_congr_left
+    intro x hx
+    apply same
+    rcases List.mem_append.mp (List.mem_eraseDups.mp (List.mem_filter.mp hx).1) with f | b
+    · exact a.1.inside hy f
+    · exact List.mem_reverse.mp (a.2.1.inside (List.mem_reverse.mpr hy) b)
+  · rfl
+
+/-- Other cycles cannot change even the order of retained or repeated copies. -/
+theorem Band.selectiveLocal [DecidableEq α] (a : Band w E t H h row rev xs)
+    (first last : α → Bool) (mark : α → α → Bool) {left right : α → List (Packet α)}
+    (same : ∀ x ∈ xs, left x = right x) (y : α) (hy : y ∈ xs) :
+    selectiveBoxes first last row rev mark left y = selectiveBoxes first last row rev mark right y := by
+  unfold selectiveBoxes
+  dsimp only
+  rw [a.collectLocal first same y hy]
+  split
+  · congr 2
+    apply a.incomingLocal last _ y hy
+    intro z hz _
+    apply a.incomingLocal first _ z hz
+    intro x hx _
+    rw [same x hx]
+  · rfl
+
+noncomputable def selectiveNotices [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α → Prop)
+    (t H k : Nat) (row rev : α → List α) (events : List (α × α)) :=
+  selectiveBoxes (fun x => decide (w.live (t+3) x)) (fun x => decide (w.live (t+4) x))
+    row rev (fun x z => decide (z ∈ repeaters k (row x) ∨ z ∈ repeaters k (rev x)))
+    (receipts w E t H row rev events)
+
+/-- Compute both ordered plans from one shared batch. Only the two input
+cycles must each see this introduction alone; other cycles can merge too. -/
+theorem Partition.selectivePlans [DecidableEq α] (part : Partition w E t H h row rev parts)
+    {u v : List α} {z r : α} (a : Band w E t H h row rev (u ++ [z]))
+    (b : Band w E t H h row rev (v ++ [r])) (nd : ((u ++ [z]) ++ (v ++ [r])).Nodup)
+    (pos : 0 < W) (budget : w.Budget E W k) (q : Quiet w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (src : w.live (t+5) z) (other : w.live (t+5) r)
+    (events : List (α × α))
+    (one : ∀ s ∈ [u ++ [z], v ++ [r]],
+      (events.filter fun p => decide (p.1 ∈ s ∨ p.2 ∈ s)) = [(z,r)]) :
+    let mail := selectiveNotices w E t H k row rev events
+    Plans H ((u ++ [z]) ++ (v ++ [r])) (fun x => decide (w.live (t+4) x))
+      (fun x => readMail H false x (plan w E t H row x) (mail x))
+      (fun x => readMail H true x (plan w E t H rev x) (mail x)) := by
+  have links : ∀ y ∈ (u ++ [z]) ++ (v ++ [r]), ∀ x, E t y x ↔ x ∈ row y ∨ x ∈ rev y := by
+    intro y hy
+    exact (List.mem_append.mp hy).elim (a.2.2 y) (b.2.2 y)
+  have single := selectiveMerged a.1 a.2.1 b.1 b.2.1 links nd pos budget q width radius src other
+    (alive := fun x => decide (w.live (t+4) x)) (fun _ hx => of_decide_eq_true hx)
+    (selectiveNotices w E t H k row rev [(z,r)]) (by
+      intro y p
+      unfold selectiveNotices
+      rw [part.selective_exact q]
+      simp only [receipts, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.mem_append,
+        tagged_exact, decide_eq_true_eq]
+      rfl)
+  intro mail pre x post cut live
+  have hx : x ∈ (u ++ [z]) ++ (v ++ [r]) := by rw [cut]; simp
+  have project (s : List α) (hs : s ∈ [u ++ [z], v ++ [r]]) (c : Band w E t H h row rev s)
+      (mem : x ∈ s) : mail x = selectiveNotices w E t H k row rev [(z,r)] x := by
+    apply c.selectiveLocal _ _ _ _ x mem
+    intro y hy
+    rw [receipts_project events hy, one s hs]
+  have same := (List.mem_append.mp hx).elim (project _ (by simp) a) (project _ (by simp) b)
+  dsimp only
+  rw [same]
+  exact single pre x post cut live
+
 /-- A single event on this network suffices for the isolated mailbox
 calculation, irrespective of how many other networks merge concurrently. -/
 theorem Band.concurrentNotices [DecidableEq α] (a : Band w E t H h row rev xs)
