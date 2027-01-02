@@ -2992,6 +2992,90 @@ private theorem erasedUnique [BEq α] [LawfulBEq α] (l : List α) : l.eraseDups
         exact List.nodup_cons.mpr ⟨fun hx => no x hx rfl, nd⟩
   exact loop l [] (by simp)
 
+/-- Count the actual instructed queue, including notices with no forwarding duty.
+A single event can seed only one endpoint in the relay's cycle. -/
+theorem Partition.instructionPeak [DecidableEq α] (part : Partition w E t H h row rev parts)
+    {rel : α → α → Prop}
+    (history : ∀ x y, w.live t x → w.live t y → (together parts x y ↔ rel x y))
+    {events : List (α × α)} (sep : events.Pairwise (independent rel))
+    (valid : ∀ z r, (z,r) ∈ events → ¬rel z r)
+    (first : α → Bool) (k : Nat) (y : α) (hy : w.live t y) :
+    (incoming first row rev (fun x z => (receipts w E t H row rev events x).map
+      fun p => (p, instruction k (row x) (rev x) z)) y).length ≤ 1 := by
+  obtain ⟨s,hs,mem⟩ := part.cover y hy
+  have a := part.installed s hs
+  have joined := fun x hx z hz => (history x z (a.1.live x hx) (a.1.live z hz)).mp ⟨s,hs,hx,hz⟩
+  unfold incoming
+  split
+  case isFalse => simp
+  by_cases hit : ∃ e ∈ events, e.1 ∈ s ∨ e.2 ∈ s
+  · obtain ⟨⟨z,r⟩,ev,side⟩ := hit
+    have one := isolatedEvent joined sep ev side
+    let pivot := if z ∈ s then z else r
+    let other := if z ∈ s then r else z
+    let packet : Packet α := (pivot, (plan w E t H row other ++ [other]).take H,
+      (other :: plan w E t H rev other).take H)
+    apply Nat.le_trans ((erasedUnique _).length_le_of_subset (l₂ :=
+      [(packet, instruction k (row pivot) (rev pivot) y)]) ?_) (by simp)
+    intro item hi
+    obtain ⟨x,edge,sent⟩ := List.mem_flatMap.mp (List.mem_eraseDups.mp hi)
+    have hx : x ∈ s := by
+      rcases List.mem_append.mp (List.mem_eraseDups.mp (List.mem_filter.mp edge).1) with f | b
+      · exact a.1.inside mem f
+      · exact List.mem_reverse.mp (a.2.1.inside (List.mem_reverse.mpr mem) b)
+    obtain ⟨p,got,rfl⟩ := List.mem_map.mp sent
+    rw [receipts_project events hx, one] at got
+    simp only [receipts, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+      List.mem_append, tagged_exact, exchange] at got
+    rcases got with ⟨rfl,_,_,rfl⟩ | ⟨rfl,_,_,rfl⟩
+    · simp [packet,pivot,other,hx]
+    · have no : z ∉ s := fun hz => valid _ _ ev (joined _ hz _ hx)
+      simp [packet,pivot,other,no]
+  · apply Nat.le_trans ((erasedUnique _).length_le_of_subset (l₂ := []) ?_) (by simp)
+    intro item hi
+    obtain ⟨x,edge,sent⟩ := List.mem_flatMap.mp (List.mem_eraseDups.mp hi)
+    have hx : x ∈ s := by
+      rcases List.mem_append.mp (List.mem_eraseDups.mp (List.mem_filter.mp edge).1) with f | b
+      · exact a.1.inside mem f
+      · exact List.mem_reverse.mp (a.2.1.inside (List.mem_reverse.mpr mem) b)
+    obtain ⟨p,got,_⟩ := List.mem_map.mp sent
+    rw [receipts_project events hx, List.filter_eq_nil_iff.mpr (by
+      intro e he
+      simp [show ¬(e.1 ∈ s ∨ e.2 ∈ s) from fun h => hit ⟨e,he,h⟩])] at got
+    simp [receipts] at got
+
+/-- Count distinct pre-exit channels before delivery or inbox deduplication. -/
+theorem slicedOutgoing [DecidableEq α] (peers f b : List α) (h k : Nat)
+    (queue : List (Packet α × Option (Bool × Nat))) (nd : peers.Nodup)
+    (one : queue.length ≤ 1) :
+    (peers.flatMap fun v => queue.flatMap fun item =>
+      match item.2 with
+      | none => []
+      | some (dir,j) => if v ∈ repeatSlice h k j (if dir then f else b)
+          then [item.1] else []).length ≤ 10*k := by
+  match queue with
+  | [] => clear nd; induction peers <;> simp_all [-List.length_flatMap]
+  | (_,none) :: l =>
+    have : l = [] := by simpa using one
+    subst l
+    clear nd
+    induction peers <;> simp_all [-List.length_flatMap]
+  | (p,some (dir,j)) :: l =>
+    have : l = [] := by simpa using one
+    subst l
+    let targets := repeatSlice h k j (if dir then f else b)
+    let test := fun x => decide (x ∈ targets)
+    have sub : peers.filter test ⊆ targets := fun _ hx => of_decide_eq_true (List.mem_filter.mp hx).2
+    have bound : (peers.filter test).length ≤ 10*k := Nat.le_trans
+      (List.Nodup.length_le_of_subset (List.Pairwise.filter test nd) sub) (repeatSlice_length h k j _)
+    refine Nat.le_trans ?_ bound
+    clear bound
+    clear sub nd
+    induction peers with
+    | nil => simp
+    | cons x xs ih =>
+      by_cases hx : x ∈ targets <;> simp [test, targets] at hx ih ⊢ <;> simp [hx] <;> omega
+
 /-- Label every queued transmission before merging identical payloads at the reader. -/
 def attempts (peers : List α) (queue : α → List (Packet α)) :=
   peers.flatMap fun x => (queue x).map (Prod.mk x)
