@@ -2242,6 +2242,55 @@ theorem Band.concurrentNotices [DecidableEq α] (a : Band w E t H h row rev xs)
   rw [receipts_project events hx, one]
   simp [receipts]
 
+/-- Distinct events use disjoint networks, measured by prior obligations,
+not by the identities of the two people opening each channel. -/
+def independent (rel : α → α → Prop) (p q : α × α) : Prop :=
+  ∀ x ∈ [p.1, p.2], ∀ y ∈ [q.1, q.2], ¬rel x y
+
+/-- Even an event involving the second endpoint of a channel is isolated.
+Pairwise separation counts occurrences, so duplicates cannot slip through. -/
+theorem isolatedEvent [DecidableEq α] {xs : List α}
+    {rel : α → α → Prop}
+    (joined : ∀ x ∈ xs, ∀ y ∈ xs, rel x y)
+    {events : List (α × α)} (sep : events.Pairwise (independent rel))
+    {p : α × α} (event : p ∈ events) (hit : p.1 ∈ xs ∨ p.2 ∈ xs) :
+    (events.filter fun q => decide (q.1 ∈ xs ∨ q.2 ∈ xs)) = [p] := by
+  let test := fun q : α × α => decide (q.1 ∈ xs ∨ q.2 ∈ xs)
+  have pick : ∀ q, test q = true → ∃ x ∈ [q.1, q.2], x ∈ xs := by
+    intro q hq
+    rcases of_decide_eq_true hq with hq | hq
+    · exact ⟨_, by simp, hq⟩
+    · exact ⟨_, by simp, hq⟩
+  have mem : p ∈ events.filter test := List.mem_filter.mpr ⟨event, decide_eq_true hit⟩
+  have pair := sep.filter test
+  have all : ∀ q ∈ events.filter test, test q = true := fun _ hq => (List.mem_filter.mp hq).2
+  change events.filter test = [p]
+  generalize events.filter test = l at mem pair all ⊢
+  match l with
+  | [] => simp at mem
+  | [q] => simp_all only [List.mem_singleton]
+  | q :: r :: rest =>
+    obtain ⟨x, hx, xsx⟩ := pick q (all q (by simp))
+    obtain ⟨y, hy, xsy⟩ := pick r (all r (by simp))
+    exact False.elim ((List.pairwise_cons.mp pair).1 r (by simp) x hx y hy (joined x xsx y xsy))
+
+/-- Project the shared two-round inbox using the relation carried from
+previous merges, without assuming an isolated initial mailbox. -/
+theorem Partition.eventNotices [DecidableEq α] (part : Partition w E t H h row rev parts)
+    {rel : α → α → Prop}
+    (history : ∀ x y, w.live t x → w.live t y → (together parts x y ↔ rel x y))
+    {events : List (α × α)} (sep : events.Pairwise (independent rel))
+    {z r : α} (event : (z,r) ∈ events) (cycle : parts xs) (hit : z ∈ xs ∨ r ∈ xs)
+    (y : α) (hy : y ∈ xs) :
+    collect (fun x => decide (w.live (t+4) x)) row rev
+      (collect (fun x => decide (w.live (t+3) x)) row rev
+        (receipts w E t H row rev events)) y = notices w E t H row rev z r y := by
+  have a := part.installed xs cycle
+  apply a.concurrentNotices events z r _ y hy
+  apply isolatedEvent _ sep event hit
+  intro x hx u hu
+  exact (history x u (a.1.live x hx) (a.1.live u hu)).mp ⟨xs, cycle, hx, hu⟩
+
 /-- Construct the finite mailbox for a merge step from installed rows,
 without enumerating the network or choosing a successful relay. -/
 theorem Partition.notices_exact [DecidableEq α]
