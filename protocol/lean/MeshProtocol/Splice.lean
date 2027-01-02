@@ -839,6 +839,45 @@ theorem slicedRelay {x : α} {k W : Nat} {back : α → List α}
     c.repeatSlice_covers width radius (i+1) (d+1) (by simp [ai]) (by simp [hd])
       (by omega) (by omega) far range⟩
 
+/-- Compute the optional repeat instruction from the source's own rows.
+The Boolean selects the first or second row at the recipient. -/
+def instruction [DecidableEq α] (k : Nat) (f b : List α) (z : α) : Option (Bool × Nat) :=
+  if z ∈ repeaters k f then
+    if z ∈ repeaters k b then none else some (true, f.idxOf z + 1)
+  else if z ∈ repeaters k b then some (false, b.idxOf z + 1) else none
+
+/-- Receipt for one payload sent with its instruction. Direct recipients
+retain it even when the instruction is absent. -/
+def slicedReceipt [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α → Prop)
+    (t h k : Nat) (row back : α → List α) (x y : α) : Prop :=
+  w.live (t+4) x ∧ w.live (t+4) y ∧
+    (x = y ∨ E (t+2) x y ∨ ∃ z dir j, E (t+2) x z ∧ w.live (t+4) z ∧
+      instruction k (row x) (back x) z = some (dir, j) ∧
+      y ∈ repeatSlice h k j (if dir then row z else back z) ∧ E (t+3) z y)
+
+theorem slicedDelivery [DecidableEq α] {x : α} {k W : Nat} {back : α → List α}
+    (c : CycleRows w E t H h row (x :: xs))
+    (rev : CycleRows w E t H h back (x :: xs.reverse))
+    (pos : 0 < W) (budget : w.Budget E W k) (keep : Hold w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (d : Nat) (hd : d < xs.length) (range : d+1 ≤ H)
+    (src : w.live (t+4) x) (dst : w.live (t+4) xs[d]) :
+    slicedReceipt w E t h k row back x xs[d] := by
+  refine ⟨src, dst, Or.inr ?_⟩
+  by_cases direct : E (t+2) x xs[d]
+  · exact Or.inl direct
+  obtain ⟨i, ai, lo, hi, f, b, live, first, last, mem⟩ :=
+    c.slicedRelay rev pos budget keep width radius d hd range src dst direct
+  refine Or.inr ⟨xs[i], true, i+1, first, live, ?_, mem, last⟩
+  obtain ⟨r, hr, _, eq⟩ := c.cover 0 (by simp)
+  simp at eq
+  have ri : i < (xs.take r).length := by simp; omega
+  have nd : (xs.take r).Nodup := (List.nodup_cons.mp c.unique).2.take
+  have idx := nd.idxOf_getElem i ri
+  rw [List.getElem_take] at idx
+  unfold instruction
+  rw [ite_eq_left f, ite_eq_right b, eq, idx]
+
 /-- Reception by the end of round four: retain the introducer's own
 packet, keep a direct copy, or receive a repeat from a first recipient. -/
 def Notice (w : Mesh.World α) (E : Nat → α → α → Prop) (t : Nat) (src dst : α) : Prop :=
