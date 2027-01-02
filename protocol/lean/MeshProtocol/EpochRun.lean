@@ -293,5 +293,127 @@ theorem sequentialPaths {links : α → α → Prop} {ids : α → List α}
     rw [required, (assigned seq).mpr ⟨c,ev,rfl⟩]
     exact Or.inr (Or.inl ⟨left,right⟩)
 
+namespace Batch
+
+variable (events : Nat → List (α × α))
+
+def joined (groups : List α → Prop) : Nat → α → α → Prop
+  | 0 => together groups
+  | n+1 => batchRelation (joined groups n) (events n)
+
+variable (w H init)
+
+open Classical in
+noncomputable def step (t : Nat) (E : Nat → α → α → Prop) (s : Boundary α)
+    (pairs : List (α × α)) : Boundary α :=
+  let mail := collect (fun x => decide (w.live (t+4) x)) s.front s.back
+    (collect (fun x => decide (w.live (t+3) x)) s.front s.back
+      (receipts w E t H s.front s.back pairs))
+  let f := fun x => readMail H false x (plan w E t H s.front x) (mail x)
+  let b := fun x => readMail H true x (plan w E t H s.back x) (mail x)
+  let link := cutover w E t f b
+  ⟨fun x y => link x y = true, fun x => (f x).filter (link x), fun x => (b x).filter (link x)⟩
+
+noncomputable def run : Nat → Boundary α
+  | 0 => init
+  | n+1 =>
+    let s := run n
+    step w H (5*n) (fun j => hold w s (5*n) (j-5*n)) s (events n)
+
+noncomputable def graph (j : Nat) := hold w (run w H (events := events) init (j/5)) (5*(j/5)) (j%5)
+
+theorem inside (n i : Nat) (hi : i < 5) :
+    graph w H (events := events) init (5*n+i) = hold w (run w H (events := events) init n) (5*n) i := by
+  unfold graph
+  rw [show (5*n+i)/5 = n by omega, show (5*n+i)%5 = i by omega]
+
+theorem retained (n : Nat) : Quiet w (graph w H (events := events) init) (5*n) := by
+  intro i hi x y
+  rw [Nat.add_assoc, inside w H (events := events) init n (i+1) (by omega), inside w H (events := events) init n i (by omega)]
+  rfl
+
+theorem transition (n : Nat) :
+    run w H (events := events) init (n+1) = step w H (5*n) (graph w H (events := events) init)
+      (run w H (events := events) init n) (events n) := by
+  let E := fun j => hold w (run w H (events := events) init n) (5*n) (j-5*n)
+  let F := graph w H (events := events) init
+  have first : E (5*n) = F (5*n) := by
+    simpa [E,F] using (inside w H (events := events) init n 0 (by decide)).symm
+  have last : E (5*n+4) = F (5*n+4) := by
+    simpa [E,F] using (inside w H (events := events) init n 4 (by decide)).symm
+  have p : plan w E (5*n) H = plan w F (5*n) H := by
+    funext row x
+    exact congrArg (fun G => plan w (fun _ => G) (5*n) H row x) first
+  have c : cutover w E (5*n) = cutover w F (5*n) :=
+    congrArg (fun G => cutover w (fun _ => G) (5*n)) last
+  change step w H (5*n) E _ _ = step w H (5*n) F _ _
+  have mail : receipts w E (5*n) H = receipts w F (5*n) H := by
+    funext row rev pairs x
+    simp only [receipts, p]
+  simp only [step, mail, p, c]
+
+variable {w H events init}
+
+/-- The survivor cycles are proof witnesses only. Every batch, including an
+empty batch, reads the installed rows left by the preceding switch. -/
+theorem reserves {links : α → α → Prop} {ids : α → List α}
+    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, links x y → w.live 0 x)
+    (sep : ∀ n, (events n).Pairwise (independent (joined events groups n)))
+    (valid : ∀ n z r, (z,r) ∈ events n → ¬joined events groups n z r ∧
+      w.live (5*n+5) z ∧ w.live (5*n+5) r)
+    (pos : 0 < W) (budget : w.Budget (graph w H (events := events) (seed links ids)) W k)
+    (width : 25*k+1 ≤ H) (n : Nat) :
+    let s := run w H (events := events) (seed links ids) n
+    ∃ parts, Partition w (graph w H (events := events) (seed links ids)) (5*n) H (H-10*k)
+      s.front s.back parts ∧ ∀ x y, w.live (5*n) x → w.live (5*n) y →
+        (together parts x y ↔ joined events groups n x y) := by
+  induction n with
+  | zero =>
+    exact ⟨groups,Partition.founding (E := graph w H (events := events) (seed links ids)) ids
+      (Nat.sub_le _ _) cover base online,fun _ _ _ _ => Iff.rfl⟩
+  | succ n ih =>
+    obtain ⟨parts,a,hist⟩ := ih
+    have eq : graph w H (events := events) (seed links ids) (5*n+5) =
+        (run w H (events := events) (seed links ids) (n+1)).links := by
+      rw [← Nat.mul_succ]
+      exact inside w H (events := events) (seed links ids) (n+1) 0 (by decide)
+    rw [transition] at eq
+    rw [Nat.mul_succ,transition,joined]
+    exact a.assemble hist (sep n) (valid n) (a.concurrentBands hist (sep n) (valid n)
+      pos budget (retained w H (events := events) (seed links ids) n) width rfl
+      (fun x y => by rw [eq]; rfl))
+
+/-- All pairs from completed batches have simultaneous paths, including
+while other networks merge or previous introducers depart. -/
+theorem continuous {links : α → α → Prop} {ids : α → List α}
+    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, links x y → w.live 0 x)
+    (sep : ∀ n, (events n).Pairwise (independent (joined events groups n)))
+    (valid : ∀ n z r, (z,r) ∈ events n → ¬joined events groups n z r ∧
+      w.live (5*n+5) z ∧ w.live (5*n+5) r)
+    (pos : 0 < W) (budget : w.Budget (graph w H (seed links ids) events) W k)
+    (width : 25*k+1 ≤ H) (s : Nat) (x y : α) (hx : w.live s x) (hy : w.live s y)
+    (pair : joined events groups (s/5) x y) :
+    Mesh.Path (graph w H (seed links ids) events s) x y := by
+  obtain ⟨parts,a,hist⟩ := reserves cover base online sep valid pos budget width (s/5)
+  obtain ⟨d,hd,xd,yd⟩ := (hist x y (w.earlier (by omega) hx) (w.earlier (by omega) hy)).mpr pair
+  obtain ⟨i,u,rfl⟩ := List.mem_iff_getElem.mp xd
+  obtain ⟨j,v,rfl⟩ := List.mem_iff_getElem.mp yd
+  have wide : s%5*k < H-10*k := by
+    have := Nat.mul_le_mul_right k (show s%5 ≤ 4 by omega)
+    omega
+  have paths := (a.installed d hd).1.spanPaths pos budget
+    (retained w H (seed links ids) events (s/5)).hold (s%5) (by omega) wide
+  rw [show 5*(s/5)+s%5 = s by omega] at paths
+  by_cases le : i ≤ j
+  · exact (paths i j u v le hx hy).1
+  exact (paths j i v u (by omega) hy hx).2
+
+end Batch
 end Boundary
 end MeshProtocol.Splice.CycleRows
