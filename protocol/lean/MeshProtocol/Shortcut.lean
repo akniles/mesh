@@ -60,15 +60,19 @@ theorem Tag.cutoff (p : 0 < n)
       (full p period (by omega) r.least l.least))
 
 /-- No useful doubling below one lap is lost to the equality test. -/
-theorem safeJoin {b : Nat}
+theorem distinctMinima {b : Nat}
     (unique : ∀ x y, x < y → y < x+n → id x ≠ id y)
-    (short : d+d ≤ n) (l : Tag id i d a) (r : Tag id (i+d) d b) :
-    Tag id i (d+d) (min a b) := by
-  apply Tag.join l r
+    (short : d+d ≤ n) (l : Tag id i d a) (r : Tag id (i+d) d b) : a ≠ b := by
   obtain ⟨x, hx, ex⟩ := l.least.1
   obtain ⟨y, hy, ey⟩ := r.least.1
   rw [← ex, ← ey]
   exact unique _ _ (by omega) (by omega)
+
+theorem safeJoin {b : Nat}
+    (unique : ∀ x y, x < y → y < x+n → id x ≠ id y)
+    (short : d+d ≤ n) (l : Tag id i d a) (r : Tag id (i+d) d b) :
+    Tag id i (d+d) (min a b) := by
+  exact Tag.join l r (distinctMinima unique short l r)
 
 /-- The extra constant absorbs a final incomplete block of the old cycle. -/
 theorem currentBound {j live k : Nat}
@@ -369,10 +373,13 @@ def nextLevel (s : Slots) (j : Nat) (ms : List Nat) (up stay : Nat → Bool)
   let ps := batch s j (readyMids s edge ms)
   advance ps up edge (cutover ps up edge stay old other)
 
-theorem Cohort.step (h : Cohort s id j) (once : mids.Nodup)
+private theorem Cohort.exactStep (h : Cohort s id j) (once : mids.Nodup)
     (stay : Nat → Bool) (old other : Nat → Nat → Bool)
-    (during : ∀ x, stay x = true → up x = true) :
-    Cohort (nextLevel s j mids up stay edge old other) id (j+1) := by
+    (during : ∀ x, stay x = true → up x = true) (x y a : Nat) :
+    let t := nextLevel s j mids up stay edge old other
+    let valid := stay x = true ∧ stay y = true ∧ ∃ p ∈ batch s j (readyMids s edge mids),
+      up p.mid = true ∧ p.src = x ∧ p.dst = y ∧ p.label = a
+    (t.front x = some (y,a) ↔ valid) ∧ (t.back y = some (x,a) ↔ valid) := by
   have l : Exclusive s.back := by
     intro m n x a b f g
     have e := (h.pairedSlots x m a).mpr f
@@ -390,6 +397,13 @@ theorem Cohort.step (h : Cohort s id j) (once : mids.Nodup)
     rcases ha with f | f <;> simp [f] at e
     · exact e.1
     · exact e.2) stay old other during j
+  exact exactMarks x y a
+
+theorem Cohort.step (h : Cohort s id j) (once : mids.Nodup)
+    (stay : Nat → Bool) (old other : Nat → Nat → Bool)
+    (during : ∀ x, stay x = true → up x = true) :
+    Cohort (nextLevel s j mids up stay edge old other) id (j+1) := by
+  have exactMarks := h.exactStep (edge := edge) once stay old other during
   constructor
   · intro x y a
     exact (exactMarks x y a).1.trans (exactMarks x y a).2.symm
@@ -438,6 +452,37 @@ theorem followSeed (levels : Nat → Slots)
       rw [e]
       exact (ih (by omega)).step once stay old other during
   exact all j (Nat.le_refl _)
+
+/-- Coverage along one seed history. Only the tracked cycle must stay
+online and retain its marked channels through each instruction round. -/
+theorem quietCoverage (levels : Nat → Slots)
+    (unique : ∀ x y, x < y → y < x+n → id x ≠ id y)
+    (short : 2^j < n) (base : Cohort (levels 0) id 0)
+    (seed : ∀ i, ∃ a, (levels 0).front (id i) = some (id (i+1),a))
+    (steps : ∀ t < j, ∃ ms up stay edge old other, List.Nodup ms ∧
+      (∀ x, stay x = true → up x = true) ∧
+      (∀ i, id i ∈ readyMids (levels t) edge ms ∧ stay (id i) = true) ∧
+      levels (t+1) = nextLevel (levels t) t ms up stay edge old other) :
+    Cohort (levels j) id j ∧ ∀ i, ∃ a, (levels j).front (id i) = some (id (i+2^j),a) := by
+  induction j with
+  | zero => exact ⟨base,seed⟩
+  | succ j ih =>
+    rw [Nat.pow_succ, Nat.mul_two] at short
+    obtain ⟨h,all⟩ := ih (by omega) (fun t lt => steps t (by omega))
+    obtain ⟨ms,up,stay,edge,old,other,once,during,live,e⟩ := steps j (by omega)
+    rw [e]
+    refine ⟨h.step once stay old other during, ?_⟩
+    intro i
+    rw [Nat.pow_succ, Nat.mul_two, ← Nat.add_assoc]
+    obtain ⟨a,l⟩ := all i
+    obtain ⟨b,r⟩ := all (i+2^j)
+    have back := (h.pairedSlots _ _ _).mp l
+    have diff := distinctMinima unique (Nat.le_of_lt short) (h.walk _ _ _ l).2 (h.walk _ _ _ r).2
+    have ends := unique i (i+2^j+2^j) (by have := Nat.two_pow_pos j; omega) (by omega)
+    refine ⟨min a b, (h.exactStep (edge := edge) once stay old other during _ _ _).1.mpr ?_⟩
+    refine ⟨(live i).2,(live _).2,⟨id (i+2^j),id i,id (i+2^j+2^j),j+1,min a b⟩,
+      List.mem_filterMap.mpr ⟨_,(live (i+2^j)).1,?_⟩,during _ (live (i+2^j)).2,rfl,rfl,rfl⟩
+    simp [Slots.send,back,r,diff,ends]
 
 /-- Follow a single seed through arbitrary later switches. The other
 requests can include the new cycle and every other shortcut level. -/
