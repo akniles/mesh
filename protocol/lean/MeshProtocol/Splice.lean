@@ -2406,6 +2406,63 @@ private theorem Partition.collect_exact [DecidableEq α]
         (band.1.symm x y (old i (Nat.le_refl _) x e)), hx⟩, got⟩
   · simp [collect, repeatMail, hy]
 
+/-- Only received copies, excluding local retention. The sender chooses
+its payload for each destination before the transport filters exits. -/
+def incoming [DecidableEq α] (alive : α → Bool) (row rev : α → List α)
+    (send : α → α → List (Packet α)) (y : α) : List (Packet α) :=
+  if alive y then (((row y ++ rev y).eraseDups.filter alive).flatMap
+    fun x => send x y).eraseDups else []
+
+private theorem Partition.incoming_exact [DecidableEq α]
+    (a : Partition w E t H h row rev parts) (q : Quiet w E t)
+    (i : Nat) (hi : i < 4) (send : α → α → List (Packet α)) (y : α) (p : Packet α) :
+    p ∈ incoming (fun x => decide (w.live (t+i+1) x)) row rev send y ↔
+      w.live (t+i+1) y ∧ ∃ x, p ∈ send x y ∧ w.live (t+i+1) x ∧ E (t+i) x y := by
+  by_cases hy : w.live (t+i+1) y
+  · obtain ⟨s, hs, mem⟩ := a.cover y (w.earlier (by omega) hy)
+    have band := a.installed s hs
+    have old : ∀ j ≤ i, ∀ x, E (t+j) x y → E t x y := by
+      intro j
+      induction j with
+      | zero => exact fun _ _ e => e
+      | succ j ih => exact fun _ x e => ih (by omega) x ((q j (by omega) x y).mp e).1
+    simp only [incoming, hy, decide_true, ite_true, List.mem_eraseDups, List.mem_flatMap,
+      List.mem_filter, decide_eq_true_eq, List.mem_append, true_and]
+    constructor
+    · rintro ⟨x, ⟨edge, hx⟩, got⟩
+      exact ⟨x, got, hx, q.hold.untilSwitch (band.1.symm y x ((band.2.2 y mem x).mpr edge)) i
+        (by omega) (w.earlier (by omega) hx) (w.earlier (by omega) hy)⟩
+    · rintro ⟨x, got, hx, edge⟩
+      exact ⟨x, ⟨(band.2.2 y mem x).mp (band.1.symm x y (old i (Nat.le_refl _) x edge)), hx⟩, got⟩
+  · simp [incoming, hy]
+
+/-- Two projections of the same first transmission: retain all copies,
+but only marked copies enter the repeat queue. Filter before deduplication. -/
+def selectiveBoxes [DecidableEq α] (first last : α → Bool) (row rev : α → List α)
+    (mark : α → α → Bool) (boxes : α → List (Packet α)) (y : α) :=
+  let queue := incoming first row rev (fun x z => if mark x z then boxes x else [])
+  if last y then (collect first row rev boxes y ++
+    incoming last row rev (fun z _ => queue z) y).eraseDups else []
+
+theorem Partition.selective_exact [DecidableEq α]
+    (a : Partition w E t H h row rev parts) (q : Quiet w E t)
+    (mark : α → α → Bool) (boxes : α → List (Packet α)) (y : α) (p : Packet α) :
+    p ∈ selectiveBoxes (fun x => decide (w.live (t+3) x)) (fun x => decide (w.live (t+4) x))
+      row rev mark boxes y ↔ flagged w E t (fun x z => mark x z) (fun x v => v ∈ boxes x) y p := by
+  by_cases hy : w.live (t+4) y
+  · simp only [selectiveBoxes, hy, decide_true, ite_true, List.mem_eraseDups, List.mem_append,
+      a.collect_exact q 2 (by decide), a.incoming_exact q 3 (by decide),
+      a.incoming_exact q 2 (by decide), flagged, true_and]
+    apply or_congr_right
+    constructor
+    · rintro ⟨z, ⟨_, x, got, hx, edge⟩, hz, last⟩
+      split at got
+      · exact ⟨z, hz, last, x, got, hx, edge, by assumption⟩
+      · contradiction
+    · rintro ⟨z, hz, last, x, got, hx, edge, flag⟩
+      exact ⟨z, ⟨w.earlier (by omega) hz, x, by simpa [flag], hx, edge⟩, hz, last⟩
+  · simp [selectiveBoxes, flagged, hy]
+
 /-- Receipt at one end of the temporary channel, tagged with the local cut. -/
 noncomputable def tagged (w : Mesh.World α) (t H : Nat) (z r : α)
     (f b : List α) (x : α) : List (Packet α) :=
