@@ -785,5 +785,51 @@ theorem batchShrink {α : Type} [DecidableEq α] {w : Mesh.World α} {H W k : Na
     rw [Nat.mul_left_comm]
     exact Nat.mul_le_mul_left _ step
 
+/-- A surviving source pays for its installed level against its present network,
+not the size of the network in which the first step was taken. The level
+transitions need not preserve the old order or deliver all instructions. -/
+theorem liveCutoff {w : Mesh.World Nat} {H W k : Nat}
+    {groups : List Nat → Prop} {events : Nat → List (Nat × Nat)}
+    {links : Nat → Nat → Prop} {ids : Nat → List Nat}
+    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, links x y → w.live 0 x)
+    (sep : ∀ n, (events n).Pairwise (independent (joined events groups n)))
+    (valid : ∀ n z r, (z,r) ∈ events n → ¬joined events groups n z r ∧
+      w.live (5*n+5) z ∧ w.live (5*n+5) r)
+    (pos : 0 < W) (budget : w.Budget (graph w H (seed links ids) events) W k)
+    (width : 25*k+1 ≤ H) (n j x : Nat) (ys : List Nat)
+    (alive : w.live (5*(n+j)) x)
+    (finish : ∀ y, w.live (5*(n+j)) y → joined events groups (n+j) x y → y ∈ ys)
+    (levels : Nat → Slots)
+    (init : levels 0 = seedRows w (5*n) (Batch.run w H (seed links ids) events n).front
+      (Batch.run w H (seed links ids) events n).back)
+    (steps : ∀ t < j, ∃ ms up stay edge old other, List.Nodup ms ∧
+      (∀ u, stay u = true → up u = true) ∧
+      levels (t+1) = nextLevel (levels t) t ms up stay edge old other)
+    {y a : Nat} (mark : (levels j).front x = some (y,a)) :
+    (levels j).back y = some (x,a) ∧ 4^j < 3^j * (2*(ys.length + 15*k)) := by
+  have now := w.earlier (Nat.mul_le_mul_left 5 (Nat.le_add_right n j)) alive
+  obtain ⟨parts,p,hist⟩ := reserves cover base online sep valid pos budget width n
+  obtain ⟨xs,hs,hx⟩ := p.cover x now
+  have c := (p.installed xs hs).1
+  have shrink := batchShrink cover base online sep valid pos budget width n j x xs ys c.unique
+    (fun z hz => ⟨c.live z hz,(hist x z now (c.live z hz)).mp ⟨xs,hs,hx,hz⟩⟩) alive finish
+  obtain ⟨i,lt,e⟩ := List.getElem_of_mem hx
+  have ne : 0 < xs.length := by omega
+  have atX : position xs ne i = x := by simp [position, Nat.mod_eq_of_lt lt,e]
+  have rad : 0 < H-10*k := by omega
+  rw [← atX] at mark ⊢
+  obtain ⟨back,_,_,bound⟩ := installedCutoff (id := position xs ne) levels
+    (by rw [init]; exact seedPair p rad) (by rw [init]; exact seedStep c rad ne)
+    steps ne (fun _ _ h => getElem_congr rfl h _) mark
+  refine ⟨back,?_⟩
+  have t := Nat.mul_lt_mul_of_pos_left bound (Nat.pow_pos (by decide : 0 < 2) (n := j))
+  rw [← Nat.mul_pow, show 2*2 = 4 by decide, Nat.mul_left_comm (2^j) 2 xs.length] at t
+  rw [Nat.mul_left_comm (3^j) 2]
+  rw [Nat.mul_add (2^j)] at shrink
+  omega
+
 end Population
 end MeshProtocol.Shortcut
