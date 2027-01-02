@@ -1795,4 +1795,59 @@ theorem complete (gs : List (List Nat))
     exact dead ((beq_iff_eq.mp eq) ▸ (show w.live (5*t+3) p.mid from e.2.1))
 
 end Engine
+/-- A hop allowance on one ordinary graph, with no passage of time. -/
+inductive Within (E : Nat → Nat → Prop) : Nat → Nat → Nat → Prop where
+  | here : Within E b x x
+  | skip : Within E b x y → Within E (b+1) x y
+  | hop : E x y → Within E b y z → Within E (b+1) x z
+
+private theorem binaryRoute {E : Nat → Nat → Prop} {id : Nat → Nat} {n b d : Nat}
+    (links : ∀ j, 2^j < n → ∀ i, E (id i) (id (i+2^j)))
+    (small : d < n) (fits : d < 2^b) (i : Nat) : Within E b (id i) (id (i+d)) := by
+  induction b generalizing i d with
+  | zero =>
+    simp at fits
+    subst d
+    exact .here
+  | succ b ih =>
+    rw [Nat.pow_succ] at fits
+    by_cases h : d < 2^b
+    · exact .skip (ih small h i)
+    · rw [show i+d = i+2^b+(d-2^b) by omega]
+      exact .hop (links b (by omega) i) (ih (by omega) (by omega) _)
+
+/-- Read every distance at the same boundary. A level of age j starts
+at boundary T-j, so successive hops need not share a seed. -/
+theorem quietRoute {id : Nat → Nat} {n T b : Nat} {E : Nat → Nat → Prop}
+    (a : Nat → Switch) (rows : Nat → Nat → Slots)
+    (unique : ∀ x y, x < y → y < x+n → id x ≠ id y)
+    (step : ∀ t j, rows (t+1) (j+1) = (a t).read (rows t) j)
+    (seeds : ∀ j, 2^j < n → j ≤ T ∧ Cohort (rows (T-j) 0) id 0 ∧
+      ∀ i, ∃ m, (rows (T-j) 0).front (id i) = some (id (i+1),m))
+    (ready : ∀ t j, t < T → 2^(T-t+j) < n → j ∈ (a t).ages ∧
+      ∀ i, id i ∈ readyMids (rows t j) (a t).edge ((a t).mids j) ∧ (a t).stay (id i) = true)
+    (installed : ∀ j, 2^j < n → ∀ x y m, (rows T j).front x = some (y,m) → E x y)
+    (bits : n ≤ 2^b) (i d : Nat) (lt : d < n) : Within E b (id i) (id (i+d)) := by
+  refine binaryRoute (n := n) ?_ lt (by omega) i
+  intro j short x
+  obtain ⟨le,base,seed⟩ := seeds j short
+  let levels := fun u => rows (T-j+u) u
+  have all := quietCoverage levels unique short base seed
+  suffices ∃ m, (levels j).front (id x) = some (id (x+2^j),m) by
+    obtain ⟨m,h⟩ := this
+    unfold levels at h
+    rw [Nat.sub_add_cancel le] at h
+    exact installed j short _ _ _ h
+  refine (all ?_).2 x
+  intro u hu
+  let t := T-j+u
+  have eq : T-t+u = j := by unfold t; omega
+  obtain ⟨mem,live⟩ := ready t u (by unfold t; omega) (by rw [eq]; exact short)
+  have h := sharedLevel (rows t) (a t).mids (a t).ages (a t).distinct u mem
+    (a t).up (a t).stay (a t).edge (a t).old (a t).base
+  have e : levels (u+1) = (a t).read (rows t) u := by
+    unfold levels
+    rw [← Nat.add_assoc, step]
+  exact ⟨_,_,_,_,_,_,(a t).once u mem,(a t).during,live,e.trans h⟩
+
 end MeshProtocol.Shortcut
