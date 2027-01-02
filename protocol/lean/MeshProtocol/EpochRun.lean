@@ -414,6 +414,125 @@ theorem continuous {links : α → α → Prop} {ids : α → List α}
   · exact (paths i j u v le hx hy).1
   exact (paths j i v u (by omega) hy hx).2
 
+section
+variable (starts : Nat → List (α × α))
+omit [DecidableEq α]
+
+/-- Group channels by their first usable boundary. Only the five most
+recent rounds can contribute, including the boundary itself. -/
+def schedule (n : Nat) :=
+  ((List.range 5).filter (fun i => i ≤ 5*n)).flatMap (fun i => starts (5*n-i))
+
+theorem scheduled {n : Nat} {p : α × α} : p ∈ schedule starts n ↔
+    ∃ c, p ∈ starts c ∧ (c+4)/5 = n := by
+  simp only [schedule, List.mem_flatMap, List.mem_filter, List.mem_range, decide_eq_true_eq]
+  constructor
+  · rintro ⟨i,⟨hi,le⟩,hp⟩
+    exact ⟨_,hp,by omega⟩
+  · rintro ⟨c,hp,e⟩
+    exact ⟨5*n-c,⟨by omega,by omega⟩,by rwa [show 5*n-(5*n-c) = c by omega]⟩
+
+theorem persists {a b : Nat} (le : a ≤ b) {x y : α}
+    (h : joined events groups a x y) : joined events groups b x y := by
+  induction le with
+  | refl => exact h
+  | step _ ih => exact Or.inl ih
+
+/-- At the time of any start in a batch, all earlier batches already
+belong to the external history of introductions (not necessarily installed). -/
+theorem prior {n c : Nat} (lt : 5*n < c+5) {x y : α}
+    (h : joined (schedule starts) groups n x y) : joined starts groups c x y := by
+  induction n generalizing c x y with
+  | zero => exact persists (Nat.zero_le c) h
+  | succ n ih =>
+    rcases h with old | ⟨p,hp,a,b⟩
+    · exact ih (by omega) old
+    obtain ⟨d,hd,e⟩ := (scheduled starts).mp hp
+    apply persists (a := d+1) (by omega)
+    exact Or.inr ⟨p,hd,a.imp (ih (by omega)) (ih (by omega)),
+      b.imp (ih (by omega)) (ih (by omega))⟩
+
+/-- Overlapping introductions must involve different networks. History
+here counts starts immediately, independently of any protocol actions. -/
+structure Sequential (groups : List α → Prop) (w : Mesh.World α) : Prop where
+  same : ∀ c, (starts c).Pairwise (independent (joined starts groups c))
+  overlap : ∀ c d, c < d → d < c+9 → ∀ p ∈ starts c, ∀ q ∈ starts d,
+    independent (joined starts groups c) q p
+  fresh : ∀ c z r, (z,r) ∈ starts c → ¬joined starts groups c z r
+  protectedThrough : ∀ c z r, (z,r) ∈ starts c → w.live (c+9) z ∧ w.live (c+9) r
+
+variable {starts}
+
+theorem Sequential.separate (a : Sequential starts groups w) (n : Nat) :
+    (schedule starts n).Pairwise (independent (joined (schedule starts) groups n)) := by
+  apply List.pairwise_flatMap.mpr
+  constructor
+  · intro i hi
+    simp at hi
+    apply List.Pairwise.imp _ (a.same (5*n-i))
+    intro p q sep x hx y hy rel
+    exact sep x hx y hy (prior starts (by omega) rel)
+  · apply List.pairwise_filter.mpr
+    apply List.Pairwise.imp_of_mem _ List.pairwise_lt_range
+    intro i j hi hj lt li lj q hq p hp x hx y hy rel
+    simp at hi hj li lj
+    exact a.overlap (5*n-j) (5*n-i) (by omega) (by omega) p hp q hq x hx y hy
+      (prior starts (by omega) rel)
+
+theorem Sequential.valid (a : Sequential starts groups w) (n : Nat) (z r : α)
+    (h : (z,r) ∈ schedule starts n) : ¬joined (schedule starts) groups n z r ∧
+      w.live (5*n+5) z ∧ w.live (5*n+5) r := by
+  obtain ⟨c,hc,e⟩ := (scheduled starts).mp h
+  obtain ⟨u,v⟩ := a.protectedThrough c z r hc
+  exact ⟨fun rel => a.fresh c z r hc (prior starts (by omega) rel),
+    w.earlier (by omega) u,w.earlier (by omega) v⟩
+
+/-- A start may have unrelated pending channels nearby in time. Trace the
+last introduction involving this endpoint, not the last global start. -/
+theorem Sequential.side (a : Sequential starts groups w) (c : Nat) (p : α × α)
+    (hp : p ∈ starts c) (z : α) (hz : z ∈ [p.1,p.2]) (x : α)
+    (rel : joined starts groups c x z) : joined (schedule starts) groups ((c+4)/5) x z := by
+  induction c using Nat.strongRecOn generalizing p z x with
+  | ind c ih =>
+    suffices ∀ d ≤ c, joined starts groups d x z →
+        joined (schedule starts) groups ((c+4)/5) x z from this c (by omega) rel
+    intro d
+    induction d with
+    | zero => exact fun _ h => persists (Nat.zero_le _) h
+    | succ d prev =>
+      intro le h
+      rcases h with old | ⟨q,hq,u,v⟩
+      · exact prev (by omega) old
+      have gap : d+9 ≤ c := by
+        apply Nat.le_of_not_gt
+        intro bad
+        have sep := a.overlap d c (by omega) (by omega) q hq p hp z hz
+        exact v.elim (sep q.1 (by simp)) (sep q.2 (by simp))
+      apply persists (a := (d+4)/5+1) (by omega)
+      have lift : ∀ y, joined starts groups d y q.1 ∨ joined starts groups d y q.2 →
+          joined (schedule starts) groups ((d+4)/5) y q.1 ∨
+          joined (schedule starts) groups ((d+4)/5) y q.2 := fun y =>
+        Or.imp (ih d (by omega) q hq q.1 (by simp) y) (ih d (by omega) q hq q.2 (by simp) y)
+      exact Or.inr ⟨q,(scheduled starts).mpr ⟨d,hq,rfl⟩,lift x u,lift z v⟩
+
+end
+
+theorem Sequential.crossing {starts : Nat → List (α × α)} {links : α → α → Prop} {ids : α → List α}
+    (a : Sequential starts groups w)
+    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, links x y → w.live 0 x)
+    (pos : 0 < W) (budget : w.Budget (graph w H (seed links ids) (schedule starts)) W k)
+    (width : 25*k+1 ≤ H) (c : Nat) (z r x y : α) (ev : (z,r) ∈ starts c)
+    (left : joined starts groups c x z) (right : joined starts groups c y r)
+    (s : Nat) (due : c+9 ≤ s) (hx : w.live s x) (hy : w.live s y) :
+    Mesh.Path (graph w H (seed links ids) (schedule starts) s) x y := by
+  apply continuous cover base online a.separate a.valid pos budget width s x y hx hy
+  apply persists (a := (c+4)/5+1) (by omega)
+  exact Or.inr ⟨(z,r),(scheduled starts).mpr ⟨c,ev,rfl⟩,
+    Or.inl (a.side c _ ev z (by simp) x left),Or.inr (a.side c _ ev r (by simp) y right)⟩
+
 end Batch
 end Boundary
 end MeshProtocol.Splice.CycleRows
