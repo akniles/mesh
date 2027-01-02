@@ -1370,21 +1370,22 @@ private def keep (s : Frame) (t : Nat) : Nat → Nat → Nat → Prop
   | 0 => s.graph
   | i+1 => fun x y => keep s t i x y ∧ w.live (t+i+1) x ∧ w.live (t+i+1) y
 
-/-- Auxiliary requests are a parameter of the transport, not a source of
-IDs for the cycle. Compute the switch before filtering either reserve. -/
-noncomputable def run : Nat → Frame
-  | 0 => ⟨initial, fun _ _ => True, seed (fun x y => initial x y ∧ True) ids⟩
-  | n+1 =>
-    let s := run n
+noncomputable def transition (n : Nat) (s : Frame) (extra : Nat → Nat → Bool) : Frame :=
     let t := 5*n
     let old := fun x y => s.graph x y ∧ s.tag x y
     let pick := demand w (fun _ => old) t H s.rows (events n)
-    let want := fun x y => pick x y || aux n x y
+    let want := fun x y => pick x y || extra x y
     let graph := fun x y => (decide (w.live (t+5) x) &&
       switchLink (decide (keep w s t 4 x y)) (decide (w.live (t+5) y))
         (want x y) (want y x)) = true
     let snapshots := fun i => if i = t then old else fun x y => graph x y ∧ pick x y = true
     ⟨graph, fun x y => pick x y = true, refresh w snapshots t H s.rows (events n)⟩
+
+/-- Auxiliary requests are a parameter of the transport, not a source of
+IDs for the cycle. Compute the switch before filtering either reserve. -/
+noncomputable def run : Nat → Frame
+  | 0 => ⟨initial, fun _ _ => True, seed (fun x y => initial x y ∧ True) ids⟩
+  | n+1 => transition w H events n (run n) (aux n)
 
 local notation "S" => run w H ids initial events aux
 noncomputable def physical (i : Nat) := keep w (S (i/5)) (5*(i/5)) (i%5)
@@ -1436,7 +1437,7 @@ theorem realizes {groups : List Nat → Prop} {W k : Nat}
   · intro n
     have last := atTime (n+1)
     rw [Nat.mul_succ] at last
-    rw [run] at last ⊢
+    rw [run, transition] at last ⊢
     dsimp only
     apply localRefresh w H (5*n) _ E (S n).rows (events n)
     · rw [ite_eq_left rfl]
@@ -1452,10 +1453,73 @@ theorem realizes {groups : List Nat → Prop} {W k : Nat}
     intro x y
     have eq := congrFun (congrFun last x) y
     dsimp only at eq
-    rw [eq,run,p]
+    rw [eq,run,transition,p]
     have d : demand w E (5*n) H = demand w (fun _ x y => (S n).graph x y ∧ (S n).tag x y) (5*n) H :=
       congrArg (fun g => demand w (fun _ => g) (5*n) H) (atTime n)
     simp only [d, Bool.and_eq_true]
+
+structure Combined where
+  frame : Frame
+  levels : Nat → Slots
+
+/-- The roster enumerates simultaneous senders in the semantics. No recipient
+reads it. Channel tests precede delivery; old-link tests follow it. -/
+noncomputable def dispatch (roster : {xs : List Nat // xs.Nodup}) (n : Nat) (s : Frame) : Switch where
+  ages := List.range (n+1)
+  mids := fun _ => roster.val
+  up := fun x => decide (w.live (5*n+4) x)
+  stay := fun x => decide (w.live (5*n+5) x)
+  edge := fun x y => decide (keep w s (5*n) 3 x y)
+  old := fun x y => decide (keep w s (5*n) 4 x y)
+  base := demand w (fun _ x y => s.graph x y ∧ s.tag x y) (5*n) H s.rows (events n)
+  distinct := List.nodup_range
+  once := fun _ _ => roster.property
+  during := by
+    intro x h
+    exact decide_eq_true (w.earlier (by omega : 5*n+4 ≤ 5*n+5) (of_decide_eq_true h))
+
+def packets (a : Switch) (r : Nat → Slots) :=
+  a.ages.flatMap fun i => batch (r i) i (readyMids (r i) a.edge (a.mids i))
+
+def requests (a : Switch) (r : Nat → Slots) (u v : Nat) :=
+  (inbox (packets a r) a.up a.edge u).any fun p =>
+    (p.src == u && p.dst == v) || (p.dst == u && p.src == v)
+
+variable (roster : {xs : List Nat // xs.Nodup})
+
+noncomputable def combined : Nat → Combined
+  | 0 =>
+    let s := run w H ids initial events (fun _ _ _ => false) 0
+    ⟨s, fun j => if j = 0 then seedRows w 0 s.rows.front s.rows.back
+      else ⟨fun _ => none, fun _ => none⟩⟩
+  | n+1 =>
+    let c := combined n
+    let a := dispatch w H events roster n c.frame
+    let s := transition w H events n c.frame (requests a c.levels)
+    ⟨s, fun j => match j with
+      | 0 => seedRows w (5*(n+1)) s.rows.front s.rows.back
+      | i+1 => a.read c.levels i⟩
+
+local notation "C" => combined w H ids initial events roster
+noncomputable def emitted (n : Nat) :=
+  requests (dispatch w H events roster n (C n).frame) (C n).levels
+
+/-- Project the entire execution, not just switches satisfying a loss test. -/
+theorem projection (n : Nat) :
+    (run w H ids initial events (emitted w H ids initial events roster) n) = (C n).frame := by
+  induction n with
+  | zero => rfl
+  | succ n ih => rw [run, ih]; rfl
+
+/-- The marks are filtered by precisely the graph used to renew the reserve. -/
+theorem sameGraph (n x y : Nat) :
+    let a := dispatch w H events roster n (C n).frame
+    (C (n+1)).frame.graph x y ↔
+      cutover (packets a (C n).levels) a.up a.edge a.stay a.old a.base x y = true := by
+  suffices ∀ b l r u v : Bool, (l && switchLink b r u v) = true ↔
+      switchLink b (l && r) u v = true by exact this _ _ _ _ _
+  intros b l r u v
+  cases l <;> simp [switchLink]
 
 end Engine
 end MeshProtocol.Shortcut
