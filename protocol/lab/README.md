@@ -44,6 +44,12 @@ A reader at distance `h < d ≤ H` occurs at position `d−j` from the relay. Th
 
 In the same 64-group tests the peak outgoing repeat volume was 2,060 ID entries both with and without departures. The peak sum of incoming and outgoing entries was 2,987 with retirement and 2,060 without it. These figures exclude the direction and offset header on the preceding broadcast, which still goes to all linked neighbors. The simulator checks every ordered plan against the frozen splice before installation.
 
+## When does a shortcut change the loss budget?
+
+Run `python3 shortcuts.py` to grow 16 cliques of seven with a limit of one loss in nine transitions. The replay uses the cycle's own decisions for renewal, delivers midpoint instructions on physical links and combines both sets of requests before closing links. It checks the cycle projection after every transition. In quiet growth the peaks per device are 26 outgoing calls, 54 links and 12 outgoing midpoint instructions, measured separately.
+
+The switch into snapshot 60 opens a link from device 0 to device 81, now 32 positions ahead. Devices 21 and 81 can leave together on that switch. One transition later the same departures cost two losses each at devices 0 and 102. Even splitting the exits across the switch (21 first) costs two at device 0. The cycle alone allows all three schedules and renews its reserve. This tests a change in admissibility, not faster repair.
+
 ## Can forwarding overload a single device?
 
 Start with one device linked to the lowest ID in a stable ordered network. Every three rounds it sends its ID across all its crossing links, the recipients forward it within 11 positions including themselves, and everyone reached calls it once. Accept all calls and keep all links. With 96 peers, at most 11 new links arrive per batch, yet eventually all 96 call at once. Forwarding only to the six lowest IDs in each local packet instead keeps the peak at six. Neither run has departures.

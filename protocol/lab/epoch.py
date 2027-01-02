@@ -34,7 +34,8 @@ def splice(x, rows, pivot, remote, width):
 
 
 def run(k, window, size, count, seed, saturate=False, *, balanced=False,
-        traffic=None, retire=True, sliced=False):
+        traffic=None, retire=True, sliced=False, observe=None, renewals=()):
+    assert balanced or (observe is None and not renewals)
     rng = Random(seed)
     width = max(size-1, 25*k+1)
     groups = [list(range(i*size, (i+1)*size)) for i in range(count)]
@@ -185,6 +186,9 @@ def run(k, window, size, count, seed, saturate=False, *, balanced=False,
                 for x in active:
                     edges[x] -= gone
             live = [x for x in merged if x in active]
+            if observe is not None:
+                observe(tick + step, before, active, edges, state,
+                        targets if step == 4 else None)
             for g in ([a, b] if pair and step < 4 else [merged]):
                 left = [x for x in g if x in active]
                 assert all(y in edges[x] for x, y in zip(left, left[1:]))
@@ -211,6 +215,10 @@ def run(k, window, size, count, seed, saturate=False, *, balanced=False,
             start += 9
         active = set(epoch(groups[0], [], None, {start-tick: due}))
         assert exits == (2*(count-1) if retire else 0)
+        live = [x for x in groups[0] if x in active]
+        for schedule in renewals:
+            tick += 5
+            live = epoch(live, [], None, schedule)
         return len(active), exits, peak, extra//2
 
     joining = True
