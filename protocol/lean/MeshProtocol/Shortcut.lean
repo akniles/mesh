@@ -1570,6 +1570,47 @@ theorem sameGraph (n x y : Nat) :
   intros b l r u v
   cases l <;> simp [switchLink]
 
+/-- Build a local list in mailbox order. No level counter or old marks are inputs. -/
+def indexMail (home peer : Offer → Nat) (mail : List Offer) (linked : Nat → Bool) (x : Nat) :=
+  mail.filter fun p => home p == x && linked (peer p)
+
+def lookupMark (peer : Offer → Nat) (records : List Offer) (level : Nat) :=
+  (records.find? fun p => p.level == level).map fun p => (peer p, p.label)
+
+theorem indexSize (home peer : Offer → Nat) (mail : List Offer) (linked : Nat → Bool) (x : Nat) :
+    (indexMail home peer mail linked x).length ≤ mail.length := List.length_filter_le _ _
+
+private theorem indexLookup (home peer : Offer → Nat) (mail : Nat → List Offer)
+    (link : Nat → Nat → Bool) (x j : Nat) :
+    lookupMark peer (indexMail home peer (mail x) (link x) x) j =
+      install home peer (fun y => (mail y).filter fun p => p.level == j) link x := by
+  unfold lookupMark indexMail install
+  rw [List.find?_filter, List.find?_filter]
+  simp only [and_comm]
+  split <;> simp_all
+
+/-- One pass per direction suffices for all positive levels, even if a
+midpoint delivered to only one endpoint or the final switch lost a peer. -/
+theorem sparseInstall (n x : Nat) :
+    let a := dispatch w H events roster n (C n).frame
+    let mail := inbox (packets a (C n).levels) a.up a.edge x
+    let linked := fun y => decide ((C (n+1)).frame.graph x y)
+    let back := indexMail Offer.dst Offer.src mail linked x
+    let front := indexMail Offer.src Offer.dst mail linked x
+    ∀ j, lookupMark Offer.src back (j+1) = ((C (n+1)).levels (j+1)).back x ∧
+      lookupMark Offer.dst front (j+1) = ((C (n+1)).levels (j+1)).front x := by
+  intro a mail linked back front j
+  have eq : linked = cutover (packets a (C n).levels) a.up a.edge a.stay a.old a.base x := by
+    funext y
+    apply Bool.eq_iff_iff.mpr
+    exact decide_eq_true_iff.trans (sameGraph w H ids initial events roster n x y)
+  unfold back front mail
+  rw [eq]
+  exact ⟨indexLookup _ _ (inbox (packets a (C n).levels) a.up a.edge)
+    (cutover (packets a (C n).levels) a.up a.edge a.stay a.old a.base) x (j+1),
+    indexLookup _ _ (inbox (packets a (C n).levels) a.up a.edge)
+    (cutover (packets a (C n).levels) a.up a.edge a.stay a.old a.base) x (j+1)⟩
+
 local notation "D" => emitted w H ids initial events roster
 
 /-- Charge both directions to the reader's current network. The list used
