@@ -2688,6 +2688,8 @@ theorem Partition.eventPlans [DecidableEq α] (part : Partition w E t H h row re
     ∃ u v : List α, Band w E t H h row rev (u ++ [z]) ∧ Band w E t H h row rev (v ++ [r]) ∧
       ((u ++ [z]) ++ (v ++ [r])).Nodup ∧
       (∀ x, x ∈ (u ++ [z]) ++ (v ++ [r]) ↔ w.live t x ∧ (rel x z ∨ rel x r)) ∧
+      (∀ s ∈ [u ++ [z], v ++ [r]],
+        (events.filter fun p => decide (p.1 ∈ s ∨ p.2 ∈ s)) = [(z,r)]) ∧
       Plans H ((u ++ [z]) ++ (v ++ [r])) (fun x => decide (w.live (t+4) x))
         (fun x => readMail H false x (plan w E t H row x) (mail x))
         (fun x => readMail H true x (plan w E t H rev x) (mail x)) := by
@@ -2712,9 +2714,22 @@ theorem Partition.eventPlans [DecidableEq α] (part : Partition w E t H h row re
     · rintro ⟨hx, hxp⟩
       obtain ⟨l, hl, xl, pl⟩ := (history x p hx (live p hp)).mpr hxp
       exact part.separate l hl s hs p pl hp ▸ xl
-  refine ⟨u, v, au, cv, nd, ?_, ?_⟩
+  refine ⟨u, v, au, cv, nd, ?_, ?_, ?_⟩
   · intro x
     rw [List.mem_append, left, right, side a ha z za, side c hc r rc, and_or_left]
+  · intro s hs
+    have original : ∃ l, parts l ∧ (∀ x, x ∈ s ↔ x ∈ l) ∧ (z ∈ s ∨ r ∈ s) := by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
+      rcases hs with rfl | rfl
+      · exact ⟨a, ha, left, .inl (by simp)⟩
+      · exact ⟨c, hc, right, .inr (by simp)⟩
+    obtain ⟨l, hl, rotate, hit⟩ := original
+    apply isolatedEvent _ sep event hit
+    intro x hx y hy
+    have live := (part.installed l hl).1.live
+    have xl := (rotate x).mp hx
+    have yl := (rotate y).mp hy
+    exact (history x y (live x xl) (live y yl)).mp ⟨l, hl, xl, yl⟩
   have links : ∀ y ∈ (u ++ [z]) ++ (v ++ [r]), ∀ x, E t y x ↔ x ∈ row y ∨ x ∈ rev y := by
     intro y hy
     exact (List.mem_append.mp hy).elim (au.2.2 y) (cv.2.2 y)
@@ -2750,6 +2765,50 @@ theorem Band.untouched [DecidableEq α] {s : List α} (a : Band w E t H h row re
     simp [collect, flat]
   exact silent _ _ (silent _ _ none)
 
+/-- Selective repeats need not reproduce the full inbox. They preserve both
+ordered decisions on every network before the switch, even for a caller
+that will leave during that transition. -/
+theorem Partition.selectiveDecisions [DecidableEq α] (part : Partition w E t H h row rev parts)
+    {rel : α → α → Prop}
+    (history : ∀ x y, w.live t x → w.live t y → (together parts x y ↔ rel x y))
+    {events : List (α × α)} (sep : events.Pairwise (independent rel))
+    (valid : ∀ z r, (z,r) ∈ events → ¬rel z r ∧ w.live (t+5) z ∧ w.live (t+5) r)
+    (pos : 0 < W) (budget : w.Budget E W k) (q : Quiet w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k) :
+    let full := collect (fun x => decide (w.live (t+4) x)) row rev
+      (collect (fun x => decide (w.live (t+3) x)) row rev (receipts w E t H row rev events))
+    let small := selectiveNotices w E t H k row rev events
+    ∀ x, w.live (t+4) x →
+      readMail H false x (plan w E t H row x) (small x) = readMail H false x (plan w E t H row x) (full x) ∧
+      readMail H true x (plan w E t H rev x) (small x) = readMail H true x (plan w E t H rev x) (full x) := by
+  intro full small x hx
+  have live := w.earlier (show t ≤ t+4 by omega) hx
+  obtain ⟨s, hs, mem⟩ := part.cover x live
+  have a := part.installed s hs
+  by_cases hit : ∃ p ∈ events, p.1 ∈ s ∨ p.2 ∈ s
+  · obtain ⟨⟨z,r⟩, ev, side⟩ := hit
+    obtain ⟨diff, hz, hr⟩ := valid z r ev
+    obtain ⟨u,v,b,c,nd,cover,one,plans⟩ := part.eventPlans history sep ev diff hz hr pos budget q width radius
+    have same := fun y hy => (history x y live (a.1.live y hy)).mp ⟨s,hs,mem,hy⟩
+    obtain ⟨l,d,cut⟩ := List.append_of_mem ((cover x).mpr ⟨live, side.imp (same z) (same r)⟩)
+    have f := plans l x d cut (decide_eq_true hx)
+    have g := part.selectivePlans b c nd pos budget q width radius hz hr events one l x d cut (decide_eq_true hx)
+    exact ⟨g.1.trans f.1.symm, g.2.trans f.2.symm⟩
+  have empty : full x = [] := a.untouched hit x mem
+  have none : small x = [] := by
+    apply List.eq_nil_iff_forall_not_mem.mpr
+    intro p hp
+    have got : p ∈ full x := by
+      unfold full
+      rw [part.collect_exact q 3 (by decide)]
+      simp only [part.collect_exact q 2 (by decide)]
+      unfold small selectiveNotices at hp
+      rw [part.selective_exact q] at hp
+      exact flaggedSubset hp
+    simp [empty] at got
+  rw [none, empty]
+  exact ⟨rfl,rfl⟩
+
 /-- The same broadcast gives a cyclic witness for every potential caller,
 including unrelated networks and devices leaving at cutover. -/
 theorem Partition.callerPlans [DecidableEq α] (part : Partition w E t H h row rev parts)
@@ -2772,7 +2831,7 @@ theorem Partition.callerPlans [DecidableEq α] (part : Partition w E t H h row r
   by_cases hit : ∃ p ∈ events, p.1 ∈ s ∨ p.2 ∈ s
   · obtain ⟨⟨z,r⟩, ev, side⟩ := hit
     obtain ⟨diff, hz, hr⟩ := valid z r ev
-    obtain ⟨u,v,_,_,nd,cover,plans⟩ := part.eventPlans history sep ev diff hz hr pos budget q width radius
+    obtain ⟨u,v,_,_,nd,cover,_,plans⟩ := part.eventPlans history sep ev diff hz hr pos budget q width radius
     have same := fun y hy => (history x y live (a.1.live y hy)).mp ⟨s,hs,mem,hy⟩
     exact ⟨_, (cover x).mpr ⟨live, side.imp (same z) (same r)⟩, nd, plans⟩
   refine ⟨s, mem, a.1.unique, ?_⟩
@@ -2855,7 +2914,7 @@ theorem Partition.concurrentBands [DecidableEq α] (part : Partition w E t H h r
   constructor
   · intro z r ev
     obtain ⟨diff,hz,hr⟩ := valid z r ev
-    obtain ⟨u,v,a,c,nd,cover,p⟩ := part.eventPlans history sep ev diff hz hr pos budget q width radius
+    obtain ⟨u,v,a,c,nd,cover,_,p⟩ := part.eventPlans history sep ev diff hz hr pos budget q width radius
     refine ⟨((u ++ [z]) ++ (v ++ [r])).filter live, ?_, ?_⟩
     · exact mergedBand a.1 a.2.1 c.1 c.2.1 hz hr nd pos budget q.hold width radius
         (fun l y d cut hy => p l y d cut (earlier y hy)) (fun x hx _ => all x hx)
