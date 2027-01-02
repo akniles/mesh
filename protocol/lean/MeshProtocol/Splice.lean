@@ -2360,6 +2360,26 @@ theorem Partition.eventPlans [DecidableEq α] (part : Partition w E t H h row re
   simpa only [same] using (show readMail H false x (plan w E t H row x) (notices w E t H row rev z r x) = _ ∧
     readMail H true x (plan w E t H rev x) (notices w E t H row rev z r x) = _ from single pre x post cut live)
 
+theorem Band.untouched [DecidableEq α] {s : List α} (a : Band w E t H h row rev s)
+    {events : List (α × α)} (hit : ¬∃ p ∈ events, p.1 ∈ s ∨ p.2 ∈ s) :
+    ∀ y ∈ s, collect (fun x => decide (w.live (t+4) x)) row rev
+      (collect (fun x => decide (w.live (t+3) x)) row rev (receipts w E t H row rev events)) y = [] := by
+  have none : ∀ y ∈ s, receipts w E t H row rev events y = [] := by
+    intro y hy
+    rw [receipts_project events hy, List.filter_eq_nil_iff.mpr]
+    · rfl
+    intro p hp
+    simp only [decide_eq_true_eq]
+    exact fun h => hit ⟨p,hp,h⟩
+  have silent (alive : α → Bool) (boxes : α → List (Packet α)) (empty : ∀ y ∈ s, boxes y = []) :
+      ∀ y ∈ s, collect alive row rev boxes y = [] := by
+    intro y hy
+    rw [a.collectLocal alive (right := fun _ => []) empty y hy]
+    have flat (l : List α) : l.flatMap (fun _ => ([] : List (Packet α))) = [] := by
+      induction l <;> simp_all only [List.flatMap_nil, List.flatMap_cons, List.nil_append]
+    simp [collect, flat]
+  exact silent _ _ (silent _ _ none)
+
 /-- The same broadcast gives a cyclic witness for every potential caller,
 including unrelated networks and devices leaving at cutover. -/
 theorem Partition.callerPlans [DecidableEq α] (part : Partition w E t H h row rev parts)
@@ -2385,23 +2405,9 @@ theorem Partition.callerPlans [DecidableEq α] (part : Partition w E t H h row r
     obtain ⟨u,v,_,_,nd,cover,plans⟩ := part.eventPlans history sep ev diff hz hr pos budget q width radius
     have same := fun y hy => (history x y live (a.1.live y hy)).mp ⟨s,hs,mem,hy⟩
     exact ⟨_, (cover x).mpr ⟨live, side.imp (same z) (same r)⟩, nd, plans⟩
-  have none : ∀ y ∈ s, receipts w E t H row rev events y = [] := by
-    intro y hy
-    rw [receipts_project events hy, List.filter_eq_nil_iff.mpr]
-    · rfl
-    intro p hp
-    simp only [decide_eq_true_eq]
-    exact fun h => hit ⟨p,hp,h⟩
-  have silent (alive : α → Bool) (boxes : α → List (Packet α)) (empty : ∀ y ∈ s, boxes y = []) :
-      ∀ y ∈ s, collect alive row rev boxes y = [] := by
-    intro y hy
-    rw [a.collectLocal alive (right := fun _ => []) empty y hy]
-    have flat (l : List α) : l.flatMap (fun _ => ([] : List (Packet α))) = [] := by
-      induction l <;> simp_all only [List.flatMap_nil, List.flatMap_cons, List.nil_append]
-    simp [collect, flat]
   refine ⟨s, mem, a.1.unique, ?_⟩
   intro l y r cut ay
-  have quiet : mail y = [] := silent _ _ (silent _ _ none) y (by rw [cut]; simp)
+  have quiet : mail y = [] := a.untouched hit y (by rw [cut]; simp)
   simp only [quiet, readMail]
   exact a.1.frozenPlans a.2.1 pos budget width radius
     (alive := fun u => decide (w.live (t+4) u))
@@ -2435,6 +2441,65 @@ theorem cutover_symm [DecidableEq α] (witness : ∀ u v, E t u v → E t v u)
       exact and_congr_right fun _ => and_comm
   simp only [cutover, propext (swap 4 (by decide)), switchLink]
   ac_rfl
+
+/-- Independent splices and untouched cycles install their reserves on one
+transport trace. The final departures filter the readers, not the frozen order. -/
+theorem Partition.concurrentBands [DecidableEq α] (part : Partition w E t H h row rev parts)
+    {rel : α → α → Prop}
+    (history : ∀ x y, w.live t x → w.live t y → (together parts x y ↔ rel x y))
+    {events : List (α × α)} (sep : events.Pairwise (independent rel))
+    (valid : ∀ z r, (z,r) ∈ events → ¬rel z r ∧ w.live (t+5) z ∧ w.live (t+5) r)
+    (pos : 0 < W) (budget : w.Budget E W k) (q : Quiet w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k) :
+    let mail := collect (fun x => decide (w.live (t+4) x)) row rev
+      (collect (fun x => decide (w.live (t+3) x)) row rev (receipts w E t H row rev events))
+    let f := fun x => readMail H false x (plan w E t H row x) (mail x)
+    let b := fun x => readMail H true x (plan w E t H rev x) (mail x)
+    let link := cutover w E t f b
+    let installed := Band w E (t+5) H h (fun x => (f x).filter (link x))
+      (fun x => (b x).filter (link x))
+    (∀ x y, E (t+5) x y ↔ link x y = true) →
+    (∀ z r, (z,r) ∈ events → ∃ s, installed s ∧
+      ∀ x, x ∈ s ↔ w.live (t+5) x ∧ (rel x z ∨ rel x r)) ∧
+    ∀ s, parts s → (¬∃ p ∈ events, p.1 ∈ s ∨ p.2 ∈ s) →
+      installed (s.filter fun x => decide (w.live (t+5) x)) := by
+  intro mail f b link installed trace
+  let live := fun x => decide (w.live (t+5) x)
+  let choose := fun x y => decide (x ≠ y ∧ (y ∈ f x ∨ y ∈ b x))
+  have earlier (x : α) (hx : live x = true) : decide (w.live (t+4) x) = true :=
+    decide_eq_true (w.earlier (by omega) (of_decide_eq_true hx))
+  have all (x : α) (hx : w.live (t+5) x) : ∃ s, x ∈ s ∧ s.Nodup ∧ Plans H s live f b := by
+    obtain ⟨s,mem,nd,p⟩ := part.callerPlans history sep valid pos budget q width radius x
+      (w.earlier (by omega) hx)
+    exact ⟨s,mem,nd,fun l y r cut hy => p l y r cut (earlier y hy)⟩
+  have symm (x y : α) (e : E (t+5) x y) : E (t+5) y x := by
+    have hx : w.live (t+5) x := of_decide_eq_true (Bool.and_eq_true_iff.mp ((trace x y).mp e)).1
+    obtain ⟨s,hs,_⟩ := part.cover x (w.earlier (by omega) hx)
+    apply (trace y x).mpr
+    unfold link
+    rw [cutover_symm (part.installed s hs).1.symm q f b y x]
+    exact (trace x y).mp e
+  have step (x : α) (hx : w.live (t+5) x) (y : α) : link x y =
+      switchLink (decide (E (t+4) x y)) (live y) (choose x y) (choose y x) := by
+    simp only [link, cutover, decide_eq_true hx, Bool.true_and, live, choose]
+  constructor
+  · intro z r ev
+    obtain ⟨diff,hz,hr⟩ := valid z r ev
+    obtain ⟨u,v,a,c,nd,cover,p⟩ := part.eventPlans history sep ev diff hz hr pos budget q width radius
+    refine ⟨((u ++ [z]) ++ (v ++ [r])).filter live, ?_, ?_⟩
+    · exact mergedBand a.1 a.2.1 c.1 c.2.1 hz hr nd pos budget q.hold width radius
+        (fun l y d cut hy => p l y d cut (earlier y hy)) (fun x hx _ => all x hx)
+        choose (fun _ _ => decide_eq_true_iff) link (fun x y => (trace x y).symm) symm step
+    intro x
+    rw [List.mem_filter, cover, show live x = true ↔ w.live (t+5) x from decide_eq_true_iff]
+    exact ⟨fun h => ⟨h.2,h.1.2⟩, fun h => ⟨⟨w.earlier (by omega) h.1,h.2⟩,h.1⟩⟩
+  intro s hs miss
+  have a := part.installed s hs
+  refine renewalBand a.1 a.2.1 pos budget q.hold width radius ?_ (fun x hx _ => all x hx)
+    choose (fun _ _ => decide_eq_true_iff) link (fun x y => (trace x y).symm) symm step
+  intro x hx _
+  have empty : mail x = [] := a.untouched miss x hx
+  simp [f,b,empty,readMail]
 
 /-- Transport symmetry does not depend on any group remaining inhabited. -/
 theorem History.symmetric [DecidableEq α] {rev : α → List α} {rel : α → α → Prop}
