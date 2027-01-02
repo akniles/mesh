@@ -313,4 +313,60 @@ theorem advanceHit (once : mids.Nodup) (l : Exclusive s.back) (r : Exclusive s.f
   exact ⟨both.1,both.2,installHit Offer.src Offer.dst link (uniq.imp fun e => e.1) p f both.1,
     installHit Offer.dst Offer.src link (uniq.imp fun e => e.2) p g both.2⟩
 
+section PairLoss
+
+variable {V : Type} {base physical : V → V → Prop}
+
+/-- With one loss allowed and no other exits, two distinct devices may leave
+    together exactly when they have no common observer. -/
+def PairAllowed (edge : V → V → Prop) (x y : V) : Prop :=
+  x ≠ y ∧ ¬ ∃ z, edge z x ∧ edge z y
+
+/-- A new neighbor cannot be far from any old neighbor if every previously
+    allowed pair of exits must remain possible. -/
+theorem commonObserver (preserve : ∀ x y, PairAllowed base x y → PairAllowed physical x y)
+    {z x y : V} (hx : physical z x) (hy : physical z y) (ne : x ≠ y) :
+    ∃ w, base w x ∧ base w y := by
+  apply Classical.byContradiction
+  intro absent
+  exact (preserve x y ⟨ne, absent⟩).2 ⟨z, hx, hy⟩
+
+/-- A potential changing by at most H per base hop changes by at most 3H
+    per physical hop. Each observer must retain at least one base neighbor. -/
+theorem hopLimit (preserve : ∀ x y, PairAllowed base x y → PairAllowed physical x y)
+    (retain : ∀ z, ∃ x, base z x ∧ physical z x)
+    (f : V → Nat) (H : Nat) (bound : ∀ z x, base z x → f z ≤ f x + H ∧ f x ≤ f z + H)
+    {z y : V} (hy : physical z y) : f y ≤ f z + 3 * H := by
+  obtain ⟨x, bx, hx⟩ := retain z
+  have a := bound z x bx
+  by_cases ne : x = y
+  · subst y; omega
+  obtain ⟨w, wx, wy⟩ := commonObserver preserve hx hy ne
+  have b := bound w x wx
+  have c := bound w y wy
+  omega
+
+/-- Even without retaining any old links, an even walk can be grouped
+    into pairs of edges. Each pair pays at most two base hops. -/
+inductive Paired (edge : V → V → Prop) (start : V) : Nat → V → Prop where
+  | nil : Paired edge start 0 start
+  | step {m x z y} : Paired edge start m x → edge z x → edge z y →
+      Paired edge start (m+1) y
+
+theorem pairedLimit (preserve : ∀ x y, PairAllowed base x y → PairAllowed physical x y)
+    (f : V → Nat) (H : Nat) (bound : ∀ z x, base z x → f z ≤ f x + H ∧ f x ≤ f z + H)
+    {s y : V} {m : Nat} (walk : Paired physical s m y) : f y ≤ f s + m * (H + H) := by
+  induction walk with
+  | nil => simp
+  | @step m x z y _ hx hy ih =>
+    rw [Nat.succ_mul]
+    by_cases ne : x = y
+    · subst y; omega
+    obtain ⟨w, wx, wy⟩ := commonObserver preserve hx hy ne
+    have b := bound w x wx
+    have c := bound w y wy
+    omega
+
+end PairLoss
+
 end MeshProtocol.Shortcut

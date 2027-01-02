@@ -136,6 +136,14 @@ In round four, a midpoint with an incoming and outgoing step of the same level s
 
 This paper argument predicts order `log(n+1)` extra records, incident links, incoming and outgoing attempts, new links and ID traffic per device even at a switch for fixed parameters. Two steps per level suffice at each endpoint; straightforward scans cost at most quadratic work in the record count. Labels can name departed devices but expire with the steps; no cumulative archive is required. Once the cycle stops changing, after `⌊log₂ n⌋` further epochs every power of two below `n` is simultaneously installed from fresh seeds. Binary expansion of a forward distance then gives at most `⌈log₂ n⌉` hops. This stabilization time is separate from the constant merge deadline and continuous paths on the underlying cycle. The combined local execution and its bounds still need verification.
 
+## Can shorter routes preserve every departure schedule of the cycle?
+
+No, even if the new graph replaces the cycle entirely. Consider one quiet network after loss-free merges, with `k = 1`, any window and no pending introduction. Let the only exits be a simultaneous pair. They are allowed exactly when no device is linked to both. For example, on a cycle of 112 positions with links up to distance 26, positions −21 and 32 have no common neighbor. Adding just the link from 0 to 32 makes 0 lose two neighbors. This comparison concerns open links, not cached IDs.
+
+Suppose a connected replacement preserves every such allowed pair. Any two distinct ends of a two-hop walk in the replacement must have a common neighbor in the original graph. Thus any even walk can be translated back without increasing its length (erase immediate returns). [Lean](lean/MeshProtocol/Shortcut.lean) proves the resulting distance bound `pairedLimit` for any quantity changing by at most `H` per original hop.
+
+For the diameter argument, take three positions spaced as evenly as possible around the cycle. From a fixed root in the replacement, two of their shortest paths have the same parity. Joining these paths at the root gives an even walk of at most twice the replacement diameter. Circular distance from its start changes by at most `H` per original hop. Thus `floor(n/3) ≤ 2H × diameter`. For fixed radius, even unlimited memory cannot give logarithmic diameter while preserving all these exits. Schedule preservation is a comparison, not a requirement of the model.
+
 ## What remains open
 
 In a network of a million devices, Flood can ask one device to contact 999,999 others in a single round. The [experiments](lab/README.md) explore whether keeping a few nearby devices connected in ID order can reduce that cost. Preserving local links alone doesn't establish that two networks can merge cheaply or that routes stay short.
