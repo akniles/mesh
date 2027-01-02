@@ -2541,14 +2541,14 @@ private theorem Partition.collect_exact [DecidableEq α]
 
 /-- Only received copies, excluding local retention. The sender chooses
 its payload for each destination before the transport filters exits. -/
-def incoming [DecidableEq α] (alive : α → Bool) (row rev : α → List α)
-    (send : α → α → List (Packet α)) (y : α) : List (Packet α) :=
+def incoming [DecidableEq α] {β : Type} [BEq β] (alive : α → Bool) (row rev : α → List α)
+    (send : α → α → List β) (y : α) : List β :=
   if alive y then (((row y ++ rev y).eraseDups.filter alive).flatMap
     fun x => send x y).eraseDups else []
 
-private theorem Partition.incoming_exact [DecidableEq α]
+private theorem Partition.incoming_exact [DecidableEq α] {β : Type} [BEq β] [LawfulBEq β]
     (a : Partition w E t H h row rev parts) (q : Quiet w E t)
-    (i : Nat) (hi : i < 4) (send : α → α → List (Packet α)) (y : α) (p : Packet α) :
+    (i : Nat) (hi : i < 4) (send : α → α → List β) (y : α) (p : β) :
     p ∈ incoming (fun x => decide (w.live (t+i+1) x)) row rev send y ↔
       w.live (t+i+1) y ∧ ∃ x, p ∈ send x y ∧ w.live (t+i+1) x ∧ E (t+i) x y := by
   by_cases hy : w.live (t+i+1) y
@@ -2568,6 +2568,50 @@ private theorem Partition.incoming_exact [DecidableEq α]
     · rintro ⟨x, got, hx, edge⟩
       exact ⟨x, ⟨(band.2.2 y mem x).mp (band.1.symm x y (old i (Nat.le_refl _) x edge)), hx⟩, got⟩
   · simp [incoming, hy]
+
+/-- Retain every direct payload. For forwarding, deduplicate only after
+attaching the instruction, so distinct offsets cannot overwrite each other. -/
+def slicedBoxes [DecidableEq α] (first last : α → Bool) (row rev : α → List α)
+    (h k : Nat) (boxes : α → List (Packet α)) (y : α) :=
+  let queue := incoming first row rev fun x z =>
+    (boxes x).map fun p => (p, instruction k (row x) (rev x) z)
+  let send := fun z v => (queue z).flatMap fun item =>
+    match item.2 with
+    | none => []
+    | some (dir, j) =>
+      if v ∈ repeatSlice h k j (if dir then row z else rev z) then [item.1] else []
+  if last y then (collect first row rev boxes y ++
+    incoming last row rev send y).eraseDups else []
+
+theorem Partition.sliced_exact [DecidableEq α] (a : Partition w E t H h row rev parts)
+    (q : Quiet w E t) (k : Nat) (boxes : α → List (Packet α))
+    (protectedSrc : ∀ x, ∀ p ∈ boxes x, w.live (t+4) x) (y : α) (p : Packet α) :
+    p ∈ slicedBoxes (fun x => decide (w.live (t+3) x)) (fun x => decide (w.live (t+4) x))
+      row rev h k boxes y ↔ ∃ x, p ∈ boxes x ∧ slicedReceipt w E t h k row rev x y := by
+  by_cases hy : w.live (t+4) y
+  · simp only [slicedBoxes, hy, decide_true, ite_true, List.mem_eraseDups, List.mem_append,
+      a.collect_exact q 2 (by decide), a.incoming_exact q 3 (by decide),
+      List.mem_flatMap, a.incoming_exact q 2 (by decide), List.mem_map, true_and]
+    constructor
+    · rintro (⟨_, x, got, _, edge⟩ | ⟨z, ⟨⟨v, inst⟩, ⟨_, x, ⟨u, got, eq⟩, _, e⟩, sent⟩, hz, last⟩)
+      · exact ⟨x, got, protectedSrc x p got, hy, edge.imp_right Or.inl⟩
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
+        cases hi : instruction k (row x) (rev x) z with
+        | none => simp [hi] at sent
+        | some pair =>
+          obtain ⟨dir, j⟩ := pair
+          by_cases mem : y ∈ repeatSlice h k j (if dir then row z else rev z)
+          · simp [hi, mem] at sent
+            subst p
+            exact ⟨x, got, protectedSrc x u got, hy, Or.inr (Or.inr ⟨z, dir, j, e, hz, hi, mem, last⟩)⟩
+          · simp [hi, mem] at sent
+    · rintro ⟨x, got, hx, _, path⟩
+      rcases path with self | direct | ⟨z, dir, j, e, hz, hi, mem, last⟩
+      · exact Or.inl ⟨w.earlier (by omega) hy, x, got, w.earlier (by omega) hx, Or.inl self⟩
+      · exact Or.inl ⟨w.earlier (by omega) hy, x, got, w.earlier (by omega) hx, Or.inr direct⟩
+      · exact Or.inr ⟨z, ⟨(p, some (dir, j)), ⟨w.earlier (by omega) hz, x,
+          ⟨p, got, by simp [hi]⟩, w.earlier (by omega) hx, e⟩, by simp [mem]⟩, hz, last⟩
+  · simp [slicedBoxes, slicedReceipt, hy]
 
 /-- Two projections of the same first transmission: retain all copies,
 but only marked copies enter the repeat queue. Filter before deduplication. -/
