@@ -641,5 +641,55 @@ theorem blockLoss {α : Type} {w : Mesh.World α} {E : Nat → α → α → Pro
         List.length_nil, ite_eq_left rfl] at h
       omega
 
+/-- Charge disjoint full blocks without slack. Only the final short prefix
+of the rotated cycle needs an allowance for a departing last observer. -/
+theorem cycleShrink {α : Type} {w : Mesh.World α} {E : Nat → α → α → Prop}
+    {W k t H h : Nat} {f : α → List α} {xs : List α}
+    (pos : 0 < W) (kp : 0 < k) (radius : 15*k ≤ h)
+    (budget : w.Budget E W k) (keep : Hold w E t)
+    (c : CycleRows w E t H h f xs) (r : Nat) (hr : r ≤ 5) :
+    2 * (xs.length + 15*k) ≤
+      3 * ((xs.filter fun x => decide (w.live (t+r) x)).length + 15*k) := by
+  let ok := fun x => decide (w.live (t+r) x)
+  have cost := Nat.mul_le_mul_right k hr
+  have block : ∀ a b : List α, CycleRows w E t H h f (a ++ b) → a.length ≤ 15*k+1 →
+      a.length ≤ (a.filter ok).length + r*k +
+        (if (a.filter ok).length = 0 then 1 else 0) := by
+    intro a b d len
+    apply blockLoss pos budget keep a (List.nodup_append.mp d.unique).1
+      (fun x hx => d.live x (List.mem_append_left _ hx)) _ r hr
+    intro x hx y hy ne
+    obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hx
+    obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hy
+    have diff : i ≠ j := by intro eq; subst j; exact ne rfl
+    have ai : i < (a ++ b).length := by simp; omega
+    have aj : j < (a ++ b).length := by simp; omega
+    by_cases lt : i < j
+    · simpa only [List.getElem_append_left hi, List.getElem_append_left hj] using
+        d.ahead i j ai aj lt (by omega)
+    · simpa only [List.getElem_append_left hi, List.getElem_append_left hj] using
+        d.symm _ _ (d.ahead j i aj ai (by omega) (by omega))
+  suffices all : ∀ n : Nat, ∀ a b : List α, a.length = n → CycleRows w E t H h f (a ++ b) →
+      2 * (a.length + 15*k) ≤ 3 * ((a.filter ok).length + 15*k) by
+    exact all _ xs [] rfl (by simpa)
+  intro n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    intro a b size d
+    by_cases short : a.length ≤ 15*k+1
+    · have := block a b d short
+      split at this <;> omega
+    let u := a.take (15*k+1)
+    let v := a.drop (15*k+1)
+    have eq : a = u ++ v := (List.take_append_drop _ _).symm
+    have len : u.length = 15*k+1 := by simp [u, Nat.min_eq_left (by omega : 15*k+1 ≤ a.length)]
+    have small : v.length < n := by simp only [v, List.length_drop]; omega
+    rw [eq, List.append_assoc] at d
+    have head := block u _ d (by omega)
+    have tail := ih v.length small v (b ++ u) rfl (by
+      rw [← List.append_assoc]; exact CycleRows.recut u (v ++ b) d)
+    rw [eq, List.filter_append, List.length_append, List.length_append]
+    split at head <;> omega
+
 end Population
 end MeshProtocol.Shortcut
