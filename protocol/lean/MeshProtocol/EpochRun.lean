@@ -354,6 +354,46 @@ theorem transition (n : Nat) :
 
 variable {w H events init}
 
+noncomputable def selectiveStep (w : Mesh.World α) (H k t : Nat)
+    (E : Nat → α → α → Prop) (s : Boundary α) (pairs : List (α × α)) : Boundary α :=
+  let mail := selectiveNotices w E t H k s.front s.back pairs
+  let f := fun x => readMail H false x (plan w E t H s.front x) (mail x)
+  let b := fun x => readMail H true x (plan w E t H s.back x) (mail x)
+  let link := cutover w E t f b
+  ⟨fun x y => link x y = true, fun x => (f x).filter (link x), fun x => (b x).filter (link x)⟩
+
+open Classical in
+/-- Both endpoints use the same decisions as with unrestricted repeats.
+The entire next state agrees, including links not requested by both endpoints. -/
+theorem selectiveStep_eq {t : Nat} {E : Nat → α → α → Prop} {s : Boundary α}
+    {parts : List α → Prop} (part : Partition w E t H (H-10*k) s.front s.back parts)
+    {rel : α → α → Prop}
+    (history : ∀ x y, w.live t x → w.live t y → (together parts x y ↔ rel x y))
+    {pairs : List (α × α)} (sep : pairs.Pairwise (independent rel))
+    (valid : ∀ z r, (z,r) ∈ pairs → ¬rel z r ∧ w.live (t+5) z ∧ w.live (t+5) r)
+    (pos : 0 < W) (budget : w.Budget E W k) (q : Quiet w E t) (width : 25*k+1 ≤ H) :
+    selectiveStep w H k t E s pairs = step w H t E s pairs := by
+  let full := collect (fun x => decide (w.live (t+4) x)) s.front s.back
+    (collect (fun x => decide (w.live (t+3) x)) s.front s.back
+      (receipts w E t H s.front s.back pairs))
+  let small := selectiveNotices w E t H k s.front s.back pairs
+  let choose := fun dir row (mail : α → List (Packet α)) x =>
+    readMail H dir x (plan w E t H row x) (mail x)
+  have same : ∀ x, choose false s.front small x = choose false s.front full x ∧
+      choose true s.back small x = choose true s.back full x := by
+    intro x
+    by_cases hx : w.live (t+4) x
+    · exact part.selectiveDecisions history sep valid pos budget q width rfl x hx
+    · simp [choose, small, full, selectiveNotices, selectiveBoxes, collect, hx]
+  have f := funext fun x => (same x).1
+  have b := funext fun x => (same x).2
+  let install := fun (u v : α → List α) =>
+    let link := cutover w E t u v
+    Boundary.mk (fun x y => link x y = true) (fun x => (u x).filter (link x))
+      (fun x => (v x).filter (link x))
+  exact (congrArg (fun u => install u (choose true s.back small)) f).trans
+    (congrArg (install (choose false s.front full)) b)
+
 /-- The survivor cycles are proof witnesses only. Every batch, including an
 empty batch, reads the installed rows left by the preceding switch. -/
 theorem reserves {links : α → α → Prop} {ids : α → List α}
