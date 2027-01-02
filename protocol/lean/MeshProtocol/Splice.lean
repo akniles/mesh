@@ -777,6 +777,68 @@ theorem commonRepeater {W k : Nat} (c : CycleRows w E t H h row xs)
     fun d b hd dh dst => keep.untilSwitch ((span z mem).2 d b hd dh) 3 (by omega)
       (w.earlier (by omega) live) (w.earlier (by omega) dst)⟩
 
+/-- Recover a mark's row index without assuming equal prefix lengths. -/
+theorem markIndex {x z : α} {k : Nat} (c : CycleRows w E t H h row (x :: xs))
+    (mark : z ∈ repeaters k (row x)) :
+    ∃ i, ∃ a : i < xs.length, 10*k ≤ i ∧ i ≤ 14*k ∧ xs[i] = z := by
+  obtain ⟨r, _, _, eq⟩ := c.cover 0 (by simp)
+  simp at eq
+  unfold repeaters at mark
+  rw [eq] at mark
+  obtain ⟨i, hi, e⟩ := List.mem_iff_getElem.mp mark
+  rw [List.getElem_take, List.getElem_drop, List.getElem_take] at e
+  simp only [List.length_take, List.length_drop] at hi
+  exact ⟨10*k+i, by omega, by omega, by omega, e⟩
+
+/-- A relay can suppress a double mark: the introducer already has a
+channel to every other reader, including those outside the forward prefix. -/
+theorem doubleDirect {x z : α} {k : Nat} {back : α → List α}
+    (c : CycleRows w E t H h row (x :: xs))
+    (rev : CycleRows w E t H h back (x :: xs.reverse))
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (f : z ∈ repeaters k (row x)) (b : z ∈ repeaters k (back x))
+    (d : Nat) (hd : d < xs.length) : E t x xs[d] := by
+  obtain ⟨i, ai, _, hi, fi⟩ := c.markIndex f
+  obtain ⟨j, aj, _, hj, bj⟩ := rev.markIndex b
+  rw [List.getElem_reverse] at bj
+  rw [List.length_reverse] at aj
+  have diff := List.pairwise_iff_getElem.mp (List.nodup_cons.mp c.unique).2
+  have sum : xs.length+1 = (i+1)+(j+1) := by
+    rcases Nat.lt_trichotomy i (xs.length-1-j) with lt | eq | gt
+    · exact False.elim (diff _ _ ai (by omega) lt (fi.trans bj.symm))
+    · omega
+    · exact False.elim (diff _ _ (by omega) ai gt (bj.trans fi.symm))
+  rcases doubleMark (d := d+1) width radius sum (by omega) (by omega) with near | near
+  · exact c.ahead 0 (d+1) (by simp) (by simp [hd]) (by omega) (by omega)
+  have edge := rev.ahead 0 (xs.length-1-d+1) (by simp) (by simp; omega) (by omega) (by omega)
+  simp only [List.getElem_cons_succ, List.getElem_reverse, show xs.length-1-(xs.length-1-d) = d by omega] at edge
+  exact edge
+
+/-- For a surviving reader without a direct channel, the common relay
+has just one mark and includes that reader in its local send slice. -/
+theorem slicedRelay {x : α} {k W : Nat} {back : α → List α}
+    (c : CycleRows w E t H h row (x :: xs))
+    (rev : CycleRows w E t H h back (x :: xs.reverse))
+    (pos : 0 < W) (budget : w.Budget E W k) (keep : Hold w E t)
+    (width : 25*k+1 ≤ H) (radius : h = H-10*k)
+    (d : Nat) (hd : d < xs.length) (range : d+1 ≤ H)
+    (src : w.live (t+4) x) (dst : w.live (t+4) xs[d]) (missing : ¬ E (t+2) x xs[d]) :
+    ∃ i, ∃ a : i < xs.length, 10*k ≤ i ∧ i ≤ 14*k ∧
+      xs[i] ∈ repeaters k (row x) ∧ xs[i] ∉ repeaters k (back x) ∧
+      w.live (t+4) xs[i] ∧ E (t+2) x xs[i] ∧ E (t+3) xs[i] xs[d] ∧
+      xs[d] ∈ repeatSlice h k (i+1) (row xs[i]) := by
+  have absent : ¬ E t x xs[d] := fun edge => missing (keep.untilSwitch edge 2 (by omega)
+    (w.earlier (by omega) src) (w.earlier (by omega) dst))
+  have far : h < d+1 := Nat.lt_of_not_ge fun near => absent
+    (c.ahead 0 (d+1) (by simp) (by simp [hd]) (by omega) (by omega))
+  obtain ⟨z, mark, live, first, next⟩ := c.commonRepeater pos budget keep width radius
+    (by simp) (by simp; omega) src
+  obtain ⟨i, ai, lo, hi, rfl⟩ := c.markIndex mark
+  exact ⟨i, ai, lo, hi, mark, fun b => absent (c.doubleDirect rev width radius mark b d hd),
+    live, first, next (d+1) (by simp [hd]) far range dst,
+    c.repeatSlice_covers width radius (i+1) (d+1) (by simp [ai]) (by simp [hd])
+      (by omega) (by omega) far range⟩
+
 /-- Reception by the end of round four: retain the introducer's own
 packet, keep a direct copy, or receive a repeat from a first recipient. -/
 def Notice (w : Mesh.World α) (E : Nat → α → α → Prop) (t : Nat) (src dst : α) : Prop :=
