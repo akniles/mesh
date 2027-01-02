@@ -715,6 +715,55 @@ theorem repeatTraffic (n : Nat) (y : α) (hy : w.live (5*n+3) y) :
   rw [← Nat.add_mul]
   exact Nat.mul_le_mul_right _ limits.2
 
+open Classical in
+/-- Pre-exit outgoing traffic in the repeat round. Each copy is labelled
+with its sender; repeated payloads to different destinations count separately. -/
+theorem sliceTraffic (n : Nat) (y : α) (hy : w.live (5*n+3) y) :
+    let E := linksAt sliced w H k (seed links ids) (schedule starts)
+    let s := states sliced w H k (seed links ids) (schedule starts) n
+    let alive := fun x => decide (w.live (5*n+3) x)
+    let peers := (s.front y ++ s.back y).eraseDups.filter alive
+    let queue := incoming alive s.front s.back (fun x z =>
+      (receipts w E (5*n) H s.front s.back (schedule starts n) x).map
+        fun p => (p, instruction k (s.front x) (s.back x) z)) y
+    let sent := peers.flatMap fun v => queue.flatMap fun item =>
+      match item.2 with
+      | none => []
+      | some (dir,j) => if v ∈ repeatSlice (H-10*k) k j (if dir then s.front y else s.back y)
+          then [item.1] else []
+    (∀ x, x ∈ peers ↔ E (5*n+3) x y) ∧ sent.length ≤ 10*k ∧
+      repeatIDs (sent.map (Prod.mk y)) ≤ 10*k*(2*H+1) := by
+  intro E s alive peers queue sent
+  obtain ⟨_,part,hist⟩ := invariant sliced cover base online a.separate a.valid pos budget width n
+  have one : queue.length ≤ 1 := part.instructionPeak hist (a.separate n)
+    (fun z r ev => (a.valid n z r ev).1) alive k y (w.earlier (by omega) hy)
+  have count : sent.length ≤ 10*k := slicedOutgoing peers (s.front y) (s.back y) (H-10*k) k
+    queue (List.Pairwise.filter alive (erasedUnique _)) one
+  refine ⟨(repeatTraffic sliced a cover base online pos budget width n y hy).1, count, ?_⟩
+  apply Nat.le_trans (volume (H := H) _ ?_) (Nat.mul_le_mul_right _ (by simpa using count))
+  intro c hc
+  obtain ⟨p,hp,rfl⟩ := List.mem_map.mp hc
+  obtain ⟨v,_,hv⟩ := List.mem_flatMap.mp hp
+  obtain ⟨⟨q,opt⟩,got,hit⟩ := List.mem_flatMap.mp hv
+  cases opt with
+  | none => simp at hit
+  | some pair =>
+    obtain ⟨dir,j⟩ := pair
+    simp at hit
+    have pq : p = q := hit.2
+    subst p
+    unfold queue incoming at got
+    split at got
+    case isFalse => simp at got
+    obtain ⟨u,_,hu⟩ := List.mem_flatMap.mp (List.mem_eraseDups.mp got)
+    obtain ⟨packet,msg,eq⟩ := List.mem_map.mp hu
+    have same : packet = q := congrArg Prod.fst eq
+    subst packet
+    simp only [receipts, List.mem_flatMap, List.mem_append] at msg
+    obtain ⟨⟨l,r⟩,_,msg⟩ := msg
+    rcases msg with msg | msg <;> unfold tagged at msg <;> split at msg <;> simp at msg
+    all_goals subst q; exact ⟨List.length_take_le .., List.length_take_le ..⟩
+
 theorem paths (s : Nat) (x y : α) (hx : w.live s x) (hy : w.live s y)
     (pair : joined (schedule starts) groups (s/5) x y) :
     Mesh.Path (linksAt sliced w H k (seed links ids) (schedule starts) s) x y := by

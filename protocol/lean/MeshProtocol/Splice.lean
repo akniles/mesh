@@ -2975,7 +2975,7 @@ theorem Partition.repeatPeak [DecidableEq α] (part : Partition w E t H h row re
       simp [receipts] at got
     simp [empty]
 
-private theorem erasedUnique [BEq α] [LawfulBEq α] (l : List α) : l.eraseDups.Nodup := by
+theorem erasedUnique [BEq α] [LawfulBEq α] (l : List α) : l.eraseDups.Nodup := by
   have loop : ∀ s acc : List α, acc.Nodup →
       (List.eraseDupsBy.loop (fun x y => x == y) s acc).Nodup := by
     intro s
