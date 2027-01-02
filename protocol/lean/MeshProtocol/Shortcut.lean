@@ -1258,4 +1258,100 @@ theorem physicalStep {w : Mesh.World Nat} {t H W k : Nat}
       cycleProjection _ old _ _ _ _ _ (fun h => agree hx (of_decide_eq_true h))]
   · simp [hx]
 
+/-- Filter the computed lists by the observed cycle channels, not by all
+physical links. An expired shortcut may still be open for another role. -/
+noncomputable def refresh (w : Mesh.World Nat) (E : Nat → Nat → Nat → Prop)
+    (t H : Nat) (s : Boundary Nat) (pairs : List (Nat × Nat)) : Boundary Nat :=
+  let mail := collect (fun x => decide (w.live (t+4) x)) s.front s.back
+    (collect (fun x => decide (w.live (t+3) x)) s.front s.back
+      (receipts w E t H s.front s.back pairs))
+  let row := fun dir r x => (readMail H dir x (plan w E t H r x) (mail x)).filter
+    (fun y => decide (E (t+5) x y))
+  ⟨E (t+5), row false s.front, row true s.back⟩
+
+section Physical
+variable {w : Mesh.World Nat} {H W k : Nat} {P role : Nat → Nat → Nat → Prop}
+  {groups : List Nat → Prop} {ids : Nat → List Nat} {events : Nat → List (Nat × Nat)}
+  {states : Nat → Boundary Nat}
+
+/-- Interface for a shared trace. The extra requests can vary arbitrarily;
+only the physical graph is subject to the rolling loss limit. -/
+structure Shared (w : Mesh.World Nat) (H W k : Nat) (P role : Nat → Nat → Nat → Prop)
+    (groups : List Nat → Prop) (ids : Nat → List Nat) (events : Nat → List (Nat × Nat))
+    (states : Nat → Boundary Nat) : Prop where
+  cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s
+  base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+    ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, (P 0 x y ∧ role 0 x y) ↔ y ∈ s ∧ y ≠ x
+  online : ∀ x y, P 0 x y → w.live 0 x
+  start : states 0 = seed (fun x y => P 0 x y ∧ role 0 x y) ids
+  sep : ∀ n, (events n).Pairwise (independent (joined events groups n))
+  valid : ∀ n z r, (z,r) ∈ events n → ¬joined events groups n z r ∧
+    w.live (5*n+5) z ∧ w.live (5*n+5) r
+  pos : 0 < W
+  budget : w.Budget P W k
+  width : 25*k+1 ≤ H
+  quiet : ∀ n, Quiet w (fun i x y => P i x y ∧ role i x y) (5*n)
+  next : ∀ n, states (n+1) = refresh w (fun i x y => P i x y ∧ role i x y)
+    (5*n) H (states n) (events n)
+  change : ∀ n, ∃ extra : Nat → Nat → Bool,
+    let t := 5*n
+    let pick := demand w (fun i x y => P i x y ∧ role i x y) t H (states n) (events n)
+    ∀ x y, (P (t+5) x y ∧ role (t+5) x y) ↔
+      (decide (w.live (t+5) x) && switchLink (decide (P (t+4) x y))
+        (decide (w.live (t+5) y)) (pick x y || extra x y) (pick y x || extra y x) &&
+        pick x y) = true
+
+theorem Shared.reserves (a : Shared w H W k P role groups ids events states) (n : Nat) :
+    ∃ parts, Partition w (fun i x y => P i x y ∧ role i x y) (5*n) H (H-10*k)
+      (states n).front (states n).back parts ∧ ∀ x y, w.live (5*n) x → w.live (5*n) y →
+        (together parts x y ↔ joined events groups n x y) := by
+  let E := fun i x y => P i x y ∧ role i x y
+  induction n with
+  | zero =>
+    rw [a.start]
+    exact ⟨groups, Partition.founding (E := E) ids (Nat.sub_le _ _) a.cover a.base
+      (fun x y h => a.online x y h.1), fun _ _ _ _ => Iff.rfl⟩
+  | succ n ih =>
+    obtain ⟨parts,part,hist⟩ := ih
+    obtain ⟨extra,change⟩ := a.change n
+    have proj := physicalStep part hist (a.sep n) (a.valid n) a.pos a.budget
+      (a.quiet n) a.width extra
+    have eq (x y : Nat) : E (5*n+5) x y ↔
+        (Batch.step w H (5*n) E (states n) (events n)).links x y :=
+      (change x y).trans (proj x y)
+    have install : states (n+1) = Batch.step w H (5*n) E (states n) (events n) := by
+      have links := funext fun x => funext fun y => propext (eq x y)
+      rw [a.next]
+      change refresh w E _ _ _ _ = _
+      unfold refresh
+      simp only [links, Batch.step]
+      congr 1 <;> funext x <;> apply congrArg (fun p => List.filter p _) <;>
+        funext y <;> exact Bool.eq_iff_iff.mpr decide_eq_true_iff
+    rw [Nat.mul_succ,install,joined]
+    exact part.assemble hist (a.sep n) (a.valid n) (part.concurrentBands hist (a.sep n)
+      (a.valid n) a.pos (projectedBudget role a.budget) (a.quiet n) a.width rfl eq)
+
+theorem Shared.continuous (a : Shared w H W k P role groups ids events states)
+    (s x y : Nat) (hx : w.live s x) (hy : w.live s y)
+    (pair : joined events groups (s/5) x y) : Mesh.Path (P s) x y := by
+  obtain ⟨parts,part,hist⟩ := a.reserves (s/5)
+  obtain ⟨d,hd,xd,yd⟩ := (hist x y (w.earlier (by omega) hx) (w.earlier (by omega) hy)).mpr pair
+  obtain ⟨i,u,rfl⟩ := List.mem_iff_getElem.mp xd
+  obtain ⟨j,v,rfl⟩ := List.mem_iff_getElem.mp yd
+  have wide : s%5*k < H-10*k := by
+    have := Nat.mul_le_mul_right k (show s%5 ≤ 4 by omega)
+    have := a.width
+    omega
+  have paths := (part.installed d hd).1.spanPaths a.pos (projectedBudget role a.budget)
+    (a.quiet (s/5)).hold (s%5) (by omega) wide
+  rw [show 5*(s/5)+s%5 = s by omega] at paths
+  have lift {b c} (p : Mesh.Path (fun x y => P s x y ∧ role s x y) b c) : Mesh.Path (P s) b c := by
+    induction p with
+    | here => exact .here
+    | step _ e ih => exact .step ih e.1
+  by_cases le : i ≤ j
+  · exact lift (paths i j u v le hx hy).1
+  exact lift (paths j i v u (by omega) hy hx).2
+
+end Physical
 end MeshProtocol.Shortcut
