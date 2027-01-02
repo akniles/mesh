@@ -815,7 +815,7 @@ theorem liveCutoff {w : Mesh.World Nat} {H W k : Nat}
       levels (t+1) = nextLevel (levels t) t ms up stay edge old other)
     {y a z : Nat} (mark : (levels j).front x = some (y,a) ∨ (levels j).back y = some (x,a))
     (endpt : z = x ∨ z = y)
-    (finish : ∀ u, w.live (5*(n+j)) u → joined events groups (n+j) z u → u ∈ ys) :
+    (finish : w.live (5*(n+j)) z → ∀ u, w.live (5*(n+j)) u → joined events groups (n+j) z u → u ∈ ys) :
     w.live (5*(n+j)) x ∧ w.live (5*(n+j)) y ∧
     (levels j).front x = some (y,a) ∧ (levels j).back y = some (x,a) ∧
     4^j < 3^j * (2*(ys.length + 15*k)) := by
@@ -842,6 +842,7 @@ theorem liveCutoff {w : Mesh.World Nat} {H W k : Nat}
       · have h := origin Offer.dst Offer.src (offers := ps) (up := up) (edge := edge)
           stay old other y x a b
         exact ⟨(ok x h.2.1).2,(ok y h.1).2⟩
+  have finish := finish (by rcases endpt with rfl | rfl; exact live.1; exact live.2)
   have alive := live.1
   have now := w.earlier (Nat.mul_le_mul_left 5 (Nat.le_add_right n j)) alive
   obtain ⟨xs,hs,hx⟩ := p.cover x now
@@ -1181,7 +1182,7 @@ theorem sharedCutoff {w : Mesh.World Nat} {H W k : Nat}
     (t j x : Nat) (ys : List Nat) {y a z : Nat}
     (mark : (rows t j).front x = some (y,a) ∨ (rows t j).back y = some (x,a))
     (endpt : z = x ∨ z = y)
-    (finish : ∀ u, w.live (5*t) u → joined events groups t z u → u ∈ ys) :
+    (finish : w.live (5*t) z → ∀ u, w.live (5*t) u → joined events groups t z u → u ∈ ys) :
     w.live (5*t) x ∧ w.live (5*t) y ∧
     (rows t j).front x = some (y,a) ∧ (rows t j).back y = some (x,a) ∧
     4^j < 3^j * (2*(ys.length + 15*k)) := by
@@ -1613,18 +1614,16 @@ theorem sparseInstall (n x : Nat) :
 
 local notation "D" => emitted w H ids initial events roster
 
-/-- Charge both directions to the reader's current network. The list used
-for counting need not be known to any device. -/
-theorem occupied {groups : List Nat → Prop} {W k : Nat}
+private theorem accounting {groups : List Nat → Prop} {W k : Nat}
     (trace : Shared w H W k (physical w H ids initial events D)
       (tags w H ids initial events D) groups ids events
       (fun n => (run w H ids initial events D n).rows))
     (t x : Nat) (ys : List Nat)
     (finish : ∀ u, w.live (5*t) u → joined events groups t x u → u ∈ ys)
-    (ages : List Nat) (distinct : ages.Nodup) :
-    (ages.filter fun j => (((C t).levels j).front x).isSome).length +
-    (ages.filter fun j => (((C t).levels j).back x).isSome).length ≤
-      6*((2*(ys.length+15*k)).log2+1) := by
+    : let r := (C t).levels
+      (∀ j u v a, (r j).front u = some (v,a) ↔ (r j).back v = some (u,a)) ∧
+      ∀ j y a, (r j).front x = some (y,a) ∨ (r j).back x = some (y,a) →
+        4^j < 3^j * (2*(ys.length+15*k)) := by
   let sw := fun n => dispatch w H events roster n (C n).frame
   have inv : ReserveTrace w H k (fun i u v => physical w H ids initial events D i u v ∧
       tags w H ids initial events D i u v) groups events
@@ -1637,11 +1636,62 @@ theorem occupied {groups : List Nat → Prop} {W k : Nat}
       intro n u h
       rw [Nat.mul_succ]
       exact of_decide_eq_true h) t
-  apply recordPeak ages distinct (C t).levels x ys.length k
-  intro j _ y a mark
+  constructor
+  · intro j u v a
+    obtain ⟨parts,p,hist⟩ := trace.reserves t
+    obtain ⟨s,hs⟩ : ∃ s : List Nat, w.live (5*t) u → ∀ z, w.live (5*t) z →
+        joined events groups t u z → z ∈ s := by
+      by_cases up : w.live (5*t) u
+      · obtain ⟨s,hs,hu⟩ := p.cover u up
+        refine ⟨s, fun _ z hz rel => ?_⟩
+        obtain ⟨d,hd,l,r⟩ := (hist u z up hz).mpr rel
+        rw [p.separate s hs d hd u hu l]; exact r
+      · exact ⟨[], fun h => (up h).elim⟩
+    have h := fun m => cut j u s (y := v) (a := a) m (.inl rfl) hs
+    exact ⟨fun f => (h (.inl f)).2.2.2.1, fun b => (h (.inr b)).2.2.1⟩
+  intro j y a mark
   rcases mark with f | b
-  · exact (cut j x ys (y := y) (a := a) (.inl f) (.inl rfl) finish).2.2.2.2
-  · exact (cut j y ys (y := x) (a := a) (.inr b) (.inr rfl) finish).2.2.2.2
+  · exact (cut j x ys (y := y) (a := a) (.inl f) (.inl rfl) (fun _ => finish)).2.2.2.2
+  · exact (cut j y ys (y := x) (a := a) (.inr b) (.inr rfl) (fun _ => finish)).2.2.2.2
+
+/-- Charge both directions to the reader's current network. The list used
+for counting need not be known to any device. -/
+theorem occupied {groups : List Nat → Prop} {W k : Nat}
+    (trace : Shared w H W k (physical w H ids initial events D)
+      (tags w H ids initial events D) groups ids events
+      (fun n => (run w H ids initial events D n).rows))
+    (t x : Nat) (ys : List Nat)
+    (finish : ∀ u, w.live (5*t) u → joined events groups t x u → u ∈ ys)
+    (ages : List Nat) (distinct : ages.Nodup) :
+    (ages.filter fun j => (((C t).levels j).front x).isSome).length +
+    (ages.filter fun j => (((C t).levels j).back x).isSome).length ≤
+      6*((2*(ys.length+15*k)).log2+1) := by
+  exact recordPeak ages distinct (C t).levels x ys.length k fun j _ =>
+    (accounting w H ids initial events roster trace t x ys finish).2 j
+
+/-- Count instructions before delivery and distinct shortcut call partners
+before switch exits. Both costs refer to the same physical execution. -/
+theorem incoming {groups : List Nat → Prop} {W k : Nat}
+    (trace : Shared w H W k (physical w H ids initial events D)
+      (tags w H ids initial events D) groups ids events
+      (fun n => (run w H ids initial events D n).rows))
+    (t x : Nat) (ys : List Nat)
+    (finish : ∀ u, w.live (5*t) u → joined events groups t x u → u ∈ ys) :
+    let a := dispatch w H events roster t (C t).frame
+    let ps := packets a (C t).levels
+    let cap := 6*((2*(ys.length+15*k)).log2+1)
+    let call := dials ps a.up a.edge a.old
+    (ps.filter fun p => p.src == x).length + (ps.filter fun p => p.dst == x).length ≤ cap ∧
+    ∀ peers : List Nat, peers.Nodup →
+      (∀ y ∈ peers, call x y = true ∨ call y x = true) → peers.length ≤ cap := by
+  intro a ps cap call
+  obtain ⟨pair,bound⟩ := accounting w H ids initial events roster trace t x ys finish
+  let r := (C t).levels
+  let ms := fun i => readyMids (r i) a.edge (a.mids i)
+  have once : ∀ i ∈ a.ages, (ms i).Nodup := fun i h => (a.once i h).filter _
+  exact ⟨addressedPeak a.ages a.distinct r ms once (fun j _ => pair j) x ys.length k
+    (fun j _ => bound j), dialPeak a.ages a.distinct r ms once (fun j _ => pair j)
+      x ys.length k (fun j _ => bound j) a.up a.edge a.old⟩
 
 /-- Each offer costs two addressed instructions before delivery losses. -/
 theorem outgoing {groups : List Nat → Prop} {W k : Nat}
