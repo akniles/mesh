@@ -83,10 +83,14 @@ def run(k, window, size, count, seed, saturate=False, *, balanced=False):
             active -= gone
             exits += len(gone)
             if step == 0:
+                cap = 11 * ((width - 1) // 25)
+                packets = {y: tuple(row[:cap] for row in state[y]) for y in before}
                 for x in active:
-                    mail = {y: state[y] for y in edges[x] & active}
+                    mail = {y: packets[y] for y in edges[x] & active}
                     plan[x] = tuple(extend(x, state[x][d], mail, d, width) for d in range(2))
-                    assert plan[x] == truth[x]
+                    full = {y: state[y] for y in mail}
+                    assert plan[x] == truth[x] == tuple(
+                        extend(x, state[x][d], full, d, width) for d in range(2))
             if step == 1 and pair:
                 for p, q in (pair, pair[::-1]):
                     f, bwd = plan[q]

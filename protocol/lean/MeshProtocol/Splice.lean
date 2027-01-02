@@ -869,10 +869,13 @@ private theorem atSplit (pre post : List α) (y : α)
   simp only [Nat.sub_self] at a
   exact a
 
+/-- Derive the reply width from the configured horizon, not observed losses. -/
+def replyWidth (H : Nat) := 11 * ((H-1)/25)
+
 open Classical in
 noncomputable def plan [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α → Prop)
     (t H : Nat) (row : α → List α) (x : α) : List α :=
-  let mail := fun y => if E t x y ∧ w.live (t+1) y then some (row y) else none
+  let mail := fun y => if E t x y ∧ w.live (t+1) y then some ((row y).take (replyWidth H)) else none
   ((scan x mail (row x)).getD (row x)).take H
 
 theorem planned [DecidableEq α] {W k : Nat} {x : α}
@@ -882,7 +885,8 @@ theorem planned [DecidableEq α] {W k : Nat} {x : α}
     plan w E t H row x = xs.take H := by
   have first := c.cover 0 (by simp)
   simp at first
-  refine renew pos budget width radius x xs c.unique row first ?_ reader ?_
+  refine renewCapped (replyWidth H) (by unfold replyWidth; omega) pos budget width radius
+    x xs c.unique row first ?_ reader ?_
   · intro pre y post eq
     subst xs
     exact atSplit (x :: pre) post y c

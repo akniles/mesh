@@ -626,6 +626,30 @@ theorem Sequential.refreshPeak {links : α → α → Prop} {ids : α → List �
     rw [eq] at h
     exact (List.mem_append.mp (List.mem_of_mem_take h)).elim List.mem_of_mem_drop List.mem_of_mem_take
 
+/-- The actual truncated traffic, including attempts on links about to disappear. -/
+theorem Sequential.cappedPeak {links : α → α → Prop} {ids : α → List α}
+    (a : Sequential starts groups w)
+    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, links x y → w.live 0 x)
+    (pos : 0 < W) (budget : w.Budget (graph w H (seed links ids) (schedule starts)) W k)
+    (width : 25*k+1 ≤ H) (n : Nat) (x : α) (hx : w.live (5*n) x)
+    (peers : List α) (nd : peers.Nodup)
+    (edge : ∀ y ∈ peers, graph w H (seed links ids) (schedule starts) (5*n) x y) :
+    let s := run w H (seed links ids) (schedule starts) n
+    let packet := fun u => (s.front u).take (replyWidth H) ++ (s.back u).take (replyWidth H)
+    (peers.flatMap packet).length ≤ 2*H * (2*replyWidth H) ∧
+      (peers.flatMap fun _ => packet x).length ≤ 2*H * (2*replyWidth H) := by
+  intro s packet
+  have deg := (a.refreshPeak cover base online pos budget width n x hx peers nd edge).1
+  have bound := Nat.mul_le_mul_right (2*replyWidth H) deg
+  have short (u : α) : (packet u).length ≤ 2*replyWidth H := by
+    simp only [packet, List.length_append, List.length_take]
+    omega
+  exact ⟨Nat.le_trans (payloadBound peers packet (fun u _ => short u)) bound,
+    Nat.le_trans (payloadBound peers (fun _ => packet x) (fun _ _ => short x)) bound⟩
+
 end Batch
 end Boundary
 end MeshProtocol.Splice.CycleRows
