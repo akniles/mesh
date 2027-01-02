@@ -1211,4 +1211,51 @@ theorem sharedCutoff {w : Mesh.World Nat} {H W k : Nat}
       · rw [← Nat.add_assoc, step]; exact eq) mark endpt finish
   exact ⟨result.1,result.2.1,result.2.2.1,result.2.2.2.1,levelLimit result.2.2.2.2⟩
 
+open Classical
+
+/-- The cycle handler reads only its own channels. Auxiliary requests are
+combined before either endpoint decides whether to close a physical link. -/
+noncomputable def demand (w : Mesh.World Nat) (E : Nat → Nat → Nat → Prop)
+    (t H : Nat) (s : Boundary Nat) (events : List (Nat × Nat)) (x y : Nat) :=
+  let mail := collect (fun u => decide (w.live (t+4) u)) s.front s.back
+    (collect (fun u => decide (w.live (t+3) u)) s.front s.back
+      (receipts w E t H s.front s.back events))
+  let f := readMail H false x (plan w E t H s.front x) (mail x)
+  let b := readMail H true x (plan w E t H s.back x) (mail x)
+  decide (x ≠ y ∧ (y ∈ f ∨ y ∈ b))
+
+/-- One physical switch preserves the cycle role even when an auxiliary
+link was already open. Charge the projected channels to the physical window
+before deriving reciprocity, so the switch needs no separate cycle budget. -/
+theorem physicalStep {w : Mesh.World Nat} {t H W k : Nat}
+    {P role : Nat → Nat → Nat → Prop} {s : Boundary Nat} {parts : List Nat → Prop}
+    {rel : Nat → Nat → Prop} {events : List (Nat × Nat)}
+    (part : Partition w (fun i x y => P i x y ∧ role i x y) t H (H-10*k) s.front s.back parts)
+    (hist : ∀ x y, w.live t x → w.live t y → (together parts x y ↔ rel x y))
+    (sep : events.Pairwise (independent rel))
+    (valid : ∀ z r, (z,r) ∈ events → ¬rel z r ∧ w.live (t+5) z ∧ w.live (t+5) r)
+    (pos : 0 < W) (budget : w.Budget P W k)
+    (q : Quiet w (fun i x y => P i x y ∧ role i x y) t) (width : 25*k+1 ≤ H)
+    (extra : Nat → Nat → Bool) :
+    let E := fun i x y => P i x y ∧ role i x y
+    let pick := demand w E t H s events
+    ∀ x y, (decide (w.live (t+5) x) && switchLink (decide (P (t+4) x y))
+      (decide (w.live (t+5) y)) (pick x y || extra x y) (pick y x || extra y x) &&
+      pick x y) = true ↔ (Batch.step w H t E s events).links x y := by
+  intro E pick x y
+  have plans := part.callerPlans hist sep valid pos (projectedBudget role budget) q width rfl
+  have agree (hx : w.live (t+5) x) (hy : w.live (t+5) y) : pick x y = pick y x := by
+    apply mutualTargets (alive := fun u => decide (w.live (t+4) u))
+      (fun u hu => plans u (of_decide_eq_true hu)) pick
+    · intro u v; exact decide_eq_true_iff
+    · exact decide_eq_true (w.earlier (show t+4 ≤ t+5 by omega) hy)
+    · exact decide_eq_true (w.earlier (show t+4 ≤ t+5 by omega) hx)
+  let old := @decide (E (t+4) x y) (Classical.propDecidable _)
+  change _ ↔ (decide (w.live (t+5) x) && switchLink old
+    (decide (w.live (t+5) y)) (pick x y) (pick y x)) = true
+  by_cases hx : w.live (t+5) x
+  · rw [decide_eq_true hx, Bool.true_and, Bool.true_and,
+      cycleProjection _ old _ _ _ _ _ (fun h => agree hx (of_decide_eq_true h))]
+  · simp [hx]
+
 end MeshProtocol.Shortcut
