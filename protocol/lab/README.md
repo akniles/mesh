@@ -28,6 +28,8 @@ For any reader beyond direct coverage but within the horizon, every marked posit
 
 With `k = 2` and horizon 51, the incoming repeat bound drops from 102 to 18 packets per device before deduplication (10,506 to 1,854 ID entries including the pivot, excluding headers). A selected sender can still send 102 packets. Selection needs no new links.
 
+[The queue bound](../lean/MeshProtocol/Splice.lean) (`Partition.repeatPeak`) counts distinct sender–packet pairs across one input cycle, even with other independent merges in progress. At most one introducer on the cycle seeds the queues. Its two marking ranges can overlap, but each relay queues the same packet only once. Sending once per ordinary neighbor therefore gives at most `2(4k+1)` attempts toward any one reader before repeat-round departures. This counts identical packets from different neighbors separately.
+
 ## Can forwarding overload a single device?
 
 Start with one device linked to the lowest ID in a stable ordered network. Every three rounds it sends its ID across all its crossing links, the recipients forward it within 11 positions including themselves, and everyone reached calls it once. Accept all calls and keep all links. With 96 peers, at most 11 new links arrive per batch, yet eventually all 96 call at once. Forwarding only to the six lowest IDs in each local packet instead keeps the peak at six. Neither run has departures.

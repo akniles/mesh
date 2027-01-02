@@ -2644,6 +2644,64 @@ theorem isolatedEvent [DecidableEq α] {xs : List α}
     obtain ⟨y, hy, xsy⟩ := pick r (all r (by simp))
     exact False.elim ((List.pairwise_cons.mp pair).1 r (by simp) x hx y hy (joined x xsx y xsy))
 
+/-- Count sender-packet pairs, so identical payloads from different relays
+still cost separate transmissions. The bound covers even the entire source
+cycle's queues before any repeat-round exits, not just one reader's links. -/
+theorem Partition.repeatPeak [DecidableEq α] (part : Partition w E t H h row rev parts)
+    {rel : α → α → Prop}
+    (history : ∀ x y, w.live t x → w.live t y → (together parts x y ↔ rel x y))
+    {events : List (α × α)} (sep : events.Pairwise (independent rel))
+    (valid : ∀ z r, (z,r) ∈ events → ¬rel z r)
+    (cycle : parts xs) (first : α → Bool) (k : Nat)
+    (copies : List (α × Packet α)) (unique : copies.Nodup)
+    (queued : ∀ y p, (y,p) ∈ copies → y ∈ xs ∧ p ∈ incoming first row rev
+      (fun x z => if selected k row rev x z then receipts w E t H row rev events x else []) y) :
+    copies.length ≤ 2*(4*k+1) := by
+  have a := part.installed xs cycle
+  have joined := fun x hx y hy => (history x y (a.1.live x hx) (a.1.live y hy)).mp ⟨xs,cycle,hx,hy⟩
+  have origin : ∀ y p, (y,p) ∈ copies → ∃ x ∈ xs, selected k row rev x y ∧
+      p ∈ receipts w E t H row rev events x := by
+    intro y p hp
+    obtain ⟨hy, got⟩ := queued y p hp
+    unfold incoming at got
+    split at got <;> simp at got
+    obtain ⟨x, ⟨hx,_⟩, sent⟩ := got
+    refine ⟨x, ?_, sent⟩
+    rcases hx with f | b
+    · exact a.1.inside hy f
+    · exact List.mem_reverse.mp (a.2.1.inside (List.mem_reverse.mpr hy) b)
+  by_cases hit : ∃ e ∈ events, e.1 ∈ xs ∨ e.2 ∈ xs
+  · obtain ⟨⟨z,r⟩, ev, side⟩ := hit
+    have one := isolatedEvent joined sep ev side
+    let pivot := if z ∈ xs then z else r
+    let other := if z ∈ xs then r else z
+    let packet : Packet α := (pivot, (plan w E t H row other ++ [other]).take H,
+      (other :: plan w E t H rev other).take H)
+    let marks := repeaters k (row pivot) ++ repeaters k (rev pivot)
+    have sub : copies ⊆ marks.map (fun y => (y,packet)) := by
+      rintro ⟨y,p⟩ hp
+      obtain ⟨x,hx,mark,got⟩ := origin y p hp
+      rw [receipts_project events hx, one] at got
+      simp only [receipts, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+        List.mem_append, tagged_exact, exchange] at got
+      apply List.mem_map.mpr
+      rcases got with ⟨rfl,_,_,rfl⟩ | ⟨rfl,_,_,rfl⟩
+      · exact ⟨y, by simpa [marks,pivot,hx,selected] using mark, by simp [packet,pivot,other,hx]⟩
+      · have no : z ∉ xs := fun hz => valid _ _ ev (joined _ hz _ hx)
+        exact ⟨y, by simpa [marks,pivot,no,selected] using mark, by simp [packet,pivot,other,no]⟩
+    have bound := unique.length_le_of_subset sub
+    simp only [List.length_map, marks, List.length_append, repeaters, List.length_take] at bound
+    omega
+  · have empty : copies = [] := by
+      apply List.eq_nil_iff_forall_not_mem.mpr
+      rintro ⟨y,p⟩ hp
+      obtain ⟨x,hx,_,got⟩ := origin y p hp
+      rw [receipts_project events hx, List.filter_eq_nil_iff.mpr (by
+        intro e he
+        simp [show ¬(e.1 ∈ xs ∨ e.2 ∈ xs) from fun h => hit ⟨e,he,h⟩])] at got
+      simp [receipts] at got
+    simp [empty]
+
 /-- Project the shared two-round inbox using the relation carried from
 previous merges, without assuming an isolated initial mailbox. -/
 theorem Partition.eventNotices [DecidableEq α] (part : Partition w E t H h row rev parts)
