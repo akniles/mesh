@@ -2695,6 +2695,33 @@ noncomputable def slicedNotices [DecidableEq α] (w : Mesh.World α) (E : Nat �
   slicedBoxes (fun x => decide (w.live (t+3) x)) (fun x => decide (w.live (t+4) x))
     row rev h k (receipts w E t H row rev events)
 
+private theorem protectedReceipt [DecidableEq α] {events : List (α × α)}
+    (safe : ∀ e ∈ events, w.live (t+5) e.1 ∧ w.live (t+5) e.2)
+    (u : α) (v : Packet α) (hv : v ∈ receipts w E t H row rev events u) : w.live (t+4) u := by
+  obtain ⟨⟨s,r⟩, he, got⟩ := List.mem_flatMap.mp hv
+  obtain ⟨hs,hr⟩ := safe _ he
+  simp only [List.mem_append, tagged_exact, exchange] at got
+  rcases got with ⟨rfl,_⟩ | ⟨rfl,_⟩
+  · exact w.earlier (by omega) hs
+  · exact w.earlier (by omega) hr
+
+/-- Even beyond the required horizon, restricting destinations never creates
+a payload absent from the unrestricted two broadcasts on the same links. -/
+theorem Partition.slicedSubset [DecidableEq α] (part : Partition w E t H h row rev parts)
+    (q : Quiet w E t) {events : List (α × α)}
+    (safe : ∀ e ∈ events, w.live (t+5) e.1 ∧ w.live (t+5) e.2)
+    {y : α} {p : Packet α} (hp : p ∈ slicedNotices w E t H h k row rev events y) :
+    p ∈ collect (fun x => decide (w.live (t+4) x)) row rev
+      (collect (fun x => decide (w.live (t+3) x)) row rev (receipts w E t H row rev events)) y := by
+  rw [part.collect_exact q 3 (by decide)]
+  simp only [part.collect_exact q 2 (by decide)]
+  obtain ⟨x, sent, hx, hy, path⟩ := (part.sliced_exact q k _ (protectedReceipt safe) y p).mp hp
+  have src := w.earlier (show t+3 ≤ t+4 by omega) hx
+  rcases path with self | direct | ⟨z, _, _, edge, hz, _, _, last⟩
+  · exact ⟨hy, y, ⟨w.earlier (by omega) hy, x, sent, src, .inl self⟩, hy, .inl rfl⟩
+  · exact ⟨hy, y, ⟨w.earlier (by omega) hy, x, sent, src, .inr direct⟩, hy, .inl rfl⟩
+  · exact ⟨hy, z, ⟨w.earlier (by omega) hz, x, sent, src, .inr edge⟩, hz, .inr last⟩
+
 /-- Protection is required only for endpoints of actual introductions.
 Every seeded packet reaches the decision inbox in either reading direction. -/
 theorem Partition.slicedCoverage [DecidableEq α] (part : Partition w E t H h row rev parts)
@@ -2706,13 +2733,7 @@ theorem Partition.slicedCoverage [DecidableEq α] (part : Partition w E t H h ro
     {p : Packet α} (sent : p ∈ receipts w E t H row rev events z) :
     p ∈ slicedNotices w E t H h k row rev events x := by
   have protectedSrc : ∀ u, ∀ v ∈ receipts w E t H row rev events u, w.live (t+4) u := by
-    intro u v hv
-    obtain ⟨⟨s,r⟩, he, got⟩ := List.mem_flatMap.mp hv
-    obtain ⟨hs,hr⟩ := safe _ he
-    simp only [List.mem_append, tagged_exact, exchange] at got
-    rcases got with ⟨rfl,_⟩ | ⟨rfl,_⟩
-    · exact w.earlier (by omega) hs
-    · exact w.earlier (by omega) hr
+    exact protectedReceipt safe
   refine (part.sliced_exact q k _ protectedSrc x p).mpr ⟨z, sent, ?_⟩
   have reach {f g : α → List α} (l r : List α)
       (c : CycleRows w E t H h f (z :: (l ++ x :: r)))
@@ -2746,8 +2767,9 @@ theorem receipts_project [DecidableEq α] {xs : List α} {x : α}
       have hr : x ≠ r := fun e => hit (.inr (e ▸ hx))
       simpa [receipts, hit, tagged, hz, hr] using ih
 
-private theorem Band.incomingLocal [DecidableEq α] (a : Band w E t H h row rev xs)
-    (alive : α → Bool) {left right : α → α → List (Packet α)}
+private theorem Band.incomingLocal [DecidableEq α] {β : Type} [BEq β]
+    (a : Band w E t H h row rev xs)
+    (alive : α → Bool) {left right : α → α → List β}
     (same : ∀ x ∈ xs, ∀ y, left x y = right x y) (y : α) (hy : y ∈ xs) :
     incoming alive row rev left y = incoming alive row rev right y := by
   unfold incoming
@@ -2761,6 +2783,25 @@ private theorem Band.incomingLocal [DecidableEq α] (a : Band w E t H h row rev 
     rcases List.mem_append.mp (List.mem_eraseDups.mp (List.mem_filter.mp hx).1) with f | b
     · exact a.1.inside hy f
     · exact List.mem_reverse.mp (a.2.1.inside (List.mem_reverse.mpr hy) b)
+  · rfl
+
+/-- Restricting the event list to this cycle preserves the ordered inbox,
+including copies forwarded with a destination-specific instruction. -/
+theorem Band.slicedProject [DecidableEq α] (a : Band w E t H h row rev xs)
+    (events : List (α × α)) (k : Nat) (y : α) (hy : y ∈ xs) :
+    slicedNotices w E t H h k row rev events y = slicedNotices w E t H h k row rev
+      (events.filter fun p => decide (p.1 ∈ xs ∨ p.2 ∈ xs)) y := by
+  unfold slicedNotices slicedBoxes
+  dsimp only
+  rw [a.collectLocal _ (fun _ hx => receipts_project events hx) y hy]
+  split
+  · congr 2
+    apply a.incomingLocal _ _ y hy
+    intro z hz _
+    apply congrArg (fun queue => List.flatMap _ queue)
+    apply a.incomingLocal _ _ z hz
+    intro x hx _
+    rw [receipts_project events hx]
   · rfl
 
 /-- Other cycles cannot change even the order of retained or repeated copies. -/
