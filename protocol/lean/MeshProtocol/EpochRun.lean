@@ -667,6 +667,23 @@ private theorem volume (copies : List (α × Packet α))
     simp only [repeatIDs, List.map_cons, List.sum_cons, List.length_cons, Nat.succ_mul] at *
     omega
 
+omit [DecidableEq α] in
+private theorem smallerTraffic {l r : List (α × Packet α)} (sub : l.Sublist r) :
+    repeatIDs l ≤ repeatIDs r := by
+  unfold repeatIDs
+  induction sub <;> simp only [List.map_cons, List.sum_cons, List.map_nil, List.sum_nil] <;> omega
+
+omit [DecidableEq α] in
+private theorem fewerAttempts (peers : List α) (small big : α → List (Packet α))
+    (sub : ∀ x ∈ peers, (small x).Sublist (big x)) :
+    (attempts peers small).Sublist (attempts peers big) := by
+  unfold attempts
+  induction peers with
+  | nil => exact .refl _
+  | cons x xs ih =>
+    rw [List.flatMap_cons, List.flatMap_cons]
+    exact ((sub x (by simp)).map _).append (ih (fun z hz => sub z (by simp [hz])))
+
 include a cover base online pos budget width
 
 open Classical in
@@ -763,6 +780,72 @@ theorem sliceTraffic (n : Nat) (y : α) (hy : w.live (5*n+3) y) :
     obtain ⟨⟨l,r⟩,_,msg⟩ := msg
     rcases msg with msg | msg <;> unfold tagged at msg <;> split at msg <;> simp at msg
     all_goals subst q; exact ⟨List.length_take_le .., List.length_take_le ..⟩
+
+open Classical in
+/-- Before delivery losses, destination filtering deletes attempts from the
+whole-neighborhood repeat list on the same channels, preserving multiplicity. -/
+theorem sliceIncoming (n : Nat) (y : α) (hy : w.live (5*n+3) y) :
+    let E := linksAt sliced w H k (seed links ids) (schedule starts)
+    let s := states sliced w H k (seed links ids) (schedule starts) n
+    let alive := fun x => decide (w.live (5*n+3) x)
+    let peers := (s.front y ++ s.back y).eraseDups.filter alive
+    let boxes := receipts w E (5*n) H s.front s.back (schedule starts n)
+    let queue := incoming alive s.front s.back (fun x z =>
+      (boxes x).map fun p => (p, instruction k (s.front x) (s.back x) z))
+    let send := fun z => (queue z).flatMap fun item =>
+      match item.2 with
+      | none => []
+      | some (dir,j) => if y ∈ repeatSlice (H-10*k) k j (if dir then s.front z else s.back z)
+          then [item.1] else []
+    let full := incoming alive s.front s.back (fun x z =>
+      if selected k s.front s.back x z then boxes x else [])
+    let copies := attempts peers send
+    copies.Sublist (attempts peers full) ∧ copies.length ≤ 2*(4*k+1) ∧
+      repeatIDs copies ≤ 2*(4*k+1)*(2*H+1) := by
+  intro E s alive peers boxes queue send full copies
+  obtain ⟨_,part,hist⟩ := invariant sliced cover base online a.separate a.valid pos budget width n
+  have sub : copies.Sublist (attempts peers full) := by
+    apply fewerAttempts
+    intro z hz
+    have live : w.live (5*n+3) z := of_decide_eq_true (List.mem_filter.mp hz).2
+    have one : (queue z).length ≤ 1 := part.instructionPeak hist (a.separate n)
+      (fun u r ev => (a.valid n u r ev).1) alive k z (w.earlier (by omega) live)
+    unfold send
+    cases eq : queue z with
+    | nil => simp
+    | cons item rest =>
+      rw [eq] at one
+      have empty : rest = [] := by simpa using one
+      subst rest
+      obtain ⟨p,opt⟩ := item
+      cases opt with
+      | none => simp
+      | some pair =>
+        obtain ⟨dir,j⟩ := pair
+        simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+        by_cases hit : y ∈ repeatSlice (H-10*k) k j (if dir then s.front z else s.back z)
+        case neg => simp [hit]
+        simp only [hit, ↓reduceIte]
+        apply List.singleton_sublist.mpr
+        have got : (p,some (dir,j)) ∈ queue z := by simp [eq]
+        unfold queue incoming at got
+        unfold full incoming
+        split at got
+        case isFalse => simp at got
+        rename_i aliveZ
+        simp only [aliveZ, ↓reduceIte]
+        obtain ⟨u,hu,msg⟩ := List.mem_flatMap.mp (List.mem_eraseDups.mp got)
+        obtain ⟨q,hq,inst⟩ := List.mem_map.mp msg
+        have mark : selected k s.front s.back u z := by
+          apply Classical.byContradiction
+          intro miss
+          simp [selected] at miss
+          simp [instruction, miss.1, miss.2] at inst
+        have same : q = p := congrArg Prod.fst inst
+        subst q
+        exact List.mem_eraseDups.mpr (List.mem_flatMap.mpr ⟨u,hu,by simpa [mark] using hq⟩)
+  have cap := (repeatTraffic sliced a cover base online pos budget width n y hy).2
+  exact ⟨sub, Nat.le_trans sub.length_le cap.1, Nat.le_trans (smallerTraffic sub) cap.2.1⟩
 
 theorem paths (s : Nat) (x y : α) (hx : w.live s x) (hy : w.live s y)
     (pair : joined (schedule starts) groups (s/5) x y) :
