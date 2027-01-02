@@ -2203,6 +2203,45 @@ theorem Band.sharedNotices [DecidableEq α] (a : Band w E t H h row rev xs)
       notices w E t H row rev z r y :=
   a.collectLocal _ (a.collectLocal _ same) y hy
 
+/-- The list indexes channel events in the execution. A device only sees
+receipts addressed to itself, not the list of other introductions. -/
+noncomputable def receipts [DecidableEq α] (w : Mesh.World α) (E : Nat → α → α → Prop)
+    (t H : Nat) (row rev : α → List α) (events : List (α × α)) (x : α) :=
+  events.flatMap fun (z, r) =>
+    tagged w t H z r (plan w E t H row r) (plan w E t H rev r) x ++
+    tagged w t H r z (plan w E t H row z) (plan w E t H rev z) x
+
+/-- Project events for analysis only. Even repeated introductions touching
+this cycle are preserved in order, not silently discarded. -/
+theorem receipts_project [DecidableEq α] {xs : List α} {x : α}
+    (events : List (α × α)) (hx : x ∈ xs) :
+    receipts w E t H row rev events x = receipts w E t H row rev
+      (events.filter fun p => decide (p.1 ∈ xs ∨ p.2 ∈ xs)) x := by
+  induction events with
+  | nil => rfl
+  | cons p ps ih =>
+    obtain ⟨z, r⟩ := p
+    by_cases hit : z ∈ xs ∨ r ∈ xs
+    · simp [receipts] at ih
+      simp [receipts, hit, ih]
+    · have hz : x ≠ z := fun e => hit (.inl (e ▸ hx))
+      have hr : x ≠ r := fun e => hit (.inr (e ▸ hx))
+      simpa [receipts, hit, tagged, hz, hr] using ih
+
+/-- A single event on this network suffices for the isolated mailbox
+calculation, irrespective of how many other networks merge concurrently. -/
+theorem Band.concurrentNotices [DecidableEq α] (a : Band w E t H h row rev xs)
+    (events : List (α × α)) (z r : α)
+    (one : (events.filter fun p => decide (p.1 ∈ xs ∨ p.2 ∈ xs)) = [(z, r)])
+    (y : α) (hy : y ∈ xs) :
+    collect (fun x => decide (w.live (t+4) x)) row rev
+      (collect (fun x => decide (w.live (t+3) x)) row rev
+        (receipts w E t H row rev events)) y = notices w E t H row rev z r y := by
+  apply a.sharedNotices z r _ _ y hy
+  intro x hx
+  rw [receipts_project events hx, one]
+  simp [receipts]
+
 /-- Construct the finite mailbox for a merge step from installed rows,
 without enumerating the network or choosing a successful relay. -/
 theorem Partition.notices_exact [DecidableEq α]
