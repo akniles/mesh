@@ -673,23 +673,41 @@ theorem repeatTraffic (n : Nat) (y : α) (hy : w.live (5*n+3) y) :
     let queue := incoming alive s.front s.back (fun x z => if selected k s.front s.back x z then
       receipts w E (5*n) H s.front s.back (schedule starts n) x else [])
     let copies := attempts peers queue
+    let sent := attempts peers (fun _ => queue y)
     (∀ x, x ∈ peers ↔ E (5*n+3) x y) ∧ copies.length ≤ 2*(4*k+1) ∧
-      repeatIDs copies ≤ 2*(4*k+1)*(2*H+1) := by
-  intro E s alive peers queue copies
+      repeatIDs copies ≤ 2*(4*k+1)*(2*H+1) ∧ sent.length ≤ 2*H ∧
+      repeatIDs sent ≤ 2*H*(2*H+1) ∧
+      repeatIDs copies + repeatIDs sent ≤ (2*H+8*k+1)*(2*H+1) := by
+  intro E s alive peers queue copies sent
   obtain ⟨_,part,hist⟩ := invariant cover base online a.separate a.valid pos budget width n
-  obtain ⟨channels,count⟩ := part.attemptPeak hist (a.separate n)
+  obtain ⟨channels,degree,one,total⟩ := part.attemptPeak hist (a.separate n)
     (fun z r ev => (a.valid n z r ev).1) (quietAt w H k _ _ n) k y hy
-  refine ⟨channels,count, Nat.le_trans (volume (H := H) copies ?_) (Nat.mul_le_mul_right _ count)⟩
-  rintro ⟨x,p⟩ hp
-  simp only [copies, attempts, List.mem_flatMap, List.mem_map, Prod.mk.injEq] at hp
-  obtain ⟨z,_,v,got,rfl,rfl⟩ := hp
-  unfold queue incoming at got
-  split at got <;> simp at got
-  obtain ⟨u,_,_,sent⟩ := got
-  simp only [receipts, List.mem_flatMap, List.mem_append] at sent
-  obtain ⟨⟨l,r⟩,_,sent⟩ := sent
-  rcases sent with sent | sent <;> unfold tagged at sent <;> split at sent <;> simp at sent
-  all_goals subst v; exact ⟨List.length_take_le .., List.length_take_le ..⟩
+  change peers.length ≤ 2*H at degree
+  change (queue y).length ≤ 1 at one
+  change (queue y).length + copies.length ≤ 2*(4*k+1) at total
+  have size (source : α → α) := volume (H := H) (attempts peers (fun z => queue (source z))) (by
+    rintro ⟨x,p⟩ hp
+    simp only [attempts, List.mem_flatMap, List.mem_map, Prod.mk.injEq] at hp
+    obtain ⟨z,_,v,got,rfl,rfl⟩ := hp
+    unfold queue incoming at got
+    split at got <;> simp at got
+    obtain ⟨u,_,_,msg⟩ := got
+    simp only [receipts, List.mem_flatMap, List.mem_append] at msg
+    obtain ⟨⟨l,r⟩,_,msg⟩ := msg
+    rcases msg with msg | msg <;> unfold tagged at msg <;> split at msg <;> simp at msg
+    all_goals subst v; exact ⟨List.length_take_le .., List.length_take_le ..⟩)
+  have count : copies.length ≤ 2*(4*k+1) := by omega
+  have out : sent.length = peers.length * (queue y).length := by
+    simp [sent, attempts, List.length_flatMap, List.map_const']
+  have limits : sent.length ≤ 2*H ∧ copies.length + sent.length ≤ 2*H+8*k+1 := by
+    rcases Nat.eq_zero_or_pos (queue y).length with e | e
+    · rw [e,Nat.mul_zero] at out; omega
+    · rw [show (queue y).length = 1 by omega,Nat.mul_one] at out; omega
+  refine ⟨channels,count,Nat.le_trans (size id) (Nat.mul_le_mul_right _ count),limits.1,
+    Nat.le_trans (size (fun _ => y)) (Nat.mul_le_mul_right _ limits.1), ?_⟩
+  apply Nat.le_trans (Nat.add_le_add (size id) (size (fun _ => y)))
+  rw [← Nat.add_mul]
+  exact Nat.mul_le_mul_right _ limits.2
 
 theorem paths (s : Nat) (x y : α) (hx : w.live s x) (hy : w.live s y)
     (pair : joined (schedule starts) groups (s/5) x y) :

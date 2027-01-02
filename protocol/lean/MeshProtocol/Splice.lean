@@ -2656,7 +2656,8 @@ theorem Partition.repeatPeak [DecidableEq α] (part : Partition w E t H h row re
     (copies : List (α × Packet α)) (unique : copies.Nodup)
     (queued : ∀ y p, (y,p) ∈ copies → y ∈ xs ∧ p ∈ incoming first row rev
       (fun x z => if selected k row rev x z then receipts w E t H row rev events x else []) y) :
-    copies.length ≤ 2*(4*k+1) := by
+    copies.length ≤ 2*(4*k+1) ∧
+      ∀ x p q, (x,p) ∈ copies → (x,q) ∈ copies → p = q := by
   have a := part.installed xs cycle
   have joined := fun x hx y hy => (history x y (a.1.live x hx) (a.1.live y hy)).mp ⟨xs,cycle,hx,hy⟩
   have origin : ∀ y p, (y,p) ∈ copies → ∃ x ∈ xs, selected k row rev x y ∧
@@ -2691,7 +2692,11 @@ theorem Partition.repeatPeak [DecidableEq α] (part : Partition w E t H h row re
         exact ⟨y, by simpa [marks,pivot,no,selected] using mark, by simp [packet,pivot,other,no]⟩
     have bound := unique.length_le_of_subset sub
     simp only [List.length_map, marks, List.length_append, repeaters, List.length_take] at bound
-    omega
+    refine ⟨by omega, ?_⟩
+    intro x p q hp hq
+    obtain ⟨_,_,ep⟩ := List.mem_map.mp (sub hp)
+    obtain ⟨_,_,eq⟩ := List.mem_map.mp (sub hq)
+    exact (Prod.mk.inj ep).2.symm.trans (Prod.mk.inj eq).2
   · have empty : copies = [] := by
       apply List.eq_nil_iff_forall_not_mem.mpr
       rintro ⟨y,p⟩ hp
@@ -2738,6 +2743,18 @@ private theorem attemptsUnique (peers : List α) (queue : α → List (Packet α
     have same : x = y := congrArg Prod.fst eq
     exact fresh (same.symm ▸ hy)
 
+private theorem rowCap [DecidableEq α] (c : CycleRows w E t H h row xs)
+    {x : α} (mem : x ∈ xs) : (row x).length ≤ H ∧ x ∉ row x := by
+  obtain ⟨i,hi,rfl⟩ := List.getElem_of_mem mem
+  obtain ⟨b,_,lim,eq⟩ := c.cover i hi
+  rw [eq]
+  refine ⟨Nat.le_trans (List.length_take_le ..) lim, ?_⟩
+  intro hx
+  have view := foundingView xs c.unique i hi
+  have bad := List.mem_of_mem_take hx
+  rw [← view.1] at bad
+  exact ((view.2 _).mp bad).2 rfl
+
 /-- At the start of the repeat round, count even links about to lose an endpoint.
 The same peer in both directions represents only one ordinary channel. -/
 theorem Partition.attemptPeak [DecidableEq α] (part : Partition w E t H h row rev parts)
@@ -2750,7 +2767,8 @@ theorem Partition.attemptPeak [DecidableEq α] (part : Partition w E t H h row r
     let peers := (row y ++ rev y).eraseDups.filter alive
     let queue := incoming alive row rev (fun x z => if selected k row rev x z then
       receipts w E t H row rev events x else [])
-    (∀ x, x ∈ peers ↔ E (t+3) x y) ∧ (attempts peers queue).length ≤ 2*(4*k+1) := by
+    (∀ x, x ∈ peers ↔ E (t+3) x y) ∧ peers.length ≤ 2*H ∧
+      (queue y).length ≤ 1 ∧ (queue y).length + (attempts peers queue).length ≤ 2*(4*k+1) := by
   intro alive peers queue
   obtain ⟨s, hs, mem⟩ := part.cover y (w.earlier (by omega) hy)
   have band := part.installed s hs
@@ -2764,20 +2782,43 @@ theorem Partition.attemptPeak [DecidableEq α] (part : Partition w E t H h row r
       obtain ⟨e,hx,_⟩ := (q 2 (by decide) x y).mp e
       have old := ((q 0 (by decide) x y).mp ((q 1 (by decide) x y).mp e).1).1
       exact ⟨band.1.symm x y old,hx⟩
-  · apply part.repeatPeak history sep valid hs alive k
-    · apply attemptsUnique _ _ (List.Pairwise.filter alive (erasedUnique _))
+  · obtain ⟨f,nf⟩ := rowCap band.1 mem
+    obtain ⟨b,nb⟩ := rowCap band.2.1 (List.mem_reverse.mpr mem)
+    have nd : peers.Nodup := List.Pairwise.filter alive (erasedUnique _)
+    have sub : peers ⊆ row y ++ rev y := fun _ h => List.mem_eraseDups.mp (List.mem_filter.mp h).1
+    have fresh : y ∉ peers := fun h => (List.mem_append.mp (sub h)).elim nf nb
+    have once : ∀ x, (queue x).Nodup := by
       intro x
       unfold queue incoming
       split
       · exact erasedUnique (α := Packet α) _
       · simp
-    · intro x p hp
+    have bound := nd.length_le_of_subset sub
+    rw [List.length_append] at bound
+    refine ⟨by omega, ?_⟩
+    have unique := attemptsUnique (y :: peers) queue (List.nodup_cons.mpr ⟨fresh,nd⟩) once
+    have both := part.repeatPeak history sep valid hs alive k _ unique (by
+      intro x p hp
       simp only [attempts, List.mem_flatMap, List.mem_map, Prod.mk.injEq] at hp
       obtain ⟨z,hz,r,hr,rfl,rfl⟩ := hp
       refine ⟨?_, hr⟩
-      rcases List.mem_append.mp (List.mem_eraseDups.mp (List.mem_filter.mp hz).1) with f | b
+      rcases List.mem_cons.mp hz with rfl | hz
+      · exact mem
+      rcases List.mem_append.mp (sub hz) with f | b
       · exact band.1.inside mem f
-      · exact List.mem_reverse.mp (band.2.1.inside (List.mem_reverse.mpr mem) b)
+      · exact List.mem_reverse.mp (band.2.1.inside (List.mem_reverse.mpr mem) b))
+    refine ⟨?_, by simpa only [attempts,List.flatMap_cons,List.length_append,List.length_map] using both.1⟩
+    have incl : ∀ p ∈ queue y, (y,p) ∈ attempts (y :: peers) queue := by
+      intro p hp
+      exact List.mem_flatMap.mpr ⟨y,by simp,List.mem_map.mpr ⟨p,hp,rfl⟩⟩
+    cases e : queue y with
+    | nil => simp
+    | cons p ps =>
+      have small : queue y ⊆ [p] := by
+        intro r hr
+        exact List.mem_singleton.mpr (both.2 y r p (incl _ hr) (incl _ (by simp [e])))
+      rw [← e]
+      exact (once y).length_le_of_subset small
 
 /-- Project the shared two-round inbox using the relation carried from
 previous merges, without assuming an isolated initial mailbox. -/

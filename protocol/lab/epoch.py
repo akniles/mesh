@@ -33,7 +33,8 @@ def splice(x, rows, pivot, remote, width):
     return f, b
 
 
-def run(k, window, size, count, seed, saturate=False, *, balanced=False):
+def run(k, window, size, count, seed, saturate=False, *, balanced=False,
+        traffic=None, retire=True):
     rng = Random(seed)
     width = max(size-1, 25*k+1)
     groups = [list(range(i*size, (i+1)*size)) for i in range(count)]
@@ -106,13 +107,25 @@ def run(k, window, size, count, seed, saturate=False, *, balanced=False):
                 # Keep direct copies. Count repeat attempts before exits or deduplication.
                 inbox = {}
                 copies = {x: info for x, info in informed.items() if x in active}
-                for x in marked & informed.keys():
+                senders = marked & informed.keys()
+                received = dict.fromkeys(before, 0)
+                sent = dict.fromkeys(before, 0)
+                for x in senders:
+                    f, r = informed[x][1]
+                    cost = 1 + len(f) + len(r)
                     for y in edges[x]:
+                        sent[x] += cost
+                        received[y] += cost
                         inbox[y] = inbox.get(y, 0) + 1
                         if x in active and y in active:
                             previous = copies.setdefault(y, informed[x])
                             assert previous == informed[x]
                 assert max(inbox.values(), default=0) <= 2*(4*k+1)
+                for x in before:
+                    assert inbox.get(x, 0) + (x in senders) <= 2*(4*k+1)
+                    assert sent[x] <= 2*width*(2*width+1)
+                    if traffic is not None:
+                        traffic.add((received[x], sent[x]))
                 informed = copies
             if step == 4:
                 survivors = [y for y in merged if y in active]
@@ -181,11 +194,11 @@ def run(k, window, size, count, seed, saturate=False, *, balanced=False):
                 tick += 5
             groups = [epoch(a, b, p, {start-tick: due})
                       for a, b, p in zip(groups[::2], groups[1::2], pivots)]
-            due = {x for p in pivots for x in p}
+            due = {x for p in pivots for x in p} if retire else set()
             tick += 5
             start += 9
         active = set(epoch(groups[0], [], None, {start-tick: due}))
-        assert exits == 2*(count-1)
+        assert exits == (2*(count-1) if retire else 0)
         return len(active), exits, peak, extra//2
 
     joining = True
@@ -211,7 +224,13 @@ if __name__ == '__main__':
         assert losses == (2,) + (0,)*8 + (1 if x in (1, 7) else 2,)
     else:
         raise AssertionError('lost the history across the splice')
-    assert run(2, 9, 6, 64, 42, balanced=True) == (258, 126, 52, 18026)
+    traffic = set()
+    assert run(2, 9, 6, 64, 42, balanced=True, traffic=traffic) == (258, 126, 52, 18026)
+    assert max(a+b for a, b in traffic) == 1751 + 10300
+    traffic.clear()
+    run(2, 9, 6, 64, 42, balanced=True, traffic=traffic, retire=False)
+    assert (1854, 0) in traffic and (1751, 10506) in traffic
+    assert max(a+b for a, b in traffic) == 12257
     # Device 4 chooses three calls on its last transition; survivors peak at two.
     assert run(1, 1, 2, 3, 112) == (0, 6, 3, 8)
     # Each clique can lose five non-introducers before the first crossing.
