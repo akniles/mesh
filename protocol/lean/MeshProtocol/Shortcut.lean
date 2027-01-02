@@ -1077,4 +1077,60 @@ theorem sharedLevel (row : Nat → Slots) (ms : Nat → List Nat)
   rw [links]
   simp only [readLevel, advance, mail]
 
+/-- The lists enumerate work across the network, not information supplied to
+any reader. A reader uses only delivered tags and resulting links. -/
+structure Switch where
+  ages : List Nat
+  mids : Nat → List Nat
+  up : Nat → Bool
+  stay : Nat → Bool
+  edge : Nat → Nat → Bool
+  old : Nat → Nat → Bool
+  base : Nat → Nat → Bool
+  distinct : ages.Nodup
+  once : ∀ j ∈ ages, (mids j).Nodup
+  during : ∀ x, stay x = true → up x = true
+
+def Switch.read (a : Switch) (row : Nat → Slots) (j : Nat) :=
+  let ps := a.ages.flatMap fun i => batch (row i) i (readyMids (row i) a.edge (a.mids i))
+  readLevel ps a.up a.edge (cutover ps a.up a.edge a.stay a.old a.base) j
+
+/-- Even a link kept by another role cannot resurrect a missing level. -/
+theorem Switch.gap (a : Switch) (row : Nat → Slots) (j : Nat) (miss : j ∉ a.ages) :
+    a.read row j = ⟨fun _ => none, fun _ => none⟩ := by
+  let ps := a.ages.flatMap fun i => batch (row i) i (readyMids (row i) a.edge (a.mids i))
+  have empty (x) : ((inbox ps a.up a.edge x).filter fun p => p.level == j+1) = [] := by
+    apply List.filter_eq_nil_iff.mpr
+    intro p hp
+    obtain ⟨i,hi,hp⟩ := List.mem_flatMap.mp (List.mem_filter.mp hp).1
+    obtain ⟨m,_,h⟩ := List.mem_filterMap.mp hp
+    have ne : i ≠ j := by rintro rfl; contradiction
+    unfold Slots.send at h
+    split at h
+    · split at h
+      · contradiction
+      · cases h; simp [ne]
+    · contradiction
+  change readLevel ps _ _ _ _ = _
+  simp only [readLevel, empty]
+  rfl
+
+/-- Follow one seed through a sequence of shared switches. Skipping work can
+lose coverage, but cannot create a mark of the wrong age or orientation. -/
+theorem sharedHistory (a : Nat → Switch) (rows : Nat → Nat → Slots)
+    (step : ∀ t j, rows (t+1) (j+1) = (a t).read (rows t) j)
+    (start : Nat) (seed : Cohort (rows start 0) id 0) (j : Nat) :
+    Cohort (rows (start+j) j) id j := by
+  induction j with
+  | zero => exact seed
+  | succ j ih =>
+    rw [← Nat.add_assoc, step]
+    let b := a (start+j)
+    by_cases mem : j ∈ b.ages
+    · rw [show b.read (rows (start+j)) j = _ from
+        sharedLevel (rows (start+j)) b.mids b.ages b.distinct j mem b.up b.stay b.edge b.old b.base]
+      exact ih.step (b.once j mem) b.stay b.old _ b.during
+    · rw [b.gap _ j mem]
+      constructor <;> simp
+
 end MeshProtocol.Shortcut
