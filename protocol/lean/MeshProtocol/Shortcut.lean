@@ -1472,6 +1472,64 @@ noncomputable def dispatch (roster : {xs : List Nat // xs.Nodup}) (n : Nat) (s :
 def packets (a : Switch) (r : Nat → Slots) :=
   a.ages.flatMap fun i => batch (r i) i (readyMids (r i) a.edge (a.mids i))
 
+def localOffer (edge : Nat → Nat → Bool) (x : Nat) (s : Slots) (i : Nat) :=
+  if (s.back x).all (fun p => edge x p.1) && (s.front x).all (fun p => edge x p.1)
+  then s.send i x else none
+
+private theorem bySender (edge : Nat → Nat → Bool) (x : Nat) (s : Slots) (i : Nat)
+    (ms : List Nat) (once : ms.Nodup) :
+    (batch s i (readyMids s edge ms)).filter (fun p => p.mid == x) =
+      if x ∈ ms then (localOffer edge x s i).toList else [] := by
+  have one (m : Nat) : ((localOffer edge m s i).toList.filter (fun p => p.mid == x)) =
+      if x = m then (localOffer edge x s i).toList else [] := by
+    by_cases h : x = m
+    · subst m
+      simp only [ite_true]
+      apply List.filter_eq_self.mpr
+      intro p hp
+      simp [localOffer] at hp
+      exact beq_iff_eq.mpr (sent hp.2).1
+    · rw [ite_eq_right h]
+      apply List.filter_eq_nil_iff.mpr
+      intro p hp he
+      simp [localOffer] at hp
+      exact h ((beq_iff_eq.mp he).symm.trans (sent hp.2).1)
+  induction ms with
+  | nil => simp [batch, readyMids]
+  | cons m ms ih =>
+    obtain ⟨miss, tail⟩ := List.nodup_cons.mp once
+    have step : batch s i (readyMids s edge (m :: ms)) =
+        (localOffer edge m s i).toList ++ batch s i (readyMids s edge ms) := by
+      simp only [batch, readyMids, List.filterMap_filter, List.filterMap_cons, localOffer]
+      split <;> rename_i eq <;> rw [eq] <;> rfl
+    rw [step, List.filter_append, one, ih tail]
+    by_cases h : x = m
+    · subst m; simp [miss]
+    · simp [h]
+
+/-- A sender can traverse just its ordered incoming marks. The filter describes
+which keys to store, not a scan of the epoch counter at send time. -/
+theorem sparsePackets (a : Switch) (r : Nat → Slots) (x : Nat)
+    (listed : ∀ i ∈ a.ages, x ∈ a.mids i) :
+    (packets a r).filter (fun p => p.mid == x) =
+      (a.ages.filter fun i => ((r i).back x).isSome).filterMap
+        (fun i => localOffer a.edge x (r i) i) := by
+  unfold packets
+  rw [List.filter_flatMap]
+  have once := a.once
+  generalize a.ages = js at listed once ⊢
+  induction js with
+  | nil => rfl
+  | cons i js ih =>
+    rw [List.flatMap_cons, bySender _ _ _ _ _ (once i (by simp)),
+      ite_eq_left (listed i (by simp)), ih (fun j hj => listed j (by simp [hj]))
+        (fun j hj => once j (by simp [hj]))]
+    cases h : (r i).back x with
+    | none => simp [h, localOffer, Slots.send]
+    | some p =>
+      simp only [List.filter_cons, h, Option.isSome_some, ite_true, List.filterMap_cons]
+      cases localOffer a.edge x (r i) i <;> rfl
+
 def requests (a : Switch) (r : Nat → Slots) (u v : Nat) :=
   (inbox (packets a r) a.up a.edge u).any fun p =>
     (p.src == u && p.dst == v) || (p.dst == u && p.src == v)
@@ -1543,6 +1601,28 @@ theorem occupied {groups : List Nat → Prop} {W k : Nat}
   rcases mark with f | b
   · exact (cut j x ys (y := y) (a := a) (.inl f) (.inl rfl) finish).2.2.2.2
   · exact (cut j y ys (y := x) (a := a) (.inr b) (.inr rfl) finish).2.2.2.2
+
+/-- Each offer costs two addressed instructions before delivery losses. -/
+theorem outgoing {groups : List Nat → Prop} {W k : Nat}
+    (trace : Shared w H W k (physical w H ids initial events D)
+      (tags w H ids initial events D) groups ids events
+      (fun n => (run w H ids initial events D n).rows))
+    (t x : Nat) (listed : x ∈ roster.val) (ys : List Nat)
+    (finish : ∀ u, w.live (5*t) u → joined events groups t x u → u ∈ ys) :
+    let a := dispatch w H events roster t (C t).frame
+    let r := (C t).levels
+    let keys := a.ages.filter fun i => ((r i).back x).isSome
+    let out := (packets a r).filter (fun p => p.mid == x)
+    out = keys.filterMap (fun i => localOffer a.edge x (r i) i) ∧
+      2*out.length ≤ 2*keys.length ∧ keys.length ≤ 6*((2*(ys.length+15*k)).log2+1) := by
+  intro a r keys out
+  have eq := sparsePackets a r x (fun _ _ => listed)
+  refine ⟨eq, Nat.mul_le_mul_left 2 ?_, ?_⟩
+  · unfold out
+    rw [eq]
+    exact List.length_filterMap_le _ _
+  · exact Nat.le_trans (Nat.le_add_left _ _) (occupied w H ids initial events roster trace
+      t x ys finish a.ages a.distinct)
 
 end Engine
 end MeshProtocol.Shortcut
