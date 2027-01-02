@@ -533,6 +533,40 @@ theorem Sequential.crossing {starts : Nat → List (α × α)} {links : α → �
   exact Or.inr ⟨(z,r),(scheduled starts).mpr ⟨c,ev,rfl⟩,
     Or.inl (a.side c _ ev z (by simp) x left),Or.inr (a.side c _ ev r (by simp) y right)⟩
 
+open Classical in
+/-- Count both directions together before switch departures, even when
+unrelated networks use the same broadcast rounds for their own merges. -/
+theorem Sequential.decisionPeak {links : α → α → Prop} {ids : α → List α}
+    (a : Sequential starts groups w)
+    (cover : ∀ x, w.live 0 x → ∃ s, groups s ∧ x ∈ s)
+    (base : ∀ s, groups s → s.Nodup ∧ s.length ≤ H+1 ∧
+      ∀ x ∈ s, w.live 0 x ∧ ids x = s ∧ ∀ y, links x y ↔ y ∈ s ∧ y ≠ x)
+    (online : ∀ x y, links x y → w.live 0 x)
+    (pos : 0 < W) (budget : w.Budget (graph w H (seed links ids) (schedule starts)) W k)
+    (width : 25*k+1 ≤ H) (n : Nat) (x : α) (hx : w.live (5*n+4) x)
+    (partners : List α) (nd : partners.Nodup) :
+    let t := 5*n
+    let E := graph w H (seed links ids) (schedule starts)
+    let s := run w H (seed links ids) (schedule starts) n
+    let alive := fun y => decide (w.live (t+4) y)
+    let mail := collect alive s.front s.back
+      (collect (fun y => decide (w.live (t+3) y)) s.front s.back
+        (receipts w E t H s.front s.back (schedule starts n)))
+    let wants := fun u v => v ∈ readMail H false u (plan w E t H s.front u) (mail u) ∨
+      v ∈ readMail H true u (plan w E t H s.back u) (mail u)
+    (∀ y ∈ partners, wants x y ∨ (w.live (t+4) y ∧ wants y x)) →
+      partners.length ≤ 2*H := by
+  intro t E s alive mail wants source
+  obtain ⟨_,part,hist⟩ := reserves cover base online a.separate a.valid pos budget width n
+  have cycles := part.callerPlans hist (a.separate n) (a.valid n) pos budget
+    (retained w H (seed links ids) (schedule starts) n) width rfl
+  apply partnerPeak (alive := alive) (x := x) _ (decide_eq_true hx) partners nd
+    (f := fun u => readMail H false u (plan w E t H s.front u) (mail u))
+    (b := fun u => readMail H true u (plan w E t H s.back u) (mail u))
+  · intro y hy
+    exact (source y hy).imp_right fun h => ⟨decide_eq_true h.1,h.2⟩
+  · exact fun y hy => cycles y (of_decide_eq_true hy)
+
 end Batch
 end Boundary
 end MeshProtocol.Splice.CycleRows
