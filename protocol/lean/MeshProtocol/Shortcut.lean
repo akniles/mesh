@@ -1794,6 +1794,42 @@ theorem complete (gs : List (List Nat))
     have e : keep w c.frame (5*t) 3 p.mid p.src := of_decide_eq_true ch.1
     exact dead ((beq_iff_eq.mp eq) ▸ (show w.live (5*t+3) p.mid from e.2.1))
 
+/-- A forward record is an ordinary hop at this very boundary, even during
+churn. Only the unit step needs the installed reserve invariant. -/
+theorem markLink {groups : List Nat → Prop} {W k : Nat}
+    (trace : Shared w H W k (physical w H ids initial events D)
+      (tags w H ids initial events D) groups ids events
+      (fun n => (run w H ids initial events D n).rows))
+    (t j x y m : Nat) (mark : ((C t).levels j).front x = some (y,m)) :
+    physical w H ids initial events D (5*t) x y := by
+  have eq : physical w H ids initial events D (5*t) = (C t).frame.graph := by
+    have e := (within w H ids initial events D t 0 (by decide)).1
+    rw [projection w H ids initial events roster t] at e
+    exact e
+  cases j with
+  | zero =>
+    have fresh : (C t).levels 0 = seedRows w (5*t)
+        (run w H ids initial events D t).rows.front (run w H ids initial events D t).rows.back := by
+      rw [projection w H ids initial events roster t]
+      cases t <;> rfl
+    rw [fresh] at mark
+    simp [seedRows, Option.map_eq_some_iff] at mark
+    obtain ⟨hx,_,hy,rfl,rfl⟩ := mark
+    obtain ⟨parts,p,_⟩ := trace.reserves t
+    obtain ⟨s,hs,h⟩ := p.cover x hx
+    exact ((p.installed s hs).1.linked x h _ (List.mem_of_mem_head? hy)).1
+  | succ j =>
+    cases t with
+    | zero => contradiction
+    | succ t =>
+      rw [eq]
+      rw [← (sparseInstall w H ids initial events roster t x j).2] at mark
+      unfold lookupMark at mark
+      obtain ⟨p,h,e⟩ := Option.map_eq_some_iff.mp mark
+      cases e
+      exact of_decide_eq_true (Bool.and_eq_true_iff.mp
+        (List.mem_filter.mp (List.mem_of_find?_eq_some h)).2).2
+
 end Engine
 /-- A hop allowance on one ordinary graph, with no passage of time. -/
 inductive Within (E : Nat → Nat → Prop) : Nat → Nat → Nat → Prop where
